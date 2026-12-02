@@ -245,16 +245,15 @@
 
 ## 开箱测试（2026-12-02）
 
-从 GitHub 干净克隆（提交 `f39cc09`），`node bridge/scripts/verify-kit.mjs --dir . --install --tests` 的结果（`npm ci`，把 `config.ours.example.json` 复制成 `config.json`、姐姐的也一样；每个测试一个子进程，HOME / APPDATA 指到临时目录）：
+从 GitHub 干净克隆（提交 `bd41aa5`），`node bridge/scripts/verify-kit.mjs --dir . --install --tests` 的结果（`npm ci`，把 `config.ours.example.json` 复制成 `config.json`、姐姐的也一样；每个测试一个子进程，HOME / APPDATA 指到临时目录）：
 
 - **静态检查全过**：822 个 JS 过 `node --check`，41 个 Python 过语法检查，JSON 全合法；该有的文件都在；不该有的（数据库、state、config、角色卡、聊天记录、脑子、语音样本、令牌格式）一个没有。
-- **离线测试**：290 个里 19 个会关进程、开浏览器、碰页面或活服务（控制台、抖音看门、画画、看视频、DSH 联调等），默认不跑；跑的 271 个里 **232 个通过，39 个没过**。
-- 同一天在原机上把老测试也理了一遍：原来原机也不过的 25 个，修好 24 个（都是测试没跟上后来的改动，或者跑法不对；顺手发现并修了一处真问题：「我有什么」清单里两人都少了「读书」）。**原机上现在只剩 `test-brain-graph.py` 不过**：妹妹的脑子长到七万多块，全量大脑图第一次算要三分多钟，超过测试的 60 秒，正在提速，测试没放宽。
-- 克隆里没过的 39 个，除了上面那一个，都是缺东西，不是代码坏了：
-  - **19 个要仓库里故意没有的东西**：姐姐的 persona（`test-daughters-console`、`test-recycle-bin`、`test-sister-e`、`test-sister-explore`、`test-sister-explore-bg`、`test-sister-self`），妹妹的角色卡（`test-owner-call`），姐姐的运行状态（`test-sister-rotate`），导出脚本本身（`test-brain-paths`、`test-brain3d`、`test-git-push-retry`），3D 家的立牌和参考图（`test-home3d`、`test-home-state-sync`），真的脑子和索引（`test-brain-unify`、`test-brain-service.py`、`test-novel-tools`），她们本子里的那份工具集和妈妈的方案文档（`test-kitchen`、`test-xiangqi`、`test-sleep-stages`）。
+- **离线测试**：290 个里 19 个会关进程、开浏览器、碰页面或活服务（控制台、抖音看门、画画、看视频、DSH 联调等），默认不跑；跑的 271 个里 **233 个通过，38 个没过**。
+- 同一天在原机上把老测试也理了一遍：原来原机也不过的 25 个，修好 24 个（都是测试没跟上后来的改动，或者跑法不对；顺手发现并修了一处真问题：「我有什么」清单里两人都少了「读书」）。最后一个 `test-brain-graph.py`（妹妹的脑子长到七万多块，全量大脑图第一次算要三分多钟，超过测试的 60 秒）当天提速到 51 秒左右、画出来的图跟提速前逐字节一样，测试没放宽。**原机上现在全部通过。**
+- 克隆里没过的 38 个都是缺东西，不是代码坏了：
+  - **21 个要仓库里故意没有的东西**：姐姐的 persona（`test-daughters-console`、`test-recycle-bin`、`test-sister-e`、`test-sister-explore`、`test-sister-explore-bg`、`test-sister-self`），妹妹的角色卡（`test-owner-call`），姐姐的运行状态（`test-sister-rotate`），导出脚本本身（`test-brain-paths`、`test-brain3d`、`test-git-push-retry`），3D 家的立牌和参考图（`test-home3d`、`test-home-state-sync`），真的脑子和索引（`test-brain-unify`、`test-brain-service.py`、`test-novel-tools`），她们本子里的那份工具集和妈妈的方案文档（`test-kitchen`、`test-xiangqi`、`test-sleep-stages`），大脑页回退用的备份 `brain.html.bak-3d`（`test-brain-graph.py`），中国食物成分表的那份营养数据 `cn-overrides.json`（`test-nutrition`，见 THIRD_PARTY.md）。
   - **9 个要装好 DSH 或图书馆核心**（原机上装着，都过）：`test-audit`（里面的 `test-preset-local-tools`、`test-voice-system`）、`test-dsh-tool-json`、`test-preset-local-tools`、`test-setup-dsh-idempotent`、`test-douyin-multi-share`、`test-growth-notes`、`test-mood-unify`、`test-sister-stickers`、`test-library-link`。
-  - **7 个是脱敏带来的**：测试数据里的号码、昵称换成了代号，跟期望的打码结果对不上（`test-daughters-ear`、`test-daughters-organs`、`test-fish-chatlog`、`test-snapshot-lines`、`test-sibling-now`、`test-photo-notice`、`test-daily-honesty`）。
-  - **3 个原因没细查**：`test-body-page`、`test-body-audit-1128`、`test-nutrition` 原机能过、克隆里不过（多半跟本机的时钟偏差记录、身体数据有关）。
+  - **8 个是脱敏带来的**：测试数据里的号码、昵称换成了代号，跟期望的打码结果对不上（`test-daughters-ear`、`test-daughters-organs`、`test-fish-chatlog`、`test-snapshot-lines`、`test-sibling-now`、`test-photo-notice`、`test-daily-honesty`、`test-body-page`）。
 - 跑测试前后 Edge 进程数和主进程号没变，原机桥接、姐姐的进程和配置都没被碰。
 
 自己装的时候，先用 `--install --tests` 跑一遍对一对，再动手。
