@@ -1,0 +1,2047 @@
+{
+ "builtAt": "2026-11-27T16:06:53.406Z",
+ "items": [
+  {
+   "zh": [
+    "米饭",
+    "白米饭",
+    "白饭",
+    "新米白饭",
+    "大米饭",
+    "饭"
+   ],
+   "usda": "Rice, white, medium-grain, enriched, cooked",
+   "cat": "grain",
+   "g": 200,
+   "fdcId": 168880
+  },
+  {
+   "zh": [
+    "粥",
+    "白粥",
+    "大米粥",
+    "米粥",
+    "稀饭"
+   ],
+   "usda": "Rice, white, medium-grain, enriched, cooked",
+   "cat": "grain",
+   "g": 100,
+   "fdcId": 168880
+  },
+  {
+   "zh": [
+    "糙米饭",
+    "糙米"
+   ],
+   "usda": "Rice, brown, medium-grain, cooked (Includes foods for USDA's Food Distribution Program)",
+   "cat": "grain",
+   "g": 200,
+   "fdcId": 168875
+  },
+  {
+   "zh": [
+    "糯米",
+    "糯米饭",
+    "汤圆皮"
+   ],
+   "usda": "Rice, white, glutinous, unenriched, cooked",
+   "cat": "grain",
+   "g": 150,
+   "fdcId": 169711
+  },
+  {
+   "zh": [
+    "大米",
+    "生米",
+    "东北大米"
+   ],
+   "usda": "Rice, white, medium-grain, raw, enriched",
+   "cat": "grain",
+   "g": 80,
+   "fdcId": 168879
+  },
+  {
+   "zh": [
+    "面条",
+    "挂面",
+    "手擀面",
+    "拉面",
+    "汤面",
+    "清汤挂面",
+    "面"
+   ],
+   "usda": "Noodles, egg, cooked, enriched, with added salt",
+   "cat": "grain",
+   "g": 220,
+   "fdcId": 168919
+  },
+  {
+   "zh": [
+    "意面",
+    "意大利面",
+    "通心粉"
+   ],
+   "usda": "Pasta, cooked, enriched, without added salt",
+   "cat": "grain",
+   "g": 200,
+   "fdcId": 169737
+  },
+  {
+   "zh": [
+    "米粉",
+    "米线",
+    "河粉",
+    "粿条"
+   ],
+   "usda": "Rice noodles, cooked",
+   "cat": "grain",
+   "g": 220,
+   "fdcId": 168914
+  },
+  {
+   "zh": [
+    "粉丝",
+    "粉条",
+    "红薯粉"
+   ],
+   "usda": "Noodles, chinese, cellophane or long rice (mung beans), dehydrated",
+   "cat": "grain",
+   "g": 30,
+   "fdcId": 174258
+  },
+  {
+   "zh": [
+    "荞麦面"
+   ],
+   "usda": "Noodles, japanese, soba, cooked",
+   "cat": "grain",
+   "g": 200,
+   "fdcId": 168907
+  },
+  {
+   "zh": [
+    "乌冬面",
+    "素面"
+   ],
+   "usda": "Noodles, japanese, somen, cooked",
+   "cat": "grain",
+   "g": 220,
+   "fdcId": 168909
+  },
+  {
+   "zh": [
+    "方便面",
+    "泡面",
+    "火鸡面面饼"
+   ],
+   "usda": "Noodles, chinese, chow mein",
+   "cat": "grain",
+   "g": 90,
+   "fdcId": 168905
+  },
+  {
+   "zh": [
+    "面粉",
+    "中筋面粉",
+    "低筋面粉",
+    "高筋面粉",
+    "面团",
+    "手擀面团"
+   ],
+   "usda": "Wheat flour, white, all-purpose, enriched, bleached",
+   "cat": "grain",
+   "g": 60,
+   "fdcId": 168894
+  },
+  {
+   "zh": [
+    "全麦面粉"
+   ],
+   "usda": "Wheat flour, whole-grain (Includes foods for USDA's Food Distribution Program)",
+   "cat": "grain",
+   "g": 60,
+   "fdcId": 168893
+  },
+  {
+   "zh": [
+    "面包",
+    "吐司",
+    "切片面包",
+    "吐司条"
+   ],
+   "usda": "Bread, white, commercially prepared (includes soft bread crumbs)",
+   "cat": "grain",
+   "g": 60,
+   "piece": 30,
+   "fdcId": 174924
+  },
+  {
+   "zh": [
+    "全麦面包"
+   ],
+   "usda": "Bread, whole-wheat, commercially prepared",
+   "cat": "grain",
+   "g": 60,
+   "piece": 30,
+   "fdcId": 172688
+  },
+  {
+   "zh": [
+    "馒头",
+    "花卷"
+   ],
+   "usda": "Bread, white, commercially prepared (includes soft bread crumbs)",
+   "cat": "grain",
+   "g": 100,
+   "piece": 100,
+   "fdcId": 174924
+  },
+  {
+   "zh": [
+    "燕麦",
+    "燕麦片",
+    "麦片"
+   ],
+   "usda": "Cereals, oats, regular and quick, not fortified, dry",
+   "cat": "grain",
+   "g": 40,
+   "fdcId": 173904
+  },
+  {
+   "zh": [
+    "玉米",
+    "甜玉米",
+    "玉米粒"
+   ],
+   "usda": "Corn, sweet, yellow, raw",
+   "cat": "grain",
+   "g": 100,
+   "piece": 200,
+   "fdcId": 169998
+  },
+  {
+   "zh": [
+    "玉米面",
+    "玉米粉"
+   ],
+   "usda": "Cornmeal, whole-grain, yellow",
+   "cat": "grain",
+   "g": 50,
+   "fdcId": 169697
+  },
+  {
+   "zh": [
+    "小米"
+   ],
+   "usda": "Millet, cooked",
+   "cat": "grain",
+   "g": 150,
+   "fdcId": 168871
+  },
+  {
+   "zh": [
+    "红薯",
+    "地瓜",
+    "番薯"
+   ],
+   "usda": "Sweet potato, raw, unprepared (Includes foods for USDA's Food Distribution Program)",
+   "cat": "grain",
+   "g": 150,
+   "piece": 250,
+   "fdcId": 168482
+  },
+  {
+   "zh": [
+    "紫薯"
+   ],
+   "usda": "Sweet potato, raw, unprepared (Includes foods for USDA's Food Distribution Program)",
+   "cat": "grain",
+   "g": 150,
+   "piece": 200,
+   "fdcId": 168482
+  },
+  {
+   "zh": [
+    "土豆",
+    "马铃薯",
+    "洋芋"
+   ],
+   "usda": "Potatoes, flesh and skin, raw",
+   "cat": "veg",
+   "g": 150,
+   "piece": 200,
+   "fdcId": 170026
+  },
+  {
+   "zh": [
+    "山药",
+    "淮山"
+   ],
+   "usda": "Yam, raw",
+   "cat": "veg",
+   "g": 120,
+   "fdcId": 170071
+  },
+  {
+   "zh": [
+    "芋头",
+    "芋艿"
+   ],
+   "usda": "Taro, raw",
+   "cat": "veg",
+   "g": 120,
+   "fdcId": 169308
+  },
+  {
+   "zh": [
+    "藕",
+    "莲藕"
+   ],
+   "usda": "Lotus root, raw",
+   "cat": "veg",
+   "g": 120,
+   "fdcId": 169250
+  },
+  {
+   "zh": [
+    "饼",
+    "葱油饼",
+    "烙饼",
+    "煎饼",
+    "手抓饼",
+    "大饼"
+   ],
+   "usda": "Wheat flour, white, all-purpose, enriched, bleached",
+   "cat": "grain",
+   "g": 70,
+   "fdcId": 168894
+  },
+  {
+   "zh": [
+    "饺子皮",
+    "馄饨皮",
+    "包子皮"
+   ],
+   "usda": "Wheat flour, white, all-purpose, enriched, bleached",
+   "cat": "grain",
+   "g": 60,
+   "fdcId": 168894
+  },
+  {
+   "zh": [
+    "年糕"
+   ],
+   "usda": "Rice, white, glutinous, unenriched, cooked",
+   "cat": "grain",
+   "g": 150,
+   "fdcId": 169711
+  },
+  {
+   "zh": [
+    "饼干",
+    "苏打饼干",
+    "咸饼干"
+   ],
+   "usda": "Crackers, saltines (includes oyster, soda, soup)",
+   "cat": "sweet",
+   "g": 30,
+   "piece": 6,
+   "fdcId": 172746
+  },
+  {
+   "zh": [
+    "青菜",
+    "小白菜",
+    "上海青",
+    "油菜",
+    "青江菜",
+    "小油菜"
+   ],
+   "usda": "Cabbage, chinese (pak-choi), raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 170390
+  },
+  {
+   "zh": [
+    "大白菜",
+    "白菜",
+    "娃娃菜"
+   ],
+   "usda": "Cabbage, chinese (pe-tsai), raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 169979
+  },
+  {
+   "zh": [
+    "卷心菜",
+    "包菜",
+    "圆白菜",
+    "洋白菜",
+    "甘蓝"
+   ],
+   "usda": "Cabbage, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 169975
+  },
+  {
+   "zh": [
+    "紫甘蓝"
+   ],
+   "usda": "Cabbage, red, raw",
+   "cat": "veg",
+   "g": 100,
+   "fdcId": 169977
+  },
+  {
+   "zh": [
+    "菠菜"
+   ],
+   "usda": "Spinach, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 168462
+  },
+  {
+   "zh": [
+    "生菜",
+    "油麦菜",
+    "莴苣叶"
+   ],
+   "usda": "Lettuce, green leaf, raw",
+   "cat": "veg",
+   "g": 120,
+   "fdcId": 169249
+  },
+  {
+   "zh": [
+    "西兰花",
+    "西蓝花",
+    "绿花菜"
+   ],
+   "usda": "Broccoli, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 170379
+  },
+  {
+   "zh": [
+    "花菜",
+    "菜花",
+    "花椰菜"
+   ],
+   "usda": "Cauliflower, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 169986
+  },
+  {
+   "zh": [
+    "芥兰",
+    "芥蓝"
+   ],
+   "usda": "Broccoli, chinese, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 169404
+  },
+  {
+   "zh": [
+    "菜心"
+   ],
+   "usda": "Cabbage, chinese (pak-choi), raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 170390
+  },
+  {
+   "zh": [
+    "空心菜",
+    "通菜"
+   ],
+   "usda": "Water convolvulus,raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 169301
+  },
+  {
+   "zh": [
+    "苋菜"
+   ],
+   "usda": "Amaranth leaves, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 168385
+  },
+  {
+   "zh": [
+    "芹菜",
+    "西芹"
+   ],
+   "usda": "Celery, raw",
+   "cat": "veg",
+   "g": 100,
+   "fdcId": 169988
+  },
+  {
+   "zh": [
+    "韭菜"
+   ],
+   "usda": "Chives, raw",
+   "cat": "veg",
+   "g": 80,
+   "fdcId": 169994
+  },
+  {
+   "zh": [
+    "番茄",
+    "西红柿",
+    "小番茄",
+    "圣女果"
+   ],
+   "usda": "Tomatoes, red, ripe, raw, year round average",
+   "cat": "veg",
+   "g": 150,
+   "piece": 150,
+   "fdcId": 170457
+  },
+  {
+   "zh": [
+    "黄瓜",
+    "青瓜"
+   ],
+   "usda": "Cucumber, with peel, raw",
+   "cat": "veg",
+   "g": 120,
+   "piece": 200,
+   "fdcId": 168409
+  },
+  {
+   "zh": [
+    "茄子"
+   ],
+   "usda": "Eggplant, raw",
+   "cat": "veg",
+   "g": 150,
+   "piece": 250,
+   "fdcId": 169228
+  },
+  {
+   "zh": [
+    "青椒",
+    "甜椒",
+    "彩椒",
+    "灯笼椒",
+    "尖椒",
+    "杭椒",
+    "线椒"
+   ],
+   "usda": "Peppers, sweet, green, raw",
+   "cat": "veg",
+   "g": 80,
+   "piece": 120,
+   "fdcId": 170427
+  },
+  {
+   "zh": [
+    "红椒",
+    "红甜椒"
+   ],
+   "usda": "Peppers, sweet, red, raw",
+   "cat": "veg",
+   "g": 80,
+   "piece": 120,
+   "fdcId": 170108
+  },
+  {
+   "zh": [
+    "辣椒",
+    "小米辣",
+    "朝天椒",
+    "干辣椒",
+    "青尖椒"
+   ],
+   "usda": "Peppers, hot chili, red, raw",
+   "cat": "condiment",
+   "g": 5,
+   "fdcId": 170106
+  },
+  {
+   "zh": [
+    "胡萝卜",
+    "红萝卜"
+   ],
+   "usda": "Carrots, raw",
+   "cat": "veg",
+   "g": 80,
+   "piece": 120,
+   "fdcId": 170393
+  },
+  {
+   "zh": [
+    "白萝卜",
+    "萝卜"
+   ],
+   "usda": "Radishes, oriental, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 168451
+  },
+  {
+   "zh": [
+    "南瓜"
+   ],
+   "usda": "Pumpkin, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 168448
+  },
+  {
+   "zh": [
+    "冬瓜"
+   ],
+   "usda": "Waxgourd, (chinese preserving melon), raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 170069
+  },
+  {
+   "zh": [
+    "丝瓜"
+   ],
+   "usda": "Gourd, dishcloth (towelgourd), raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 168414
+  },
+  {
+   "zh": [
+    "苦瓜"
+   ],
+   "usda": "Balsam-pear (bitter gourd), pods, raw",
+   "cat": "veg",
+   "g": 120,
+   "fdcId": 168393
+  },
+  {
+   "zh": [
+    "西葫芦",
+    "角瓜"
+   ],
+   "usda": "Squash, summer, zucchini, includes skin, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 169291
+  },
+  {
+   "zh": [
+    "豆角",
+    "四季豆",
+    "扁豆",
+    "芸豆角"
+   ],
+   "usda": "Beans, snap, green, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 169961
+  },
+  {
+   "zh": [
+    "豌豆",
+    "青豆",
+    "荷兰豆"
+   ],
+   "usda": "Peas, green, raw",
+   "cat": "veg",
+   "g": 80,
+   "fdcId": 170419
+  },
+  {
+   "zh": [
+    "毛豆",
+    "枝豆"
+   ],
+   "usda": "Edamame, frozen, prepared",
+   "cat": "bean",
+   "g": 80,
+   "fdcId": 168411
+  },
+  {
+   "zh": [
+    "豆芽",
+    "绿豆芽"
+   ],
+   "usda": "Mung beans, mature seeds, sprouted, raw",
+   "cat": "veg",
+   "g": 120,
+   "fdcId": 169957
+  },
+  {
+   "zh": [
+    "黄豆芽"
+   ],
+   "usda": "Soybeans, mature seeds, sprouted, raw",
+   "cat": "veg",
+   "g": 120,
+   "fdcId": 169284
+  },
+  {
+   "zh": [
+    "洋葱"
+   ],
+   "usda": "Onions, raw",
+   "cat": "veg",
+   "g": 60,
+   "piece": 150,
+   "fdcId": 170000
+  },
+  {
+   "zh": [
+    "葱",
+    "小葱",
+    "香葱",
+    "大葱",
+    "葱花"
+   ],
+   "usda": "Onions, spring or scallions (includes tops and bulb), raw",
+   "cat": "condiment",
+   "g": 8,
+   "fdcId": 170005
+  },
+  {
+   "zh": [
+    "蒜",
+    "大蒜",
+    "蒜末",
+    "蒜瓣"
+   ],
+   "usda": "Garlic, raw",
+   "cat": "condiment",
+   "g": 6,
+   "piece": 4,
+   "fdcId": 169230
+  },
+  {
+   "zh": [
+    "姜",
+    "生姜",
+    "姜丝",
+    "姜片"
+   ],
+   "usda": "Ginger root, raw",
+   "cat": "condiment",
+   "g": 5,
+   "fdcId": 169231
+  },
+  {
+   "zh": [
+    "香菜",
+    "芫荽"
+   ],
+   "usda": "Coriander (cilantro) leaves, raw",
+   "cat": "condiment",
+   "g": 5,
+   "fdcId": 169997
+  },
+  {
+   "zh": [
+    "芦笋"
+   ],
+   "usda": "Asparagus, raw",
+   "cat": "veg",
+   "g": 100,
+   "fdcId": 168389
+  },
+  {
+   "zh": [
+    "莴笋",
+    "莴苣"
+   ],
+   "usda": "Celtuce, raw",
+   "cat": "veg",
+   "g": 150,
+   "fdcId": 169990
+  },
+  {
+   "zh": [
+    "竹笋",
+    "笋",
+    "冬笋",
+    "春笋"
+   ],
+   "usda": "Bamboo shoots, raw",
+   "cat": "veg",
+   "g": 100,
+   "fdcId": 169210
+  },
+  {
+   "zh": [
+    "秋葵"
+   ],
+   "usda": "Okra, raw",
+   "cat": "veg",
+   "g": 100,
+   "fdcId": 169260
+  },
+  {
+   "zh": [
+    "海带",
+    "昆布"
+   ],
+   "usda": "Seaweed, kelp, raw",
+   "cat": "veg",
+   "g": 50,
+   "fdcId": 168457
+  },
+  {
+   "zh": [
+    "紫菜",
+    "海苔"
+   ],
+   "usda": "Seaweed, laver, raw",
+   "cat": "veg",
+   "g": 5,
+   "fdcId": 168458
+  },
+  {
+   "zh": [
+    "牛油果",
+    "鳄梨"
+   ],
+   "usda": "Avocados, raw, all commercial varieties",
+   "cat": "fruit",
+   "g": 70,
+   "piece": 150,
+   "fdcId": 171705
+  },
+  {
+   "zh": [
+    "蘑菇",
+    "白蘑菇",
+    "口蘑"
+   ],
+   "usda": "Mushrooms, white, raw",
+   "cat": "fungus",
+   "g": 100,
+   "fdcId": 169251
+  },
+  {
+   "zh": [
+    "香菇",
+    "冬菇"
+   ],
+   "usda": "Mushrooms, shiitake, raw",
+   "cat": "fungus",
+   "g": 80,
+   "fdcId": 169242
+  },
+  {
+   "zh": [
+    "金针菇"
+   ],
+   "usda": "Mushrooms, enoki, raw",
+   "cat": "fungus",
+   "g": 80,
+   "fdcId": 169382
+  },
+  {
+   "zh": [
+    "杏鲍菇"
+   ],
+   "usda": "Mushrooms, oyster, raw",
+   "cat": "fungus",
+   "g": 100,
+   "fdcId": 168580
+  },
+  {
+   "zh": [
+    "平菇"
+   ],
+   "usda": "Mushrooms, oyster, raw",
+   "cat": "fungus",
+   "g": 100,
+   "fdcId": 168580
+  },
+  {
+   "zh": [
+    "木耳",
+    "黑木耳"
+   ],
+   "usda": "Fungi, Cloud ears, dried",
+   "cat": "fungus",
+   "g": 8,
+   "fdcId": 168581
+  },
+  {
+   "zh": [
+    "苹果"
+   ],
+   "usda": "Apples, raw, with skin (Includes foods for USDA's Food Distribution Program)",
+   "cat": "fruit",
+   "g": 180,
+   "piece": 180,
+   "fdcId": 171688
+  },
+  {
+   "zh": [
+    "香蕉"
+   ],
+   "usda": "Bananas, raw",
+   "cat": "fruit",
+   "g": 120,
+   "piece": 120,
+   "fdcId": 173944
+  },
+  {
+   "zh": [
+    "橙子",
+    "橙",
+    "脐橙"
+   ],
+   "usda": "Oranges, raw, all commercial varieties",
+   "cat": "fruit",
+   "g": 150,
+   "piece": 150,
+   "fdcId": 169097
+  },
+  {
+   "zh": [
+    "橘子",
+    "桔子",
+    "砂糖橘",
+    "柑"
+   ],
+   "usda": "Tangerines, (mandarin oranges), raw",
+   "cat": "fruit",
+   "g": 80,
+   "piece": 80,
+   "fdcId": 169105
+  },
+  {
+   "zh": [
+    "柚子"
+   ],
+   "usda": "Pummelo, raw",
+   "cat": "fruit",
+   "g": 150,
+   "fdcId": 167754
+  },
+  {
+   "zh": [
+    "柠檬",
+    "柠檬角"
+   ],
+   "usda": "Lemons, raw, without peel",
+   "cat": "fruit",
+   "g": 20,
+   "piece": 60,
+   "fdcId": 167746
+  },
+  {
+   "zh": [
+    "柠檬汁"
+   ],
+   "usda": "Lemon juice, raw",
+   "cat": "condiment",
+   "g": 15,
+   "fdcId": 167747
+  },
+  {
+   "zh": [
+    "梨",
+    "雪梨"
+   ],
+   "usda": "Pears, raw",
+   "cat": "fruit",
+   "g": 180,
+   "piece": 200,
+   "fdcId": 169118
+  },
+  {
+   "zh": [
+    "桃子",
+    "水蜜桃",
+    "桃"
+   ],
+   "usda": "Peaches, yellow, raw",
+   "cat": "fruit",
+   "g": 150,
+   "piece": 150,
+   "fdcId": 169928
+  },
+  {
+   "zh": [
+    "葡萄",
+    "提子"
+   ],
+   "usda": "Grapes, red or green (European type, such as Thompson seedless), raw",
+   "cat": "fruit",
+   "g": 120,
+   "fdcId": 174683
+  },
+  {
+   "zh": [
+    "草莓"
+   ],
+   "usda": "Strawberries, raw",
+   "cat": "fruit",
+   "g": 120,
+   "piece": 15,
+   "fdcId": 167762
+  },
+  {
+   "zh": [
+    "蓝莓"
+   ],
+   "usda": "Blueberries, raw",
+   "cat": "fruit",
+   "g": 80,
+   "fdcId": 171711
+  },
+  {
+   "zh": [
+    "西瓜"
+   ],
+   "usda": "Watermelon, raw",
+   "cat": "fruit",
+   "g": 250,
+   "fdcId": 167765
+  },
+  {
+   "zh": [
+    "哈密瓜",
+    "甜瓜"
+   ],
+   "usda": "Melons, cantaloupe, raw",
+   "cat": "fruit",
+   "g": 200,
+   "fdcId": 169092
+  },
+  {
+   "zh": [
+    "芒果"
+   ],
+   "usda": "Mangos, raw",
+   "cat": "fruit",
+   "g": 150,
+   "piece": 200,
+   "fdcId": 169910
+  },
+  {
+   "zh": [
+    "菠萝",
+    "凤梨",
+    "菠萝块"
+   ],
+   "usda": "Pineapple, raw, all varieties",
+   "cat": "fruit",
+   "g": 150,
+   "fdcId": 169124
+  },
+  {
+   "zh": [
+    "猕猴桃",
+    "奇异果"
+   ],
+   "usda": "Kiwifruit, green, raw",
+   "cat": "fruit",
+   "g": 80,
+   "piece": 80,
+   "fdcId": 168153
+  },
+  {
+   "zh": [
+    "荔枝"
+   ],
+   "usda": "Litchis, raw",
+   "cat": "fruit",
+   "g": 120,
+   "piece": 15,
+   "fdcId": 169086
+  },
+  {
+   "zh": [
+    "龙眼",
+    "桂圆"
+   ],
+   "usda": "Longans, raw",
+   "cat": "fruit",
+   "g": 100,
+   "fdcId": 169089
+  },
+  {
+   "zh": [
+    "樱桃",
+    "车厘子"
+   ],
+   "usda": "Cherries, sweet, raw",
+   "cat": "fruit",
+   "g": 100,
+   "fdcId": 171719
+  },
+  {
+   "zh": [
+    "柿子"
+   ],
+   "usda": "Persimmons, japanese, raw",
+   "cat": "fruit",
+   "g": 150,
+   "piece": 150,
+   "fdcId": 169941
+  },
+  {
+   "zh": [
+    "火龙果"
+   ],
+   "usda": "Pitanga, (surinam-cherry), raw",
+   "cat": "fruit",
+   "g": 150,
+   "fdcId": 169129
+  },
+  {
+   "zh": [
+    "红枣",
+    "枣",
+    "大枣"
+   ],
+   "usda": "Jujube, raw",
+   "cat": "fruit",
+   "g": 30,
+   "piece": 10,
+   "fdcId": 168151
+  },
+  {
+   "zh": [
+    "葡萄干"
+   ],
+   "usda": "Raisins, dark, seedless (Includes foods for USDA's Food Distribution Program)",
+   "cat": "fruit",
+   "g": 20,
+   "fdcId": 168165
+  },
+  {
+   "zh": [
+    "猪肉",
+    "瘦肉",
+    "里脊",
+    "猪里脊",
+    "肉丝",
+    "肉片",
+    "腌里脊",
+    "腌好的里脊",
+    "肉"
+   ],
+   "usda": "Pork, fresh, loin, whole, separable lean only, raw",
+   "cat": "meat",
+   "g": 100,
+   "fdcId": 168230
+  },
+  {
+   "zh": [
+    "五花肉",
+    "肥肉"
+   ],
+   "usda": "Pork, fresh, belly, raw",
+   "cat": "meat",
+   "g": 100,
+   "fdcId": 167812
+  },
+  {
+   "zh": [
+    "排骨",
+    "小排",
+    "猪排"
+   ],
+   "usda": "Pork, fresh, spareribs, separable lean and fat, raw",
+   "cat": "meat",
+   "g": 150,
+   "fdcId": 167853
+  },
+  {
+   "zh": [
+    "肉末",
+    "猪肉末",
+    "肉馅",
+    "肉沫"
+   ],
+   "usda": "Pork, fresh, ground, raw",
+   "cat": "meat",
+   "g": 80,
+   "fdcId": 167902
+  },
+  {
+   "zh": [
+    "猪肝"
+   ],
+   "usda": "Pork, fresh, variety meats and by-products, liver, raw",
+   "cat": "meat",
+   "g": 80,
+   "fdcId": 167862
+  },
+  {
+   "zh": [
+    "培根"
+   ],
+   "usda": "Pork, cured, bacon, unprepared",
+   "cat": "meat",
+   "g": 30,
+   "fdcId": 168277
+  },
+  {
+   "zh": [
+    "火腿",
+    "火腿肠"
+   ],
+   "usda": "Ham, sliced, regular (approximately 11% fat)",
+   "cat": "meat",
+   "g": 40,
+   "fdcId": 173864
+  },
+  {
+   "zh": [
+    "香肠",
+    "腊肠"
+   ],
+   "usda": "Sausage, pork, chorizo, link or ground, raw",
+   "cat": "meat",
+   "g": 50,
+   "fdcId": 173859
+  },
+  {
+   "zh": [
+    "牛肉",
+    "牛里脊",
+    "牛肉片"
+   ],
+   "usda": "Beef, loin, tenderloin roast, separable lean only, boneless, trimmed to 0\" fat, select, cooked, roasted",
+   "cat": "meat",
+   "g": 100,
+   "fdcId": 174006
+  },
+  {
+   "zh": [
+    "牛腩",
+    "牛肉块"
+   ],
+   "usda": "Beef, brisket, flat half, separable lean and fat, trimmed to 1/8\" fat, all grades, raw",
+   "cat": "meat",
+   "g": 120,
+   "fdcId": 168666
+  },
+  {
+   "zh": [
+    "牛肉末",
+    "牛肉馅"
+   ],
+   "usda": "Beef, ground, 80% lean meat / 20% fat, raw",
+   "cat": "meat",
+   "g": 80,
+   "fdcId": 174036
+  },
+  {
+   "zh": [
+    "羊肉"
+   ],
+   "usda": "Lamb, cubed for stew or kabob (leg and shoulder), separable lean only, trimmed to 1/4\" fat, raw",
+   "cat": "meat",
+   "g": 100,
+   "fdcId": 172508
+  },
+  {
+   "zh": [
+    "鸡肉",
+    "鸡块",
+    "鸡丁"
+   ],
+   "usda": "Chicken, broilers or fryers, meat only, raw",
+   "cat": "poultry",
+   "g": 120,
+   "fdcId": 171052
+  },
+  {
+   "zh": [
+    "鸡胸肉",
+    "鸡胸"
+   ],
+   "usda": "Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw",
+   "cat": "poultry",
+   "g": 120,
+   "fdcId": 171077
+  },
+  {
+   "zh": [
+    "鸡腿",
+    "鸡腿肉"
+   ],
+   "usda": "Chicken, broilers or fryers, dark meat, thigh, meat only, raw",
+   "cat": "poultry",
+   "g": 120,
+   "piece": 150,
+   "fdcId": 173627
+  },
+  {
+   "zh": [
+    "鸡翅",
+    "鸡翅中"
+   ],
+   "usda": "Chicken, broilers or fryers, wing, meat and skin, raw",
+   "cat": "poultry",
+   "g": 150,
+   "piece": 40,
+   "fdcId": 172390
+  },
+  {
+   "zh": [
+    "鸭肉",
+    "鸭"
+   ],
+   "usda": "Duck, domesticated, meat only, raw",
+   "cat": "poultry",
+   "g": 120,
+   "fdcId": 172410
+  },
+  {
+   "zh": [
+    "鱼",
+    "鱼肉",
+    "草鱼",
+    "鲤鱼",
+    "鱼片"
+   ],
+   "usda": "Fish, carp, raw",
+   "cat": "seafood",
+   "g": 150,
+   "fdcId": 171952
+  },
+  {
+   "zh": [
+    "鲈鱼"
+   ],
+   "usda": "Fish, sea bass, mixed species, raw",
+   "cat": "seafood",
+   "g": 150,
+   "fdcId": 175142
+  },
+  {
+   "zh": [
+    "三文鱼",
+    "鲑鱼"
+   ],
+   "usda": "Fish, salmon, Atlantic, farmed, raw",
+   "cat": "seafood",
+   "g": 120,
+   "fdcId": 175167
+  },
+  {
+   "zh": [
+    "鳕鱼"
+   ],
+   "usda": "Fish, cod, Pacific, raw (may have been previously frozen)",
+   "cat": "seafood",
+   "g": 120,
+   "fdcId": 174191
+  },
+  {
+   "zh": [
+    "带鱼"
+   ],
+   "usda": "Fish, mackerel, Atlantic, raw",
+   "cat": "seafood",
+   "g": 120,
+   "fdcId": 175119
+  },
+  {
+   "zh": [
+    "金枪鱼",
+    "吞拿鱼"
+   ],
+   "usda": "Fish, tuna, light, canned in water, drained solids (Includes foods for USDA's Food Distribution Program)",
+   "cat": "seafood",
+   "g": 60,
+   "fdcId": 173709
+  },
+  {
+   "zh": [
+    "虾",
+    "虾仁",
+    "大虾",
+    "冷冻虾仁",
+    "河虾"
+   ],
+   "usda": "Crustaceans, shrimp, raw",
+   "cat": "seafood",
+   "g": 100,
+   "fdcId": 175179
+  },
+  {
+   "zh": [
+    "螃蟹",
+    "蟹",
+    "小螃蟹",
+    "大闸蟹"
+   ],
+   "usda": "Crustaceans, crab, blue, raw",
+   "cat": "seafood",
+   "g": 120,
+   "fdcId": 174204
+  },
+  {
+   "zh": [
+    "鱿鱼",
+    "墨鱼"
+   ],
+   "usda": "Mollusks, squid, mixed species, raw",
+   "cat": "seafood",
+   "g": 100,
+   "fdcId": 174223
+  },
+  {
+   "zh": [
+    "蛤蜊",
+    "花甲",
+    "贝"
+   ],
+   "usda": "Mollusks, clam, mixed species, raw",
+   "cat": "seafood",
+   "g": 120,
+   "fdcId": 174214
+  },
+  {
+   "zh": [
+    "扇贝"
+   ],
+   "usda": "Mollusks, scallop, mixed species, raw",
+   "cat": "seafood",
+   "g": 100,
+   "fdcId": 174220
+  },
+  {
+   "zh": [
+    "牡蛎",
+    "生蚝"
+   ],
+   "usda": "Mollusks, oyster, eastern, wild, raw",
+   "cat": "seafood",
+   "g": 100,
+   "fdcId": 171978
+  },
+  {
+   "zh": [
+    "鸡蛋",
+    "蛋",
+    "红鸡蛋",
+    "水煮蛋",
+    "煎蛋",
+    "荷包蛋",
+    "蛋液"
+   ],
+   "usda": "Egg, whole, raw, fresh",
+   "cat": "egg",
+   "g": 50,
+   "piece": 50,
+   "fdcId": 171287
+  },
+  {
+   "zh": [
+    "鸭蛋",
+    "咸鸭蛋"
+   ],
+   "usda": "Egg, duck, whole, fresh, raw",
+   "cat": "egg",
+   "g": 60,
+   "piece": 70,
+   "fdcId": 172189
+  },
+  {
+   "zh": [
+    "鹌鹑蛋"
+   ],
+   "usda": "Egg, quail, whole, fresh, raw",
+   "cat": "egg",
+   "g": 30,
+   "piece": 10,
+   "fdcId": 172191
+  },
+  {
+   "zh": [
+    "皮蛋",
+    "松花蛋"
+   ],
+   "usda": "Egg, duck, whole, fresh, raw",
+   "cat": "egg",
+   "g": 60,
+   "piece": 60,
+   "fdcId": 172189
+  },
+  {
+   "zh": [
+    "豆腐",
+    "老豆腐",
+    "北豆腐"
+   ],
+   "usda": "Tofu, raw, firm, prepared with calcium sulfate",
+   "cat": "bean",
+   "g": 150,
+   "fdcId": 172475
+  },
+  {
+   "zh": [
+    "嫩豆腐",
+    "南豆腐",
+    "内酯豆腐"
+   ],
+   "usda": "Tofu, soft, prepared with calcium sulfate and magnesium chloride (nigari)",
+   "cat": "bean",
+   "g": 150,
+   "fdcId": 172449
+  },
+  {
+   "zh": [
+    "豆干",
+    "豆腐干",
+    "香干"
+   ],
+   "usda": "Tofu, dried-frozen (koyadofu)",
+   "cat": "bean",
+   "g": 50,
+   "fdcId": 172450
+  },
+  {
+   "zh": [
+    "腐竹",
+    "油豆皮"
+   ],
+   "usda": "Tofu, dried-frozen (koyadofu)",
+   "cat": "bean",
+   "g": 30,
+   "fdcId": 172450
+  },
+  {
+   "zh": [
+    "豆浆"
+   ],
+   "usda": "Soymilk, original and vanilla, unfortified",
+   "cat": "drink",
+   "g": 250,
+   "fdcId": 172446
+  },
+  {
+   "zh": [
+    "黄豆",
+    "大豆"
+   ],
+   "usda": "Soybeans, mature seeds, raw",
+   "cat": "bean",
+   "g": 30,
+   "fdcId": 174270
+  },
+  {
+   "zh": [
+    "红豆",
+    "赤小豆"
+   ],
+   "usda": "Beans, adzuki, mature seeds, cooked, boiled, without salt",
+   "cat": "bean",
+   "g": 60,
+   "fdcId": 173728
+  },
+  {
+   "zh": [
+    "绿豆"
+   ],
+   "usda": "Mung beans, mature seeds, cooked, boiled, without salt",
+   "cat": "bean",
+   "g": 60,
+   "fdcId": 174257
+  },
+  {
+   "zh": [
+    "黑豆"
+   ],
+   "usda": "Beans, black, mature seeds, cooked, boiled, without salt",
+   "cat": "bean",
+   "g": 60,
+   "fdcId": 173735
+  },
+  {
+   "zh": [
+    "鹰嘴豆"
+   ],
+   "usda": "Chickpeas (garbanzo beans, bengal gram), mature seeds, cooked, boiled, without salt",
+   "cat": "bean",
+   "g": 80,
+   "fdcId": 173757
+  },
+  {
+   "zh": [
+    "豆瓣酱",
+    "郫县豆瓣"
+   ],
+   "usda": "Miso",
+   "cat": "condiment",
+   "g": 15,
+   "fdcId": 172442
+  },
+  {
+   "zh": [
+    "牛奶",
+    "热牛奶",
+    "鲜奶",
+    "纯牛奶"
+   ],
+   "usda": "Milk, whole, 3.25% milkfat, with added vitamin D",
+   "cat": "dairy",
+   "g": 250,
+   "fdcId": 171265
+  },
+  {
+   "zh": [
+    "脱脂奶"
+   ],
+   "usda": "Milk, nonfat, fluid, with added vitamin A and vitamin D (fat free or skim)",
+   "cat": "dairy",
+   "g": 250,
+   "fdcId": 171269
+  },
+  {
+   "zh": [
+    "酸奶"
+   ],
+   "usda": "Yogurt, plain, whole milk",
+   "cat": "dairy",
+   "g": 150,
+   "fdcId": 171284
+  },
+  {
+   "zh": [
+    "奶酪",
+    "芝士",
+    "芝士片"
+   ],
+   "usda": "Cheese, cheddar (Includes foods for USDA's Food Distribution Program)",
+   "cat": "dairy",
+   "g": 20,
+   "fdcId": 173414
+  },
+  {
+   "zh": [
+    "黄油"
+   ],
+   "usda": "Butter, salted",
+   "cat": "oil",
+   "g": 10,
+   "fdcId": 173410
+  },
+  {
+   "zh": [
+    "淡奶油",
+    "动物奶油",
+    "鲜奶油"
+   ],
+   "usda": "Cream, fluid, heavy whipping",
+   "cat": "dairy",
+   "g": 30,
+   "fdcId": 170859
+  },
+  {
+   "zh": [
+    "炼乳"
+   ],
+   "usda": "Milk, canned, condensed, sweetened",
+   "cat": "sweet",
+   "g": 15,
+   "fdcId": 171275
+  },
+  {
+   "zh": [
+    "奶粉"
+   ],
+   "usda": "Milk, dry, whole, without added vitamin D",
+   "cat": "dairy",
+   "g": 25,
+   "fdcId": 173454
+  },
+  {
+   "zh": [
+    "花生",
+    "花生米"
+   ],
+   "usda": "Peanuts, all types, raw",
+   "cat": "nut",
+   "g": 25,
+   "fdcId": 172430
+  },
+  {
+   "zh": [
+    "核桃"
+   ],
+   "usda": "Nuts, walnuts, english",
+   "cat": "nut",
+   "g": 20,
+   "fdcId": 170187
+  },
+  {
+   "zh": [
+    "杏仁",
+    "巴旦木"
+   ],
+   "usda": "Nuts, almonds",
+   "cat": "nut",
+   "g": 20,
+   "fdcId": 170567
+  },
+  {
+   "zh": [
+    "腰果"
+   ],
+   "usda": "Nuts, cashew nuts, raw",
+   "cat": "nut",
+   "g": 20,
+   "fdcId": 170162
+  },
+  {
+   "zh": [
+    "芝麻",
+    "白芝麻",
+    "黑芝麻"
+   ],
+   "usda": "Seeds, sesame seeds, whole, dried",
+   "cat": "nut",
+   "g": 5,
+   "fdcId": 170150
+  },
+  {
+   "zh": [
+    "瓜子",
+    "葵花籽"
+   ],
+   "usda": "Seeds, sunflower seed kernels, dried",
+   "cat": "nut",
+   "g": 20,
+   "fdcId": 170562
+  },
+  {
+   "zh": [
+    "花生酱"
+   ],
+   "usda": "Peanut butter, smooth style, without salt",
+   "cat": "nut",
+   "g": 15,
+   "fdcId": 172470
+  },
+  {
+   "zh": [
+    "油",
+    "食用油",
+    "植物油",
+    "花生油",
+    "菜籽油",
+    "大豆油"
+   ],
+   "usda": "Oil, soybean, salad or cooking",
+   "cat": "oil",
+   "g": 10,
+   "fdcId": 171411
+  },
+  {
+   "zh": [
+    "橄榄油"
+   ],
+   "usda": "Oil, olive, salad or cooking",
+   "cat": "oil",
+   "g": 10,
+   "fdcId": 171413
+  },
+  {
+   "zh": [
+    "香油",
+    "芝麻油"
+   ],
+   "usda": "Oil, sesame, salad or cooking",
+   "cat": "oil",
+   "g": 5,
+   "fdcId": 171016
+  },
+  {
+   "zh": [
+    "猪油"
+   ],
+   "usda": "Lard",
+   "cat": "oil",
+   "g": 10,
+   "fdcId": 171401
+  },
+  {
+   "zh": [
+    "白糖",
+    "糖",
+    "砂糖",
+    "冰糖",
+    "方糖"
+   ],
+   "usda": "Sugars, granulated",
+   "cat": "condiment",
+   "g": 8,
+   "fdcId": 169655
+  },
+  {
+   "zh": [
+    "红糖",
+    "黑糖"
+   ],
+   "usda": "Sugars, brown",
+   "cat": "condiment",
+   "g": 10,
+   "fdcId": 168833
+  },
+  {
+   "zh": [
+    "蜂蜜"
+   ],
+   "usda": "Honey",
+   "cat": "sweet",
+   "g": 15,
+   "fdcId": 169640
+  },
+  {
+   "zh": [
+    "盐",
+    "食盐"
+   ],
+   "usda": "Salt, table",
+   "cat": "condiment",
+   "g": 2,
+   "fdcId": 173468
+  },
+  {
+   "zh": [
+    "酱油",
+    "生抽",
+    "老抽"
+   ],
+   "usda": "Soy sauce made from soy and wheat (shoyu)",
+   "cat": "condiment",
+   "g": 10,
+   "fdcId": 174277
+  },
+  {
+   "zh": [
+    "醋",
+    "米醋",
+    "陈醋",
+    "香醋"
+   ],
+   "usda": "Vinegar, distilled",
+   "cat": "condiment",
+   "g": 10,
+   "fdcId": 172237
+  },
+  {
+   "zh": [
+    "蚝油"
+   ],
+   "usda": "Sauce, oyster, ready-to-serve",
+   "cat": "condiment",
+   "g": 10,
+   "fdcId": 174529
+  },
+  {
+   "zh": [
+    "番茄酱"
+   ],
+   "usda": "Catsup",
+   "cat": "condiment",
+   "g": 15,
+   "fdcId": 168556
+  },
+  {
+   "zh": [
+    "淀粉",
+    "生粉",
+    "玉米淀粉"
+   ],
+   "usda": "Cornstarch",
+   "cat": "condiment",
+   "g": 8,
+   "fdcId": 169698
+  },
+  {
+   "zh": [
+    "料酒",
+    "黄酒"
+   ],
+   "usda": "Alcoholic beverage, wine, cooking",
+   "cat": "condiment",
+   "g": 10,
+   "fdcId": 169070
+  },
+  {
+   "zh": [
+    "果酱",
+    "草莓果酱",
+    "草莓酱"
+   ],
+   "usda": "Jams and preserves",
+   "cat": "sweet",
+   "g": 20,
+   "fdcId": 169641
+  },
+  {
+   "zh": [
+    "巧克力",
+    "黑巧克力",
+    "巧克力豆"
+   ],
+   "usda": "Chocolate, dark, 70-85% cacao solids",
+   "cat": "sweet",
+   "g": 20,
+   "fdcId": 170273
+  },
+  {
+   "zh": [
+    "牛奶巧克力"
+   ],
+   "usda": "Candies, milk chocolate",
+   "cat": "sweet",
+   "g": 20,
+   "fdcId": 167587
+  },
+  {
+   "zh": [
+    "可可粉",
+    "热可可粉"
+   ],
+   "usda": "Cocoa, dry powder, unsweetened",
+   "cat": "drink",
+   "g": 10,
+   "fdcId": 169593
+  },
+  {
+   "zh": [
+    "蛋糕",
+    "海绵蛋糕",
+    "小蛋糕",
+    "生日蛋糕"
+   ],
+   "usda": "Cake, sponge, commercially prepared",
+   "cat": "sweet",
+   "g": 80,
+   "fdcId": 172706
+  },
+  {
+   "zh": [
+    "奶油蛋糕",
+    "裱花蛋糕"
+   ],
+   "usda": "Cake, white, prepared from recipe with coconut frosting",
+   "cat": "sweet",
+   "g": 100,
+   "fdcId": 172698
+  },
+  {
+   "zh": [
+    "布丁",
+    "牛奶布丁",
+    "焦糖布丁"
+   ],
+   "usda": "Puddings, vanilla, ready-to-eat",
+   "cat": "sweet",
+   "g": 120,
+   "fdcId": 169608
+  },
+  {
+   "zh": [
+    "冰淇淋",
+    "雪糕"
+   ],
+   "usda": "Ice creams, vanilla",
+   "cat": "sweet",
+   "g": 80,
+   "fdcId": 167575
+  },
+  {
+   "zh": [
+    "曲奇",
+    "黄油饼干"
+   ],
+   "usda": "Cookies, butter, commercially prepared, enriched",
+   "cat": "sweet",
+   "g": 30,
+   "piece": 8,
+   "fdcId": 174950
+  },
+  {
+   "zh": [
+    "薯片"
+   ],
+   "usda": "Snacks, potato chips, plain, salted",
+   "cat": "sweet",
+   "g": 30,
+   "fdcId": 169677
+  },
+  {
+   "zh": [
+    "爆米花"
+   ],
+   "usda": "Snacks, popcorn, air-popped",
+   "cat": "sweet",
+   "g": 20,
+   "fdcId": 167959
+  },
+  {
+   "zh": [
+    "橙汁",
+    "果汁"
+   ],
+   "usda": "Orange juice, raw (Includes foods for USDA's Food Distribution Program)",
+   "cat": "drink",
+   "g": 250,
+   "fdcId": 169098
+  },
+  {
+   "zh": [
+    "可乐",
+    "汽水"
+   ],
+   "usda": "Beverages, carbonated, cola, regular",
+   "cat": "drink",
+   "g": 330,
+   "fdcId": 174852
+  },
+  {
+   "zh": [
+    "咖啡",
+    "美式",
+    "黑咖啡"
+   ],
+   "usda": "Beverages, coffee, brewed, prepared with tap water",
+   "cat": "drink",
+   "g": 240,
+   "fdcId": 171890
+  },
+  {
+   "zh": [
+    "红茶",
+    "绿茶",
+    "茶",
+    "乌龙茶",
+    "茶水"
+   ],
+   "usda": "Beverages, tea, black, brewed, prepared with tap water",
+   "cat": "drink",
+   "g": 240,
+   "fdcId": 173227
+  },
+  {
+   "zh": [
+    "啤酒"
+   ],
+   "usda": "Alcoholic beverage, beer, regular, all",
+   "cat": "drink",
+   "g": 330,
+   "fdcId": 168746
+  }
+ ]
+}

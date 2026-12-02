@@ -84,7 +84,7 @@ const add = (summary, file) => {
 };
 
 const house = add('在小房子跟姐姐说以后输了不赖账', '2026-11-20-群小房子.md');
-const friend = add('群友461私下说她不喜欢被叫外号', '2026-11-21-抖音群友461.md');
+const friend = add('群友462私下说她不喜欢被叫外号', '2026-11-21-抖音群友462.md');
 const NOW = Date.parse('2026-11-26T12:00:00Z');
 const gate = (id, ev, extra = {}) => ({ at: NOW - 86_400e3, id, kind: '新习惯', page: '我自己', quote: '输了就认，不找补。', derived: false, text: '这几件事好像在给你添一条做法：输了就痛快认。', evidence: [{ id: ev.id, summary: ev.summary }], shown: false, ...extra });
 fs.writeFileSync(path.join(brain, '经历', '判定门.jsonl'), `${[

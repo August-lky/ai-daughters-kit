@@ -201,7 +201,7 @@ export const FOODS = Object.freeze([
   { re: /蛋/, carbs: 3, fat: 14, protein: 14, fiber: 0, water: 80, tasty: 0.5 },
   { re: /[鱼虾蟹贝]/, carbs: 3, fat: 9, protein: 22, fiber: 0, water: 90, tasty: 0.6 },
   { re: /[肉鸡鸭牛猪]|排骨|培根|火腿/, carbs: 10, fat: 20, protein: 22, fiber: 0, water: 80, tasty: 0.7 },
-  { re: /菜|沙拉|豆腐|蘑菇|主人所在城市青|茄子?|黄瓜|土豆|番茄|西红柿|胡萝卜|西兰花|豆芽|芹菜|萝卜|南瓜|冬瓜|丝瓜|豆角|莲藕/, carbs: 10, fat: 8, protein: 4, fiber: 3, water: 130, tasty: 0.4 },
+  { re: /菜|沙拉|豆腐|蘑菇|上海青|茄子?|黄瓜|土豆|番茄|西红柿|胡萝卜|西兰花|豆芽|芹菜|萝卜|南瓜|冬瓜|丝瓜|豆角|莲藕/, carbs: 10, fat: 8, protein: 4, fiber: 3, water: 130, tasty: 0.4 },
 ]);
 
 /** 认不出来的东西当一份普通点心。 */

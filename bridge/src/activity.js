@@ -65,7 +65,7 @@ const conditions = (root, rnow, opts) => {
  * 现在：土干三天以后开始蔫、干满七天枯死（得拔掉重种）；草多了抢肥长得慢；五度以下几乎不长，结冰天不耐寒的会冻坏；
  * 下雨只算从这会儿起浇过（以前那几天照算干的）。
  */
-const HARDY = /菠菜|大蒜|蒜|葱|萝卜|白菜|青菜|主人所在城市青|油菜|豌豆|蚕豆|香菜/;
+const HARDY = /菠菜|大蒜|蒜|葱|萝卜|白菜|青菜|上海青|油菜|豌豆|蚕豆|香菜/;
 
 function grow(p, rnow, rain, tempC) {
   if (p.dead) { p.lastCalc = rnow; return p; }

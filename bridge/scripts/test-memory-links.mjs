@@ -84,7 +84,7 @@ const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest
 const SCOPE_TABLE = [
   ['家/小鲸鱼/聊天记录/2026-11-05-老大.md', 'private'], ['家/小鲸鱼/聊天记录/2026-11-05-姐姐.md', 'private'], ['sister/聊天记录/2026-11-05.md', 'private'],
   ['家/小鲸鱼/聊天记录/2026-11-05-私聊某某.md', 'private'], ['家/小鲸鱼/聊天记录/2026-11-05-群小房子.md', 'group'], ['家/小鲸鱼/聊天记录/2026-11-05-抖音老大.md', 'private'],
-  ['家/小鲸鱼/聊天记录/2026-11-05-抖音群友461.md', 'friend'], ['state/explore-impressions.jsonl', 'self'], ['douyin/video-impressions.jsonl', 'self'], ['不认识的东西', 'private'],
+  ['家/小鲸鱼/聊天记录/2026-11-05-抖音群友462.md', 'friend'], ['state/explore-impressions.jsonl', 'self'], ['douyin/video-impressions.jsonl', 'self'], ['不认识的东西', 'private'],
 ];
 
 {

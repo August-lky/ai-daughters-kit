@@ -44,6 +44,7 @@
     同输入同输出（不用随机数），算好的布局按内容缓存。
   - 实体放在「提到它最多的脑区」里（身体 / 心情 / 作息的点固定在各自的区）。
 """
+import gc
 import hashlib
 import json
 import math
@@ -51,7 +52,9 @@ import re
 import threading
 import time
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from operator import itemgetter
 from pathlib import Path
 
 import numpy as np
@@ -295,17 +298,20 @@ def compute_layout(nodes, links):
         src = dst = np.zeros(0, dtype=int)
         wt = np.zeros(0)
 
+    # 每轮都一样的量提到循环外（2026-12-02，值逐位不变）：槽位的位置；点换位只在自己区里换，所以「点所在槽位的圈心」就是它自己区的圈心 cx[点]
+    px = cx + slot_rho * np.cos(slot_theta)               # 槽位的位置
+    py = cy + slot_rho * np.sin(slot_theta)
+    src_cx = cx[src]
+    src_cy = cy[src]
     for _round in range(LAYOUT_ROUNDS):
         slot_of_node = np.empty(n_all, dtype=int)
         slot_of_node[occ] = np.arange(n_all)
-        px = cx + slot_rho * np.cos(slot_theta)           # 槽位的位置
-        py = cy + slot_rho * np.sin(slot_theta)
         node_x = px[slot_of_node]
         node_y = py[slot_of_node]
         want = slot_theta[slot_of_node].copy()
         if len(src):
-            dx = node_x[dst] - cx[slot_of_node][src]
-            dy = node_y[dst] - cy[slot_of_node][src]
+            dx = node_x[dst] - src_cx
+            dy = node_y[dst] - src_cy
             dist = np.hypot(dx, dy)
             good = dist > 1e-6
             safe = np.where(good, dist, 1.0)
@@ -343,11 +349,10 @@ def compute_layout(nodes, links):
 
 def layout_for(nodes, links):
     """带缓存的 compute_layout：点（id、区、重要度、新鲜度的粗粒度）和边都一样就直接用上次的。"""
-    h = hashlib.sha1()
-    for n in sorted(nodes, key=lambda x: x["id"]):
-        h.update(f"{n['id']}|{n['region']}|{round(float(n.get('importance') or 0), 2)}|{round(float(n.get('recency') or 0), 2)}|{n.get('isSelf', '')}\n".encode("utf-8"))
-    for l in sorted(links, key=lambda x: (x["source"], x["target"], x["type"])):
-        h.update(f"{l['source']}>{l['target']}:{l['type']}\n".encode("utf-8"))
+    h = hashlib.sha1()               # 一次喂整段和一行行喂，指纹一样；排序用 itemgetter 比 lambda 快（全量 38 万条线）
+    h.update("".join(f"{n['id']}|{n['region']}|{round(float(n.get('importance') or 0), 2)}|{round(float(n.get('recency') or 0), 2)}|{n.get('isSelf', '')}\n"
+                     for n in sorted(nodes, key=itemgetter("id"))).encode("utf-8"))
+    h.update("".join(f"{l['source']}>{l['target']}:{l['type']}\n" for l in sorted(links, key=itemgetter("source", "target", "type"))).encode("utf-8"))
     key = h.hexdigest()
     with _layout_lock:
         hit = _layout_cache.get(key)
@@ -505,9 +510,8 @@ def _num(x, d=0.0):
         return d
 
 
-def make_node(nid, ntype, region, *, label, summary, text, source="", at_ms=0.0, importance=0.5, private=False,
-              place="", emotion=None, emotion_strength=0.0, now_ms=None, machine_time=False, skew_ms=0.0, **extra):
-    """at_ms：这个点的时间（毫秒）。machine_time=True 表示它来自本机时钟（比真实时间快 skew_ms），这里扣掉再给页面。"""
+def _recency(ntype, at_ms, now_ms, machine_time, skew_ms):
+    """(真实时间毫秒, 新鲜度)：make_node 和挑名额用的点（_row_stub）都走这里。"""
     at_real = (at_ms - skew_ms) if (machine_time and at_ms) else at_ms
     age_days = max(0.0, ((now_ms if now_ms is not None else time.time() * 1000) - at_real) / 86400000.0) if at_real else None
     if ntype == "identity":
@@ -516,6 +520,13 @@ def make_node(nid, ntype, region, *, label, summary, text, source="", at_ms=0.0,
         recency = 0.5
     else:
         recency = 0.5 ** (age_days / RECENCY_HALF_LIFE_DAYS)
+    return at_real, recency
+
+
+def make_node(nid, ntype, region, *, label, summary, text, source="", at_ms=0.0, importance=0.5, private=False,
+              place="", emotion=None, emotion_strength=0.0, now_ms=None, machine_time=False, skew_ms=0.0, **extra):
+    """at_ms：这个点的时间（毫秒）。machine_time=True 表示它来自本机时钟（比真实时间快 skew_ms），这里扣掉再给页面。"""
+    at_real, recency = _recency(ntype, at_ms, now_ms, machine_time, skew_ms)
     node = {
         "id": nid, "type": ntype, "typeLabel": TYPE_LABEL.get(ntype, ntype), "region": region,
         "label": clip(label, 26), "summary": clip(summary, 90), "text": MASK(str(text or "").strip()),
@@ -623,6 +634,13 @@ def _experience_nodes(brain, now_ms):
     root = Path(brain.root)
     aliases = _people_aliases()
     other_ids = _other_shared_ids(brain)
+    scope_memo = {}                 # 同一个文件被好多条经历引用：一次建图里只看一回（轮回的要读文件头）
+
+    def scope_of(rel):
+        if rel not in scope_memo:
+            scope_memo[rel] = scope_of_file(rel, root)
+        return scope_memo[rel]
+
     out = []
     for it in _read_versioned(Path(brain.dir) / "经历" / "经历.jsonl", "item"):
         summary = str(it.get("summary") or "").strip()
@@ -630,7 +648,7 @@ def _experience_nodes(brain, now_ms):
             continue
         times = sorted(str(t) for t in (it.get("times") or []))
         refs = [r for r in (it.get("refs") or []) if isinstance(r, dict) and r.get("file")]
-        scope = max((scope_of_file(r["file"], root) for r in refs), key=lambda s: SCOPE_RANK[s], default="self")
+        scope = max((scope_of(r["file"]) for r in refs), key=lambda s: SCOPE_RANK[s], default="self")
         who = [str(w) for w in (it.get("who") or [])]
         emo, st = detect_emotion(summary)
         people = sorted({aliases[w] for w in who if w in aliases})
@@ -795,12 +813,12 @@ def is_novel_row(row, brain):
     return memindex.is_novel_path(Path(brain.dir) / (src + ".md"))
 
 
-def _row_node(row, brain, pressed_ids, now_ms, skew):
+def _row_fields(row, brain, pressed_ids):
+    """一块的 (类型, 脑区, 重要度, 压着没有)：_row_node 和挑名额用的 _row_stub 都走这里。"""
     ntype, region = classify(row, brain, pressed_ids)
     meta = row.get("meta") or {}
-    text = row["text"]
     kind = row["kind"]
-    imp = float(row["weight"]) if row.get("weight") is not None else memindex.importance_for(kind, text)
+    imp = float(row["weight"]) if row.get("weight") is not None else memindex.importance_for(kind, row["text"])
     if kind == "聊天记录":
         imp = min(imp, 0.3)            # 原话是原料，不是结论：重要度压低，别把真正提炼过的挤下去
     if meta.get("heavy"):
@@ -808,6 +826,34 @@ def _row_node(row, brain, pressed_ids, now_ms, skew):
     pressed = meta.get("epId") in pressed_ids
     if pressed:
         imp = min(1.0, imp + 0.2)
+    return ntype, region, imp, pressed
+
+
+def _row_stub(row, i, brain, pressed_ids, now_ms, skew):
+    """挑名额用的轻量点：只带 _select 和经历出处要看的几样（类型、脑区、重要度、新鲜度、来源种类、压着），_row 是索引里的行号。
+    2026-12-02：按名额出图时只有选上的一千多块才值得做成完整的点（情绪、标题、摘要、抹数字），妹妹 7 万多块全做一遍要两三秒。
+    这几样和 _row_node 出来的一模一样（同一套 _row_fields、_recency，同样的取舍位数）。"""
+    ntype, region, imp, pressed = _row_fields(row, brain, pressed_ids)
+    _at, recency = _recency(ntype, float(row["date_ts"] or 0) * 1000.0, now_ms, row["kind"] in ("瞬间", "记过的事"), skew)
+    stub = {"id": row["id"], "type": ntype, "region": region, "importance": round(max(0.0, min(1.0, imp)), 3),
+            "recency": round(recency, 3), "origin": row["kind"], "_row": i}
+    if pressed:
+        stub["pressed"] = True
+    return stub
+
+
+def _full_row_node(row, brain, pressed_ids, now_ms, skew):
+    """建图用的完整点：_row_node 再带上内部字段 _src（出处，算相邻、身份各页用，输出前去掉）。"""
+    node = _row_node(row, brain, pressed_ids, now_ms, skew)
+    node["_src"] = row["source"]
+    return node
+
+
+def _row_node(row, brain, pressed_ids, now_ms, skew):
+    ntype, region, imp, pressed = _row_fields(row, brain, pressed_ids)
+    meta = row.get("meta") or {}
+    text = row["text"]
+    kind = row["kind"]
     top = ((meta.get("mood") or {}).get("top")) if meta else None
     emo, strength = detect_emotion(f"{text} {meta.get('brief', '')}", top, min_hits=2 if kind == "聊天记录" else 1)
     stem = str(row["source"]).split("/")[-1]
@@ -1363,19 +1409,20 @@ TOPK_CHUNK = 64             # top_k_cols：每行按这么宽一段先取段内�
 def top_k_cols(blk, k):
     """每行最大的 k 个数的列号（每行 k 个，次序不管；调用方自己按「值大的在前、同值列号小的在前」排）。
     选出的集合和 np.argpartition(-blk, k - 1, axis=1)[:, :k] 完全一样（2026-12-02 前就是用它，妹妹全量 7 万多列一行行选要半分钟以上）。
-    做法：每行切成 TOPK_CHUNK 宽的段，先求每段最大（读一遍），取最大的 k+1 段，连同切剩的尾巴，在这几百个数里找前 k+1 名。
-      前 k+1 名一定在这几段里：没选上的段，段内最大也不超过选上的 k+1 段的段内最大，而那是 k+1 个不同的数；
+    做法：每行的列分成 n // TOPK_CHUNK 组（第 q 组 = 第 q、q+组数、q+2×组数……列，各 TOPK_CHUNK 个），先求每组最大（读一遍），
+      取最大的 k+1 组，连同分剩的尾巴，在这几百个数里找前 k+1 名。
+      前 k+1 名一定在这几组里：没选上的组，组内最大也不超过选上的 k+1 组的组内最大，而那是 k+1 个不同的数；
       第 k 名比第 k+1 名严格大时，前 k 名是唯一的一组，跟 argpartition 选的一样；
       两者相等（并列卡在边上，argpartition 挑哪个看它自己的算法）时，这一行原样交给 argpartition，所以并列也一样。"""
     nb, n = blk.shape
     c = TOPK_CHUNK
-    nchunk = n // c
-    if k < 1 or nchunk < k + 1:
+    ngroup = n // c
+    if k < 1 or ngroup < k + 1:
         return np.argpartition(-blk, k - 1, axis=1)[:, :k]
-    nf = nchunk * c
-    chunk_max = blk[:, :nf].reshape(nb, nchunk, c).max(axis=2)
-    best = np.argpartition(-chunk_max, k, axis=1)[:, :k + 1]
-    cols = (best[:, :, None] * c + np.arange(c)).reshape(nb, -1)
+    nf = ngroup * c
+    group_max = blk[:, :nf].reshape(nb, c, ngroup).max(axis=1)        # 按组跳着取列：内层连续，比按段切快一倍
+    best = np.argpartition(-group_max, k, axis=1)[:, :k + 1]
+    cols = (best[:, :, None] + ngroup * np.arange(c)).reshape(nb, -1)
     if nf < n:
         cols = np.concatenate([cols, np.broadcast_to(np.arange(nf, n), (nb, n - nf))], axis=1)
     vals = np.take_along_axis(blk, cols, axis=1)
@@ -1387,9 +1434,93 @@ def top_k_cols(blk, k):
     return out
 
 
+SEM_BLOCK = 512             # 语义近邻一次乘多少行
+
+
+def _semantic_tops(m, k):
+    """每个点意思最近的 k 个：[(这一块的起始行, 每行的列号列表, 每行的余弦列表)]，每行按「余弦大的在前、同值列号小的在前」排好。
+    全量时有上万个点，整张相似度矩阵放不下（9000² × 4 字节 = 300 多 MB）：一次算 SEM_BLOCK 行，用完就丢。
+    2026-12-02：这一乘（512 行一块、每块乘全部）不能改形状——OpenBLAS 换个切法（只乘一段列、借对称少乘一半、换行数），
+    同一对的余弦末位会变，线的权重和坐标就跟以前对不上了。所以只改了乘完以后怎么挑（top_k_cols），乘法原样。
+    流水线：乘第 i+1 块（OpenBLAS 多核）的同时，另一个线程在第 i 块里挑（单核）；两块缓冲轮着用，一块挑完才拿去装下下块。"""
+    n = len(m)
+    starts = list(range(0, n, SEM_BLOCK))
+    width = min(SEM_BLOCK, n)
+    bufs = [np.empty((width, n), dtype=m.dtype) for _ in range(min(2, len(starts)))]   # 写进现成的内存：结果逐位一样，少反复申请几百 MB
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="graph-pick") as pool:
+        jobs = []
+        for bi, s0 in enumerate(starts):
+            if bi >= 2:
+                jobs[bi - 2].result()           # 这块缓冲上上块还在用：等它挑完
+            blk = np.matmul(m[s0:s0 + SEM_BLOCK], m.T, out=bufs[bi % 2][:min(SEM_BLOCK, n - s0)])
+            jobs.append(pool.submit(_pick_block, blk, s0, k))
+        return [j.result() for j in jobs]
+
+
+def _pick_block(blk, s0, k):
+    """一块相似度里每行挑最近的 k 个（自己那一格先记成 -1），按「余弦大的在前、同值列号小的在前」排好。"""
+    rr = np.arange(blk.shape[0])
+    blk[rr, s0 + rr] = -1.0
+    top = top_k_cols(blk, k)
+    vals = np.take_along_axis(blk, top, axis=1)
+    order = np.lexsort((top, -vals), axis=1)
+    return s0, np.take_along_axis(top, order, axis=1).tolist(), np.take_along_axis(vals, order, axis=1).tolist()
+
+
+def _start_semantic(mat, row_pos, sem_ids, background=True):
+    """开始算语义近邻，返回「取结果」的函数（点太少、没有向量时返回 None）。background=True 时在后台线程算，取结果时等它算完；
+    线程里出的错在取结果时原样抛出来。"""
+    if mat is None or len(sem_ids) <= 2:
+        return None
+    m = mat[np.array([row_pos[i] for i in sem_ids])]
+    k = min(3, len(sem_ids) - 1)
+    if not background:
+        res = _semantic_tops(m, k)
+        return lambda: res
+    box = {}
+
+    def run():
+        try:
+            box["res"] = _semantic_tops(m, k)
+        except BaseException as e:  # noqa: BLE001
+            box["err"] = e
+
+    th = threading.Thread(target=run, daemon=True, name="graph-semantic")
+    th.start()
+
+    def result():
+        th.join()
+        if "err" in box:
+            raise box["err"]
+        return box["res"]
+    return result
+
+
+_gc_lock = threading.Lock()
+_gc_hold = {"depth": 0, "was": True}
+
+
 def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_MIN, pre=None, edge_k=DEFAULT_EDGE_K):
     """整理一个人的图。返回 (图 dict, 全文表 {id: 点})；图里的点只带摘要，全文走 node_detail。
-    limit=0 = 全量（所有记忆块和实体一个不少）；edge_k 见 prune_links。"""
+    limit=0 = 全量（所有记忆块和实体一个不少）；edge_k 见 prune_links。
+    2026-12-02：建图期间先停掉自动的循环垃圾回收。全量图一次要新建几百万个字典、列表，自动回收会一遍遍把整个进程的对象
+    （妹妹的索引、语料也在里面）从头扫到尾，妹妹全量里光这个就好几秒；建完照常打开（几个图同时建，最后一个建完才打开）。
+    引用计数照常回收，只是有环的垃圾晚一会儿收。结果不受影响。"""
+    with _gc_lock:
+        if _gc_hold["depth"] == 0:
+            _gc_hold["was"] = gc.isenabled()
+            gc.disable()
+        _gc_hold["depth"] += 1
+    try:
+        return _build_graph(brain, limit, now, recent_min, edge_k)
+    finally:
+        with _gc_lock:
+            _gc_hold["depth"] -= 1
+            if _gc_hold["depth"] == 0 and _gc_hold["was"]:
+                gc.enable()
+
+
+def _build_graph(brain, limit, now, recent_min, edge_k):
     brain = brain if isinstance(brain, memindex.Brain) else memindex.get_brain(brain)
     limit = norm_limit(limit)
     full_mode = limit == 0
@@ -1407,15 +1538,22 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
     pressed_j = _read_json(brain.pressed, {})
     pressed_ids = {str(x.get("id")) for x in (pressed_j.get("items") or [])} if isinstance(pressed_j, dict) else set()
 
-    cands = []
+    keep = [i for i, row in enumerate(rows) if not is_novel_row(row, brain)]
     row_pos = {}           # 点 id -> 在索引里的行号（语义邻居、相邻用）
-    for i, row in enumerate(rows):
-        if is_novel_row(row, brain):
-            continue
-        node = _row_node(row, brain, pressed_ids, now_ms, skew)
-        node["_src"] = row["source"]
-        cands.append(node)
-        row_pos[node["id"]] = i
+    for i in keep:
+        row_pos[rows[i]["id"]] = i
+    sem_ids = sem_job = None
+    if full_mode:
+        # 全量时图里的索引块就是这些、次序也一样，语义近邻现在就能在后台算起来（矩阵乘法、排序在 numpy / OpenBLAS 里，放开了 GIL），
+        # 主线程接着做点、抽实体、连别的线。连语义线之前会再核对一遍点，对不上就重算（见「意思很近」）
+        sem_ids = [rows[i]["id"] for i in keep]
+        sem_job = _start_semantic(mat, row_pos, sem_ids)
+    cands = []
+    for i in keep:
+        if full_mode:
+            cands.append(_full_row_node(rows[i], brain, pressed_ids, now_ms, skew))
+        else:
+            cands.append(_row_stub(rows[i], i, brain, pressed_ids, now_ms, skew))     # 选上了再做成完整的点（见下面「名额」）
 
     hormone_nodes, rhythm = _hormone_nodes(brain, aux, now_ms, skew)
     cands += hormone_nodes
@@ -1467,6 +1605,7 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
         if exp_kept or src_ids:
             room = max(MIN_LIMIT, room - len(exp_kept) - len(src_ids))
         chosen = _select([n for n in cands if n["id"] not in src_set], room, entity_budget) + [cand_by_id[c] for c in src_ids] + exp_kept
+        chosen = [_full_row_node(rows[n["_row"]], brain, pressed_ids, now_ms, skew) if "_row" in n else n for n in chosen]
     for n in chosen:
         if n["id"] in chunk_lines:
             n["lines"] = list(chunk_lines[n["id"]])
@@ -1497,6 +1636,10 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
     sel_ids = {n["id"] for n in chosen}
     recall_nodes = [n for n in recall_nodes if any((p in sel_ids) or (ep_of_id.get(p) in sel_ids) for p in n["_picks"])]
     chosen += recall_nodes
+    if not full_mode:
+        # 按名额出图：语义近邻要的点（选上的索引块）到这里才定，也先在后台算着
+        sem_ids = [n["id"] for n in chosen if n["id"] in row_pos]
+        sem_job = _start_semantic(mat, row_pos, sem_ids)
 
     # 实体
     global_texts = [r["text"] for r in rows] if rows else None
@@ -1587,25 +1730,24 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
         for (p1, a), (p2, b) in zip(lst, lst[1:]):
             if p2 - p1 <= 3 and abs((nodes_by_id[a]["at"] or 0) - (nodes_by_id[b]["at"] or 0)) <= 6 * 3600 * 1000:
                 link(a, b, "adjacent", 0.35)
-    # 意思很近（语义 top-k）：只用索引里存好的向量
-    sem_ids = [n["id"] for n in chosen if n["id"] in row_pos]
-    if mat is not None and len(sem_ids) > 2:
-        idx = np.array([row_pos[i] for i in sem_ids])
-        m = mat[idx]
-        k = min(3, len(sem_ids) - 1)
-        # 全量时有上万个点，整张相似度矩阵放不下（9000² × 4 字节 = 300 多 MB）：一次算 512 行，用完就丢
-        for s0 in range(0, len(sem_ids), 512):
-            blk = m[s0:s0 + 512] @ m.T
-            rr = np.arange(blk.shape[0])
-            blk[rr, s0 + rr] = -1.0
-            top = top_k_cols(blk, k)
-            for r in range(blk.shape[0]):
+    # 记忆强度要读、要算好几秒（纯 Python），趁后台线程还在乘矩阵先取好；写到点上还在原来的位置（下面「记忆强度」）
+    strength = _strength_map(brain, now, [n["id"] for n in chosen])
+    # 意思很近（语义 top-k）：只用索引里存好的向量。前面已经在后台算着了（sem_job），这里等它算完、按原来的次序连线
+    sem_ids_now = [n["id"] for n in chosen if n["id"] in row_pos]
+    if sem_ids_now != sem_ids:              # 后来加的点里有和索引块同 id 的（照理不会有）：按现在的点重算，结果和不提前算一样
+        sem_ids = sem_ids_now
+        sem_job = _start_semantic(mat, row_pos, sem_ids, background=False)
+    if sem_job is not None:
+        sem_region = [nodes_by_id[i]["region"] for i in sem_ids]
+        for s0, top, vals in sem_job():
+            for r in range(len(top)):
+                if vals[r][0] < 0.62:
+                    continue                                            # 最像的都不到同区的线，这一行连不出线
                 nid = sem_ids[s0 + r]
                 cnt = 0
-                for j in sorted(top[r], key=lambda jj: (-blk[r, jj], jj)):
-                    sim = float(blk[r, j])
+                for j, sim in zip(top[r], vals[r]):
                     other_id = sem_ids[j]
-                    same = nodes_by_id[nid]["region"] == nodes_by_id[other_id]["region"]
+                    same = sem_region[s0 + r] == sem_region[j]
                     # bge-small 里「不相干」的余弦也有 0.3~0.45；同区 0.62 以上才连，跨区 0.74 以上才连，所以长线少
                     if sim >= (0.62 if same else 0.74) and cnt < 2:
                         link(nid, other_id, "semantic", sim)
@@ -1650,8 +1792,7 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
         if str(n["id"]).startswith("recall:") and _num(n["at"]) >= now_ms - recent_min * 60000.0:
             n["recentlyRecalled"] = True
 
-    # 记忆强度（记#10）：索引块才有；经历、实体这些没有
-    strength = _strength_map(brain, now, [n["id"] for n in chosen])
+    # 记忆强度（记#10）：索引块才有；经历、实体这些没有（强度在连语义线之前就取好了，见上面）
     for n in chosen:
         st = strength.get(n["id"])
         if st:
@@ -1741,7 +1882,7 @@ def _bg_rebuild(brain, key, limit, edge_k, recent_min, sig):
         t = time.time()
         graph, full = build_graph(brain, limit=limit, now=t, recent_min=recent_min, edge_k=edge_k)
         with _lock:
-            _cache[key] = {"sig": sig, "at": t, "graph": graph, "full": full}
+            _cache[key] = {"sig": sig, "at": time.time(), "graph": graph, "full": full}     # 「at」记建完的时刻，见 _entry
     except Exception:  # noqa: BLE001
         pass                       # 这一轮没算成，旧的还在，下次再试
     finally:
@@ -1769,8 +1910,11 @@ def _entry(brain, key, limit, edge_k, recent_min, now, ttl, bg_min_age=None):
             ent = _cache.get(key)
             if ent and ent["sig"] == sig and (full_mode or now - ent["at"] <= ttl):
                 return ent
+        t0 = time.time()
         graph, full = build_graph(brain, limit=limit, now=now, recent_min=recent_min, edge_k=edge_k)
-        ent = {"sig": sig, "at": now, "graph": graph, "full": full}
+        # 2026-12-02：「at」记建完的时刻（开始的时刻 + 建了多久）。原来记开始的时刻：妹妹全量要建一两分钟，这期间激素、索引一动指纹就变，
+        # 建完马上再来一个请求就又「旧了 20 秒以上」，立刻在后台再建一遍全量，跟紧接着的请求抢 CPU（12-02 测试里姐姐的图因此慢了几倍）
+        ent = {"sig": sig, "at": now + (time.time() - t0), "graph": graph, "full": full}
         with _lock:
             _cache[key] = ent
         return ent

@@ -662,9 +662,9 @@ export function checkSenseClaim(claim, at, who, facts, sf) {
     const ev = rows.slice(-2).map((r) => { const dims = Object.entries(r.taste).filter(([, v]) => Number(v) >= 2).map(([k, v]) => `${Object.keys(TASTE_CN).find((x) => TASTE_CN[x] === k) || k}${v}`).join(' ');
 
  return `舌头 ${hmOf(r.at)} 尝了${r.what}${dims ? `：${dims}` : ''}${r.sentence ? `（${clip(r.sentence, 30)}）` : ''}`; });
-    // 菜名里的字（做法和常见修饰不算）她说到了就算说的是这口：「尝了，蒜够」对「蒜蓉炒主人所在城市青」
+    // 菜名里的字（做法和常见修饰不算）她说到了就算说的是这口：「尝了，蒜够」对「蒜蓉炒上海青」
     const said = claim.full || c;
-    const food = rows.find((r) => [...r.what.replaceAll(/[炒煮炖烧烤蒸煎拌炸焖熬泡的了和与嫩清红白大小主人所在城市]/g, '')].some((ch) => said.includes(ch)));
+    const food = rows.find((r) => [...r.what.replaceAll(/[炒煮炖烧烤蒸煎拌炸焖熬泡的了和与嫩清红白大小上海]/g, '')].some((ch) => said.includes(ch)));
     const word = Object.keys(TASTE_CN).find((x) => said.includes(x) && rows.some((r) => Number(r.taste[TASTE_CN[x]]) >= 2));
 
     if (food) return { verdict: 'match', why: `舌头尝过「${food.what}」`, evidence: ev };

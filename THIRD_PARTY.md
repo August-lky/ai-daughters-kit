@@ -19,6 +19,12 @@
 | `bridge/public/vendor/draw/perfect-freehand.cjs.js` | [perfect-freehand](https://github.com/steveruizok/perfect-freehand) 1.2.2 | Stephen Ruiz Ltd | MIT（`perfect-freehand.LICENSE`） | 无 |
 | `bridge/public/vendor/draw/simplex-noise.cjs.js` | [simplex-noise](https://github.com/jwagner/simplex-noise.js) 4.0.3 | Jonas Wagner | MIT（`simplex-noise.LICENSE`） | 无 |
 
+| `bridge/data/nutrition/usda-sr-legacy.json` | 美国农业部 FoodData Central「SR Legacy」（2018-04） | U.S. Department of Agriculture | 公有领域（美国政府作品） | 转成每 100 克可食部的精简 JSON；`zh-foods.json` 是我们写的中文食材对照 |
+
+身体核心的营养表另有一份 `cn-overrides.json`（中国疾病预防控制中心营养与健康所「食物营养成分查询平台」，即《中国食物成分表》的数），**不在仓库里**：那是自己查来家用的，没有公开再分发的授权。没有它，营养就按美国农业部的数算；想要中国的数，自己去 <https://nlc.chinanutri.cn/fq/> 查，照 `src/nutrition.js` 里的格式写一份放进 `bridge/data/nutrition/`。
+
+`hot_last30days` 工具（`bridge/src/last30days.js`）要用的 [last30days](https://github.com/mvanhorn/last30days-skill) v4.6.0（MIT）也**不在仓库里**（七十多 MB），用的话自己下到 `bridge/vendor/last30days/`。
+
 3D 大脑用的皮层网格（Anderson Winkler 制作，CC BY-SA 3.0）**不在仓库里**，`bridge/public/brain3d/` 页面会提示自己去下载。
 
 各插件自己引用的第三方项目，见它们目录里的 `THIRD_PARTY_NOTICES.md`、`NOTICE.md`、`PROVENANCE.md`。抖音插件 `media/vendor/` 里另有三个社区项目的源码，原 MIT 许可证也一起保留了。

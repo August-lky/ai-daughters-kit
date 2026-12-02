@@ -241,7 +241,7 @@ const stateOf = (root, who) => { const d = who === 'sister' ? path.join(root, 's
   const moonWord = moonOf(bj('03:00')).age < 15 ? '残月' : '上弦';
 
   jl(path.join(root, '共享', '鼻子', '闻-sister.jsonl'), [{ at: bj('10:00') + SKEW, smells: [{ odor: '煤油', felt: 2 }, { odor: '海风', felt: 1 }] }]);
-  jl(path.join(root, '共享', '味道', '尝过-sister.jsonl'), [{ at: bj('12:00') + SKEW, what: '蒜蓉炒主人所在城市青', kind: 'eat', taste: { salty: 7 }, sentence: '咸得浓' }]);
+  jl(path.join(root, '共享', '味道', '尝过-sister.jsonl'), [{ at: bj('12:00') + SKEW, what: '蒜蓉炒上海青', kind: 'eat', taste: { salty: 7 }, sentence: '咸得浓' }]);
   jl(path.join(root, '共享', '耳朵', '语音-fish.jsonl'), [{ at: bj('14:00') + SKEW, seconds: 5, line: '[语音]' }]);
   jl(path.join(root, '共享', '眼睛', '看-fish.jsonl'), [{ at: bj('15:00') + SKEW, type: 'look', clear: true, kind: 'image' }]);
   jl(path.join(root, '共享', '家', '动静-fish.jsonl'), [{ at: bj('16:00') + SKEW, kind: 'go', room: 'kitchen' }]);

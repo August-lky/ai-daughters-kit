@@ -41,7 +41,7 @@ export const ZH_FOODS = Object.freeze([
   F('饼干/苏打饼干/咸饼干', 'Crackers, saltines (includes oyster, soda, soup)', 'sweet', 30, 6),
 
   // ── 蔬菜 ──
-  F('青菜/小白菜/主人所在城市青/油菜/青江菜/小油菜', 'Cabbage, chinese (pak-choi), raw', 'veg', 150),
+  F('青菜/小白菜/上海青/油菜/青江菜/小油菜', 'Cabbage, chinese (pak-choi), raw', 'veg', 150),
   F('大白菜/白菜/娃娃菜', 'Cabbage, chinese (pe-tsai), raw', 'veg', 150),
   F('卷心菜/包菜/圆白菜/洋白菜/甘蓝', 'Cabbage, raw', 'veg', 150),
   F('紫甘蓝', 'Cabbage, red, raw', 'veg', 100),

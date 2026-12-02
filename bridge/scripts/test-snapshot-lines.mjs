@@ -20,11 +20,11 @@ const T = Date.parse('2026-11-11T03:03:00Z'); // 北京 11:03
 
 const raw = [
   { seq: 37_522, messageId: '1631546423', sender: 'Valhalla', userId: '10096', text: '还有方言', plain: '还有方言', tail: '还有方言', time: T, isOwner: false, isSelf: false, quoteTargetIsSelf: false, media: [], hasMedia: false, forwardIds: [], hasForward: false, ownerLabel: '' },
-  { seq: 37_523, messageId: '-1565732419', sender: '群友676', userId: '10044', text: '[引用 Valhalla：还有方言]正常', plain: '正常', tail: '正常', replyingTo: 'Valhalla（引用的是他的话，不是在找你；除非文字里 @ 了你）', time: T + 11e3, media: [], forwardIds: [] },
+  { seq: 37_523, messageId: '-1565732419', sender: '群友677', userId: '10044', text: '[引用 Valhalla：还有方言]正常', plain: '正常', tail: '正常', replyingTo: 'Valhalla（引用的是他的话，不是在找你；除非文字里 @ 了你）', time: T + 11e3, media: [], forwardIds: [] },
   { seq: 37_524, messageId: '777', sender: '老爹', userId: '1000000001', text: '第一行\n第二行', time: T + 20e3, isOwner: true, ownerLabel: '主人' },
   { seq: 37_525, messageId: '778', sender: '霞泽', userId: '42', text: '[图片]', time: T + 30e3, media: [{ kind: 'image', file: 'x.jpg', url: 'https://example.invalid/x', summary: '[动画表情]', subType: '1' }], hasMedia: true },
   { seq: 37_526, messageId: '779', sender: '小鲸鱼', userId: '9', text: '[表情包:小鲸鱼脸红]', time: T + 40e3, isSelf: true, sticker: { id: 'abc_0_0', desc: '小鲸鱼脸红', localNote: '' } },
-  { seq: 37_527, messageId: '780', sender: '群友676', userId: '603712736', text: '我是另一个群友676', time: T + 50e3, forwardIds: ['fw1'], hasForward: true, weird: { a: 1 } },
+  { seq: 37_527, messageId: '780', sender: '群友677', userId: '603712736', text: '我是另一个群友677', time: T + 50e3, forwardIds: ['fw1'], hasForward: true, weird: { a: 1 } },
   { seq: 37_528, messageId: '781', sender: 'Zeta', userId: '55', text: '@小鲸鱼 你看', quoteTargetIsSelf: true, time: T + 60e3, poke: { target: 'me' }, kind: 'notice' }
 ];
 const msgs = raw.map((m) => compactModelMessage(m));
@@ -37,9 +37,9 @@ const packet = { messages: msgs.slice(0, 6), recent: [msgs[6]], unreadCount: 9, 
   assert.ok(lines[0].startsWith('（一句一行'), '开头说一次怎么读');
   assert.ok(lines.includes('#37522 11:03 Valhalla：还有方言 〔mid <用户ID>〕'), lines.join('\n'));
   assert.ok(/^谁=QQ：.*Valhalla=10096/.test(lines[1]));
-  assert.ok(!lines[1].includes('群友676='), '一个名字两个号的不放开头');
+  assert.ok(!lines[1].includes('群友677='), '一个名字两个号的不放开头');
   assert.ok(lines.some((l) => l.startsWith('新消息 6/9 条，读到 #37527，还没读完')));
-  assert.ok(text.includes('#37523 11:03 群友676：[引用 Valhalla：还有方言]正常 〔mid -1565732419；引用：Valhalla（引用的是他的话，不是在找你；除非文字里 @ 了你）；QQ 10044〕'));
+  assert.ok(text.includes('#37523 11:03 群友677：[引用 Valhalla：还有方言]正常 〔mid -1565732419；引用：Valhalla（引用的是他的话，不是在找你；除非文字里 @ 了你）；QQ 10044〕'));
   assert.ok(text.includes('#37524 11:03 老爹：第一行 ↵ 第二行 〔mid 777；老大（主人）〕'), '换行不拆行，老大标记在');
   assert.ok(text.includes('〔mid 778；图 1（[动画表情]）〕'), '本地能取的图只说几张，文件和链接不带');
   assert.ok(text.includes('〔mid 779；你自己说的；表情 id abc_0_0〕'));
