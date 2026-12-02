@@ -1220,12 +1220,42 @@ def _entities(brain, nodes, people, budget, other_brain, global_texts=None):
         register("ent:topic:" + hashlib.sha1(term.encode()).hexdigest()[:10], "topic", term, f"topic:{term}", [term], None, min(0.8, 0.3 + c / 40.0), "常被聊到的话题。")
 
     # 谁提到了谁
-    for nid, t in texts.items():
-        for eid, e in ent.items():
-            if any(a in t for a in e["aliases"]):
-                mention[nid].append(eid)
-                df[eid] += 1
+    for nid, eids in _find_mentions(texts, ent):
+        mention[nid] = eids
+        df.update(eids)
     return ent, mention, df
+
+
+MENTION_SAMPLE = 2000       # 挑「别名里最少见的字」时，按这么多段估字的常见程度（等距抽样，确定性）
+
+
+def _find_mentions(texts, ent):
+    """谁提到了谁：[(点 id, [实体 id…])]，点按 texts 的次序、实体按 ent 的次序，只列提到了至少一个实体的点。
+    结果和「每段话 × 每个实体：any(别名 in 话)」完全一样（2026-12-02 前就是这么两两比的，妹妹全量 7 万多段 × 几百个实体要四五十秒）。
+    现在的做法：每个别名挑一个它里面最少见的字，先用「这个字在不在这段里」筛出候选段落（集合求交，C 里做），再逐段真比 in。
+    别名出现在话里，它的每个字都一定在话里，所以筛子不会漏；最后仍是 in 说了算，所以也不会多。"""
+    ids = list(texts)
+    tlist = [texts[i] for i in ids]
+    eids = list(ent)
+    aliases = [(k, a) for k, eid in enumerate(eids) for a in ent[eid]["aliases"]]
+    if not tlist or not aliases:
+        return []
+    stride = max(1, len(tlist) // MENTION_SAMPLE)
+    freq = Counter()
+    for t in tlist[::stride]:
+        freq.update(set(t))
+    pick = {a: min(a, key=lambda ch: (freq[ch], ch)) for _k, a in aliases}
+    sieve = set(pick.values())
+    posting = defaultdict(list)          # 字 -> 含这个字的段落下标（升序）
+    for i, t in enumerate(tlist):
+        for ch in sieve.intersection(t):
+            posting[ch].append(i)
+    hits = defaultdict(set)              # 段落下标 -> 提到的实体序号
+    for k, a in aliases:
+        for i in posting.get(pick[a], ()):
+            if a in tlist[i]:
+                hits[i].add(k)
+    return [(ids[i], [eids[k] for k in sorted(hits[i])]) for i in sorted(hits)]
 
 
 # ───────────────────────────── 建图 ─────────────────────────────
@@ -1325,6 +1355,36 @@ def prune_links(links, k):
             idxs.sort(key=lambda i: (-links[i]["w"], LINK_TYPE_ORDER.get(links[i]["type"], 9), i))
             keep.update(idxs[:k])
     return [links[i] for i in sorted(keep)]
+
+
+TOPK_CHUNK = 64             # top_k_cols：每行按这么宽一段先取段内最大
+
+
+def top_k_cols(blk, k):
+    """每行最大的 k 个数的列号（每行 k 个，次序不管；调用方自己按「值大的在前、同值列号小的在前」排）。
+    选出的集合和 np.argpartition(-blk, k - 1, axis=1)[:, :k] 完全一样（2026-12-02 前就是用它，妹妹全量 7 万多列一行行选要半分钟以上）。
+    做法：每行切成 TOPK_CHUNK 宽的段，先求每段最大（读一遍），取最大的 k+1 段，连同切剩的尾巴，在这几百个数里找前 k+1 名。
+      前 k+1 名一定在这几段里：没选上的段，段内最大也不超过选上的 k+1 段的段内最大，而那是 k+1 个不同的数；
+      第 k 名比第 k+1 名严格大时，前 k 名是唯一的一组，跟 argpartition 选的一样；
+      两者相等（并列卡在边上，argpartition 挑哪个看它自己的算法）时，这一行原样交给 argpartition，所以并列也一样。"""
+    nb, n = blk.shape
+    c = TOPK_CHUNK
+    nchunk = n // c
+    if k < 1 or nchunk < k + 1:
+        return np.argpartition(-blk, k - 1, axis=1)[:, :k]
+    nf = nchunk * c
+    chunk_max = blk[:, :nf].reshape(nb, nchunk, c).max(axis=2)
+    best = np.argpartition(-chunk_max, k, axis=1)[:, :k + 1]
+    cols = (best[:, :, None] * c + np.arange(c)).reshape(nb, -1)
+    if nf < n:
+        cols = np.concatenate([cols, np.broadcast_to(np.arange(nf, n), (nb, n - nf))], axis=1)
+    vals = np.take_along_axis(blk, cols, axis=1)
+    order = np.argsort(-vals, axis=1, kind="stable")[:, :k + 1]
+    top_vals = np.take_along_axis(vals, order, axis=1)
+    out = np.take_along_axis(cols, order[:, :k], axis=1)
+    for r in np.nonzero(top_vals[:, k - 1] == top_vals[:, k])[0]:
+        out[r] = np.argpartition(-blk[r:r + 1], k - 1, axis=1)[0, :k]
+    return out
 
 
 def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_MIN, pre=None, edge_k=DEFAULT_EDGE_K):
@@ -1536,9 +1596,9 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
         # 全量时有上万个点，整张相似度矩阵放不下（9000² × 4 字节 = 300 多 MB）：一次算 512 行，用完就丢
         for s0 in range(0, len(sem_ids), 512):
             blk = m[s0:s0 + 512] @ m.T
-            for r in range(blk.shape[0]):
-                blk[r, s0 + r] = -1.0
-            top = np.argpartition(-blk, k - 1, axis=1)[:, :k]
+            rr = np.arange(blk.shape[0])
+            blk[rr, s0 + rr] = -1.0
+            top = top_k_cols(blk, k)
             for r in range(blk.shape[0]):
                 nid = sem_ids[s0 + r]
                 cnt = 0

@@ -88,11 +88,15 @@ try {
 
   // ── 4. 服务回来：新事件发送成功 → 顺手把 spool 补发出去 ────────────────────────
   srv.state.mode = 'ok';
-  await sleep(250);                                                        // 过了 retryMs
+  // 2026-12-02 跟上：原来固定等 250ms。机器忙时，前面挂住的请求晚到的超时会把「服务不在」再续一次 retryMs，
+  // 这条就进了 spool 没发出去（三次里挂一次）。改成等到真的不算「不在」了再发，发完最多再等 3 秒收到。
+  for (let i = 0; i < 100 && eventLogStats().down; i += 1) await sleep(50);
+  await sleep(150);                                                        // 过了 retryMs
   logEvent({ who: 'sister', kind: 'msg_in', chat: 'private:2', text: 'after-recovery' });
   await flushEventLog();
+  for (let i = 0; i < 30 && !srv.got.some((e) => e.text === 'after-recovery'); i += 1) { await sleep(100); await flushEventLog(); }
   const texts = srv.got.map((e) => e.text);
-  assert.ok(texts.includes('after-recovery'));
+  assert.ok(texts.includes('after-recovery'), '服务回来以后新事件发得出去');
   const replayed = texts.filter((t) => t.startsWith('hang-'));
   assert.equal(new Set(replayed).size, 200, 'spool 里的 200 条全部补发到了');
   assert.equal(readSpool().length, 0, '补发完 spool 清空');
