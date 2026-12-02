@@ -243,18 +243,16 @@
 
 ---
 
-## 开箱测试（2026-10-29）
+## 开箱测试（2026-12-02）
 
-> 这一节是 10-29 那一版的结果。2026-12 更新时加进来的 11 月部分（身体、家、3D 家、经历库、灵魂几层……）**没有重新做干净克隆测试**，它们的测试在 `bridge/scripts/test-*.mjs` 里，原机上是跑过的。
+从 GitHub 干净克隆（提交 `999123d`），`node bridge/scripts/verify-kit.mjs --dir . --install --tests` 的结果（`npm ci`，把 `config.ours.example.json` 复制成 `config.json`、姐姐的也一样；每个测试一个子进程，HOME / APPDATA 指到临时目录）：
 
-从 GitHub 干净克隆，`node bridge/scripts/verify-kit.mjs --dir . --install --tests` 的结果（`npm ci` + 把 `config.ours.example.json` 复制成 `config.json`；每个测试一个子进程，HOME / APPDATA 指到临时目录）：
-
-- 静态检查全过：319 个 JS 过 `node --check`，17 个 Python 过语法检查，JSON 全合法；该有的文件都在（brain、网页和 vendor 许可证、骨架、新模块……）；不该有的（数据库、state、config、角色卡、聊天记录、脑子、语音样本、令牌格式）一个没有。
-- 离线测试：103 个里 15 个会碰进程 / 页面 / 活服务（控制台、抖音看门、DSH 联调等），默认不跑；跑的 88 个里 **61 个通过，27 个没过**。没过的：
-  - 13 个在原机上也不过（上游老测试没跟上本机改动，或要连活服务）：`test-audit`、`test-audit-security-mcp`、`test-brain-newcaps`、`test-mirror`、`test-preset-local-tools`、`test-preset-prompt`、`test-qq-model-view`、`test-qq-preset-contract`、`test-reply-wait`、`test-role-card`、`test-token-economy`、`test-voice`、`test-brain-recall.py`；
-  - 13 个原机上能过，但要仓库里**故意没有**的东西（姐姐的 persona、`.bak` 备份、真的索引、脑子目录、导出脚本本身）：`test-brain-graph.py`、`test-brain-service.py`、`test-brain-paths`、`test-brain-unify`、`test-daughters-console`、`test-fish-chatlog`、`test-flood-1029`、`test-git-push-retry`、`test-mood-unify`、`test-novel-tools`、`test-sister-e`、`test-sister-explore`、`test-sister-rotate`；
-  - 1 个（`test-setup-dsh-idempotent`）受运行环境影响。
-- 跑测试前后 Edge 进程数和主进程号没变。
+- **静态检查全过**：822 个 JS 过 `node --check`，41 个 Python 过语法检查，JSON 全合法；该有的文件都在；不该有的（数据库、state、config、角色卡、聊天记录、脑子、语音样本、令牌格式）一个没有。
+- **离线测试**：290 个里 19 个会关进程、开浏览器、碰页面或活服务（控制台、抖音看门、画画、看视频、DSH 联调等），默认不跑；跑的 271 个里 **214 个通过，57 个没过**。没过的分三类：
+  - **25 个在原机上也不过**（同样的临时 HOME 下跑）：多数是老测试按源码原文对比、没跟上后来的改动，或要连活的 DSH / 看图服务、要真的索引和当天的数据：`test-audit`、`test-brain-dates.py`、`test-brain-graph.py`、`test-dsh-tool-json`、`test-flood-1029`、`test-heart`、`test-hormone-chatlog-bridge`、`test-image-text`、`test-memory2`、`test-mirror`、`test-ocr-shared.py`、`test-owner-call`、`test-preset-local-tools`、`test-qq-model-view`、`test-raw30`、`test-role-card`、`test-self-now`、`test-setup-dsh-idempotent`、`test-sister-rotate`、`test-sister-slim`、`test-slim-handoff`、`test-soul-view`、`test-store-experience.py`、`test-what-i-have`、`test-wounds-mouth`。
+  - **17 个要仓库里故意没有的东西**：姐姐的 persona（`test-daughters-console`、`test-recycle-bin`、`test-sister-e`、`test-sister-explore`、`test-sister-explore-bg`、`test-sister-self`），导出脚本本身（`test-brain-paths`、`test-brain3d`、`test-git-push-retry`），3D 家的立牌和参考图（`test-home3d`、`test-home-state-sync`），真的脑子和索引（`test-brain-unify`、`test-brain-service.py`、`test-novel-tools`），她们本子里的那份工具集和妈妈的方案文档（`test-kitchen`、`test-xiangqi`、`test-sleep-stages`）。
+  - **15 个是环境或脱敏带来的**：没装 DSH 插件 / 图书馆核心（`test-douyin-multi-share`、`test-growth-notes`、`test-mood-unify`、`test-library-link`、`test-sister-stickers`）；测试数据里的号码、昵称换成了代号，跟期望的打码结果对不上（`test-daughters-ear`、`test-daughters-organs`、`test-fish-chatlog`、`test-snapshot-lines`、`test-sibling-now`、`test-photo-notice`、`test-daily-honesty`）；`test-body-page`、`test-body-audit-1128`、`test-nutrition` 原机能过、克隆里不过，原因没细查（多半跟本机的时钟偏差记录、身体数据有关）。
+- 跑测试前后 Edge 进程数和主进程号没变，原机桥接、姐姐的进程和配置都没被碰。
 
 自己装的时候，先用 `--install --tests` 跑一遍对一对，再动手。
 
