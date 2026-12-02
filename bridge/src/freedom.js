@@ -25,8 +25,8 @@ export const NEXT_WAKE_MAX_MINUTES = 720;
 /** self.md 的上限（字）和历史份数。超了不是截断，是退回让她自己删 —— 那是她的页，别替她剪。 */
 export const SELF_NOTE_MAX_CHARS = 4000;
 export const SELF_NOTE_HISTORY_KEEP = 50;
-/** 便签（工作记忆）：短，1000 字；历史 30 份。 */
-export const STICKY_NOTE_MAX_CHARS = 1000;
+/** 便签（工作记忆）：4000 字（2026-11-06 老大从 1000 提上来）；历史 30 份。 */
+export const STICKY_NOTE_MAX_CHARS = 4000;
 export const STICKY_NOTE_HISTORY_KEEP = 30;
 /** 一次最长睡多久（小时）：不是作息规矩，是防故障的保险 —— 别因为填错一个数睡到地老天荒。 */
 export const SLEEP_MAX_HOURS = 14;
@@ -99,19 +99,29 @@ export function agoText(atMs, nowMs) {
   return `${Math.floor(m / 1440)} 天前`;
 }
 
+/** 2026-11-11 根治 A：「老大上次跟你说话」——他在别处（小房子、抖音）说得更近，就照那个说，并写在哪儿；这个私聊里的照旧给。 */
+function ownerAgoText(lastOwnerAt, lastOwnerAny, nowMs) {
+  const anyAt = Number(lastOwnerAny?.at) || 0;
+  const elsewhere = anyAt > (Number(lastOwnerAt) || 0) && lastOwnerAny?.place && lastOwnerAny.place !== '私聊';
+
+  if (!elsewhere) return agoText(lastOwnerAt, nowMs);
+
+  return `${agoText(anyAt, nowMs)}（在${lastOwnerAny.place}；这个私聊里上一句是 ${agoText(lastOwnerAt, nowMs) ?? '还没有'}）`;
+}
+
 /**
  * 主人私聊主动唤醒的正文（只有事实 + 一句"你自己定"）。
  * 入参全是现成的数字/字符串，便于离线测；时间要传**校正过的**真实毫秒（桥接本机时钟快 3 小时）。
  */
 export function ownerIdleFactsText({
   realNowMs, nowMs, lastOwnerAt, lastSelfAt, unanswered, groupActivity = [], douyinRunning = null,
-  defaultMinMin, defaultMaxMin, chosenMinutes, douyinRecipientHint
+  defaultMinMin, defaultMaxMin, chosenMinutes, douyinRecipientHint, lastOwnerAny = null, hormoneWake = false
 }) {
   const bj = new Date(Number(realNowMs) + 8 * 3600 * 1000);
   const dow = ['日', '一', '二', '三', '四', '五', '六'][bj.getUTCDay()];
   const hhmm = `${String(bj.getUTCHours()).padStart(2, '0')}:${String(bj.getUTCMinutes()).padStart(2, '0')}`;
   const lines = [`现在北京时间 ${hhmm}（周${dow}）。`];
-  const ownerAgo = agoText(lastOwnerAt, nowMs);
+  const ownerAgo = ownerAgoText(lastOwnerAt, lastOwnerAny, nowMs);
   const selfAgo = agoText(lastSelfAt, nowMs);
   lines.push(`老大上次跟你说话：${ownerAgo ?? '这个会话里还没有记录'}；你上次跟他说话：${selfAgo ?? '还没有记录'}。`);
   const n = Number(unanswered) || 0;
@@ -125,11 +135,24 @@ export function ownerIdleFactsText({
   const chosen = Number(chosenMinutes) || 0;
   lines.push(chosen >= NEXT_WAKE_MIN_MINUTES
     ? `下次这样醒来：你上次定的 ${chosen} 分钟后（qq_next_wake 可改，minutes=0 回到默认）。`
-    : `下次这样醒来：没定的话默认 ${defaultMinMin}～${defaultMaxMin} 分钟里随机；想自己定就 qq_next_wake(minutes=1～720)。`);
+    : hormoneWake // 2026-11-21 激素叫醒：不用定
+      ? '下次醒：不用定。想找人、想去群里看看、想逛逛写点什么的时候，你自己会醒；真想到点醒（约好了几点之类）再用 qq_next_wake。'
+      : `下次这样醒来：没定的话默认 ${defaultMinMin}～${defaultMaxMin} 分钟里随机；想自己定就 qq_next_wake(minutes=1～720)。`);
   const recipient = douyinRecipientHint ? `（recipientId=${douyinRecipientHint}）` : '';
   lines.push(`找他的话：QQ 用 qq_send_message；抖音私信用 douyin_chat_send${recipient}。`);
-  lines.push('这一轮做什么你自己定：找老大、刷抖音、写东西、发呆、接着睡都行。');
+  lines.push('这一轮做什么、做不做，你自己定。'); // 2026-11-04 老大：不再列「找老大、刷抖音、写东西、发呆、接着睡」
   return lines.join('\n');
+}
+
+const LINE_STAMP_RE = /〔[^〕]{1,16}写〕/g;
+const STAMP_NOTE = '（每条后面的〔几号 写〕是程序标的那条写进来的日子，改便签时不用抄）';
+/** 她照抄回来的〔11-10 写〕和那句说明去掉（那是程序标的，不是她写的）。 */
+export function stripLineStamps(text) { return String(text).split(`\n${STAMP_NOTE}`).join('').split(STAMP_NOTE).join('').replace(LINE_STAMP_RE, ''); }
+const splitLines = (text) => String(text).replace(LINE_STAMP_RE, '').split('\n').map((l) => l.trim()).filter(Boolean);
+/** 历史文件名（20261111-031005-726.md，UTC）→ 毫秒。 */
+function stampMs(name) {
+  const m = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)-(\d{3})/.exec(name);
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]), Number(m[7])) : null;
 }
 
 /**
@@ -186,7 +209,24 @@ export function createNotePage({ file, historyDir, maxChars, keep, now = () => D
   }
 
   function write(text) {
-    return commit(String(text ?? '').replace(/\r\n/g, '\n'));
+    return commit(stripLineStamps(String(text ?? '').replace(/\r\n/g, '\n')));
+  }
+
+  /**
+   * 2026-11-11 根治 A：每一行最早是什么时候写进来的（本机钟毫秒；历史只留 keep 份，更早的不知道 → null）。
+   * 历史文件名是那一版被换掉的时间，所以第 k 份里的东西是在第 k-1 份被换掉那一刻写进来的。
+   */
+  function lineFirstSeen() {
+    const cur = read();
+    const out = new Map();
+    if (!cur.exists) return out;
+    const vers = history().map((n) => { let lines = new Set(); try { lines = new Set(splitLines(fs.readFileSync(path.join(historyDir, n), 'utf8'))); } catch { /* 读不到当空 */ } return { at: stampMs(n), lines }; });
+    vers.push({ at: null, lines: new Set(splitLines(cur.text)) });
+    for (const line of splitLines(cur.text)) {
+      const k = vers.findIndex((v) => v.lines.has(line));
+      out.set(line, k > 0 ? vers[k - 1].at : null);
+    }
+    return out;
   }
 
   function append(text) {
@@ -203,13 +243,20 @@ export function createNotePage({ file, historyDir, maxChars, keep, now = () => D
 
   /** 塞进唤醒提示的那一段：有就原样带上，没有就一句"可以开始写"。
    *  extra：2026-10-29 记忆统一后便签所有会话都带，不是主人私聊时在标题后面加一句注明（有些是私聊里记的），内容原样。 */
-  function promptBlock(extra = '') {
+  // 2026-11-11 根治 A：stampOf(本机钟毫秒) → 「11-10」这样的日子（调用方按北京真实日子算）；给了就在每行后面缀〔11-10 写〕，看得出「今晚」「明早」是哪天写的
+  function promptBlock(extra = '', { stampOf = null } = {}) {
     const cur = read();
     if (!cur.exists || !cur.text.trim()) return `${L.title}${L.empty}`;
-    return `${L.title}\n${extra ? `${extra}\n` : ''}${cur.text.trim()}`;
+    let body = cur.text.trim();
+    if (typeof stampOf === 'function') {
+      const seen = lineFirstSeen();
+      body = body.split('\n').map((l) => { const t = seen.get(l.trim()); const d = t ? stampOf(t) : ''; return d && l.trim() ? `${l}〔${d} 写〕` : l; }).join('\n');
+      body += `\n${STAMP_NOTE}`;
+    }
+    return `${L.title}\n${extra ? `${extra}\n` : ''}${body}`;
   }
 
-  return { read, write, append, history, promptBlock, file, historyDir, maxChars, keep };
+  return { read, write, append, history, promptBlock, lineFirstSeen, file, historyDir, maxChars, keep };
 }
 
 /** 她自己写的那一页（self.md）。 */
@@ -291,6 +338,54 @@ export function handoffRecentLines(recentMessages, { nowMs = Date.now(), hours =
     out = render(picked);
   }
   return { text: out, lines: picked.length };
+}
+
+/**
+ * 2026-11-05 老大同意交接瘦身：换会话时的「最近的聊天」只留跟她有关的约 maxLines 句——
+ * 她自己说的、@ 她 / 引用她 / 拍她的、话里带她名字的、老大和姐姐说的，再加她每次开口前紧挨着的那一句（多半是她在接的话）。
+ * 群友之间互聊的丢掉。每句最多 lineChars 字，总长超过 maxChars 从最旧的丢。
+ * names：她的名字（判断「提到她」和「@她」）；isSister(m)：这句是不是姐姐说的。
+ * 返回 { text, lines, dropped }，dropped = 选取范围里丢掉的群友互聊句数。
+ */
+export function handoffFocusLines(recentMessages, { maxLines = 40, maxChars = 3500, lineChars = 200, names = [], isSister = () => false, formatLine } = {}) {
+  const list = (Array.isArray(recentMessages) ? recentMessages : []).filter((m) => m && m.text);
+  const nameList = [...new Set((Array.isArray(names) ? names : []).map((n) => String(n ?? '').trim()).filter((n) => [...n].length >= 2))];
+  const aboutHer = (m) => {
+    if (m.isSelf || m.isOwner || m.quoteTargetIsSelf) return true;
+    const t = String(m.text);
+    if (t.includes('[引用 你：')) return true;
+    if (nameList.some((n) => t.includes(n))) return true;
+    try { return Boolean(isSister(m)); } catch { return false; }
+  };
+  const keep = list.map(aboutHer);
+  for (let i = 1; i < list.length; i += 1) if (list[i].isSelf && !list[i - 1].isSelf) keep[i - 1] = true;
+  let idx = keep.map((k, i) => (k ? i : -1)).filter((i) => i >= 0).slice(-maxLines);
+  const fmt = formatLine || ((m) => `${m.isSelf ? '你' : (m.isOwner ? '主人' : m.sender)}：${String(m.text)}`);
+  const render = (rows) => rows.map((i) => oneLine(fmt({ ...list[i], text: oneLine(list[i].text, lineChars) }), lineChars + 60)).join('\n');
+  let out = render(idx);
+  while (idx.length > 1 && [...out].length > maxChars) {
+    idx = idx.slice(1);
+    out = render(idx);
+  }
+  const dropped = idx.length ? (list.length - idx[0]) - idx.length : 0;
+  return { text: out, lines: idx.length, dropped };
+}
+
+/**
+ * 碎碎念本子的最后 n 段（一行一段；「——11月3日 周二——」那种日期行不算段，但最早那段上面最近的日期行带上，好知道是哪天）。
+ * 2026-11-05 交接瘦身：以前带最近两天整段，现在只带最后几段。
+ */
+export function ramblingTail(text, n = 4) {
+  const rows = String(text ?? '').split(/\r?\n/);
+  const isHead = (l) => /^——\d{1,2}月\d{1,2}日/.test(l.trim());
+  const isEntry = (l) => l.trim() && !isHead(l) && !/^#/.test(l.trim());
+  let start = rows.length, got = 0;
+  for (let i = rows.length - 1; i >= 0 && got < n; i -= 1) if (isEntry(rows[i])) { start = i; got += 1; }
+  if (!got) return '';
+  let head = -1;
+  for (let i = start - 1; i >= 0; i -= 1) if (isHead(rows[i])) { head = i; break; }
+  const out = [...(head >= 0 ? [rows[head]] : []), ...rows.slice(start)].filter((l) => l.trim());
+  return out.join('\n');
 }
 
 /**

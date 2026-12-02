@@ -1,4 +1,5 @@
 // 搜索 B 站视频（WBI 签名 + cookie）。用法: node search.mjs <关键词> [页码]
+import { bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -39,7 +40,7 @@ if (d.code !== 0 || !list.length) {
 for (const [i, r] of list.entries()) {
   const title = String(r.title ?? '').replace(/<[^>]+>/g, '')
   console.log(`\n[${i + 1}] ${title}`)
-  console.log(`    BV=${r.bvid}  UP=${r.author}  播放=${r.play}  弹幕=${r.video_review}  时长=${r.duration}  日期=${new Date((r.pubdate ?? 0) * 1000).toLocaleDateString('zh-CN')}`)
+  console.log(`    BV=${r.bvid}  UP=${r.author}  播放=${r.play}  弹幕=${r.video_review}  时长=${r.duration}  日期=${bjServer(r.pubdate ?? 0, 'YYYY/M/D')}`)
   if (r.description) console.log(`    简介: ${String(r.description).replace(/<[^>]+>/g, '').slice(0, 120)}`)
   if (r.tag) console.log(`    标签: ${String(r.tag).replace(/<[^>]+>/g, '').slice(0, 100)}`)
 }

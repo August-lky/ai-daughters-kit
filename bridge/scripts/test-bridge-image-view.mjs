@@ -73,5 +73,27 @@ await test('取不到的图：带上原因，不再只写「获取失败」', as
   } finally { await h.close(); }
 });
 
+await test('一条消息很多张（2026-11-10）：同时取，顺序和序号不乱，一张坏了不连累别的', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  let running = 0, peak = 0;
+  const h = await bridgeHarness({ globals: { safeFetchBuffer: async (u) => {
+    running += 1; peak = Math.max(peak, running);
+    await new Promise((r) => { setTimeout(r, 15); });
+    running -= 1;
+    if (u.includes('/bad')) throw new Error('请求超时：gxh.vip.qq.com');
+    return { buffer: png };
+  } } });
+  try {
+    const media = Array.from({ length: 5 }, (_, i) => ({ kind: 'sticker', url: `https://gxh.vip.qq.com/club/item/parcel/item/${i === 2 ? 'bad' : 'ok'}${i}/raw300.png` }));
+    const out = await h.fetchMediaData(media, { firstIndex: 1 }) // 测试桩的单条上限是默认的 5 张;
+    assert.deepEqual(out.map((x) => x.index), [1, 2, 3, 4, 5], '序号和顺序不乱');
+    assert.ok(peak > 1 && peak <= 4, `同时取，最多 4 张：${peak}`);
+    assert.equal(out[2].failed, true, '坏的那张写明没取到');
+    assert.equal(out.filter((x) => x.data).length, 4, '别的照常');
+    const next = await h.fetchMediaData(media.slice(3), { firstIndex: 4 });
+    assert.deepEqual(next.map((x) => x.index), [4, 5], 'from 接着看，序号接得上');
+  } finally { await h.close(); }
+});
+
 console.log(`Bridge image view: ${tests - failures}/${tests} passed.`);
 if (failures) process.exitCode = 1;

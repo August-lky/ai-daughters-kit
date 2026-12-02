@@ -6,7 +6,7 @@
 // git 调用（run）和等待（sleep）都能注入，测试不联网（scripts/test-git-push-retry.mjs）。
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 
 const PROXY_ENV = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'];
 
@@ -62,8 +62,40 @@ export function gitInvocation(route, proxy, pushArgs, env = process.env) {
   return { args: ['-c', 'http.proxy=', ...pushArgs], env: childEnv };
 }
 
-function defaultRun(args, { cwd, env, timeoutMs }) {
-  execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs, env });
+/**
+ * 跑一次 git，超时连子进程一起掐。
+ * 2026-11-07：原来的 execFileSync timeout 只杀最外面的 git，真正传数据的子进程还在跑，下一次重试又起一份；
+ * 11-07 三次都报超时、备份报失败，其实后台那份 31 分钟后传完了。
+ */
+export function runGit(args, { cwd, env, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, { cwd, env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+
+      if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      else child.kill('SIGKILL');
+    }, timeoutMs);
+
+    child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
+    child.on('error', (error) => { clearTimeout(timer); reject(error); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+
+      if (code === 0 && !timedOut) {
+        resolve();
+
+        return;
+      }
+
+      const error = new Error(timedOut ? `超过 ${Math.round(timeoutMs / 1000)} 秒没跑完，连子进程一起掐了` : `git 退出码 ${code}`);
+
+      error.stderr = timedOut ? error.message : stderr;
+      reject(error);
+    });
+  });
 }
 
 const defaultSleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -74,7 +106,8 @@ const defaultSleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms);
  */
 export async function pushWithRetry({
   cwd, proxy = '', attempts = 3, log = () => {}, pushArgs = ['push', '-q', '-u', 'origin', 'main'],
-  run = defaultRun, sleep = defaultSleep, delayMs = (attempt) => attempt * 60e3, timeoutMs = 90e3, env = process.env
+  // 单次 8 分钟：上行实测每秒 100～220 KB，够传 50～100 MB（平时一天 2～22 MB）；3 次加等待不超过桥接给整个备份的 30 分钟
+  run = runGit, sleep = defaultSleep, delayMs = (attempt) => attempt * 60e3, timeoutMs = 8 * 60e3, env = process.env
 } = {}) {
   const label = (route) => (route === 'proxy' ? `走代理 ${hideCreds(proxy)}` : '直连');
 
@@ -83,7 +116,7 @@ export async function pushWithRetry({
     const inv = gitInvocation(route, proxy, pushArgs, env);
 
     try {
-      run(inv.args, { cwd, env: inv.env, timeoutMs });
+      await run(inv.args, { cwd, env: inv.env, timeoutMs });
       log(`推送第 ${attempt} 次成功（${label(route)}）`);
 
       return { ok: true, attempt, route };

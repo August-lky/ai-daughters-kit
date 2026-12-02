@@ -58,6 +58,14 @@ function run(exe, args, { timeoutMs = 300000, cwd } = {}) {
  * DSH 工具限时 300 秒，她四次全「请求超时」）。实测强制走显卡：剩 1.7GB 照样 45 秒扒完，峰值只多用约 750MB。显卡那步真失败了 task() 会自己退 CPU。
  */
 const GPU_MIN_FREE_MB = 1200;
+// 2026-11-07：分不出人声时测旋律前先过这个：左右声道合一（人声多在正中），滤掉 180 Hz 以下的贝斯、底鼓和 1.8 kHz 以上的镲
+const LEAD_BAND_FILTER = 'pan=mono|c0=0.5*c0+0.5*c1,highpass=f=180,highpass=f=180,lowpass=f=1800,lowpass=f=1800';
+const MELODY_FROM_LABEL = { vocals: '人声', instrument: '乐器', mix: '整首歌' };
+/** 有音高的帧占多少（跟 voicedPitches 同一套门槛）。 */
+function voicedShareOf(frames = []) {
+  if (!frames.length) return 0;
+  return frames.filter((f) => f.voiced_prob >= 0.5 && f.f0_hz > 60 && f.f0_hz < 1400).length / frames.length;
+}
 // CPU 上慢的只有分离人声这一步（10-26 实测 20 秒片段：分离 459 秒，节拍 1 秒、和弦 0 秒、旋律 2 秒），DSH 工具限时 300 秒。
 // 所以没有显卡（或显卡那步分离失败）时直接跳过分离，拿原曲测旋律，卡上注明「旋律可能混进伴奏」，几秒就出卡，片段也不用截短。
 async function gpuFree() {
@@ -181,16 +189,37 @@ function readWavMono(file) {
  * beats: [{time, downbeat}]；chords: [{start_ms,end_ms,chord,confidence}]；frames: [{time_ms,f0_hz,voiced_prob}]；
  * rms(t0,t1) → 0..1 响度（可选）；offset：这段在原曲里从第几秒开始。
  */
-export function renderCard({ title = '', offset = 0, duration, tempo, beats, chords, frames, rms = null, slotsPerBeat = 2 }) {
-  const allBeats = beats.map((b) => b.time).sort((a, b) => a - b);
+/** 每小节几拍：相邻强拍之间最常见的拍数（强拍时有时无，不能逐个信）。2026-10-30 抽出来给听觉通路（auditory.js）共用。 */
+export function barMeter(beats) {
   const downIdx = beats.map((b, i) => (b.downbeat ? i : -1)).filter((i) => i >= 0);
-  // 每小节几拍：相邻强拍之间最常见的拍数（强拍时有时无，不能逐个信）
   const gaps = downIdx.slice(1).map((v, i) => v - downIdx[i]).filter((g) => g >= 2 && g <= 7);
   const count = {};
   for (const g of gaps) count[g] = (count[g] || 0) + 1;
   // 只有某种拍数明显占多数（≥60%）才信它；短片段强拍少、时有时无，否则按最常见的 4 拍
   const top = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
-  const meter = top && top[1] / gaps.length >= 0.6 ? Number(top[0]) : 4;
+  return top && top[1] / gaps.length >= 0.6 ? Number(top[0]) : 4;
+}
+
+/** 人声音高：有声帧（置信 ≥0.5）转 MIDI，中值平滑（ms）。2026-10-30 抽出来给听觉通路共用，算法没变。 */
+export function voicedPitches(frames) {
+  const voiced = frames.filter((f) => f.voiced_prob >= 0.5 && f.f0_hz > 60 && f.f0_hz < 1400).map((f) => ({ t: f.time_ms / 1000, m: hzToMidi(f.f0_hz) }));
+  for (let i = 2; i < voiced.length - 2; i++) voiced[i].ms = voiced.slice(i - 2, i + 3).map((x) => x.m).sort((a, b) => a - b)[2];
+  for (const v of voiced) v.ms ??= v.m;
+  return voiced;
+}
+
+/** 调性：音高分布（按帧）+ 和弦（按秒）。2026-10-30 抽出来给听觉通路共用，算法没变。 */
+export function keyFromPitches(voiced, chords) {
+  const pc = new Array(12).fill(0);
+  for (const v of voiced) pc[((Math.round(v.ms) % 12) + 12) % 12] += 0.02;
+  for (const c of chords) { const p = parseChord(c.chord); if (p) { const d = (c.end_ms - c.start_ms) / 1000; pc[p.root] += d * 1.5; pc[(p.root + (p.minor ? 3 : 4)) % 12] += d; pc[(p.root + 7) % 12] += d; } }
+  return detectKey(pc);
+}
+
+export function renderCard({ title = '', offset = 0, duration, tempo, beats, chords, frames, rms = null, slotsPerBeat = 2, melodyFrom = 'vocals' }) {
+  const allBeats = beats.map((b) => b.time).sort((a, b) => a - b);
+  const downIdx = beats.map((b, i) => (b.downbeat ? i : -1)).filter((i) => i >= 0);
+  const meter = barMeter(beats);
   const beatLen = allBeats.length > 1 ? (allBeats[allBeats.length - 1] - allBeats[0]) / (allBeats.length - 1) : 0.5;
   // 从第一个「后面跟着规整小节」的强拍起，按 meter 拍一小节规整地切；之前的拍算弱起
   let first = downIdx.find((i, k) => downIdx[k + 1] - i === meter) ?? downIdx[0] ?? 0;
@@ -203,16 +232,8 @@ export function renderCard({ title = '', offset = 0, duration, tempo, beats, cho
   // 片段最后那一两拍（落在结尾上、凑不成半小节）不单独成一行
   while (bars.length > 1 && bars[bars.length - 1].beats.length < Math.ceil(meter / 2) && bars[bars.length - 1].a >= duration - beatLen * 1.5) bars.pop();
 
-  // 人声音高：有声帧（置信 ≥0.5）转 MIDI，中值平滑
-  const voiced = frames.filter((f) => f.voiced_prob >= 0.5 && f.f0_hz > 60 && f.f0_hz < 1400).map((f) => ({ t: f.time_ms / 1000, m: hzToMidi(f.f0_hz) }));
-  for (let i = 2; i < voiced.length - 2; i++) voiced[i].ms = voiced.slice(i - 2, i + 3).map((x) => x.m).sort((a, b) => a - b)[2];
-  for (const v of voiced) v.ms ??= v.m;
-
-  // 调性：音高分布（按帧）+ 和弦（按秒）
-  const pc = new Array(12).fill(0);
-  for (const v of voiced) pc[((Math.round(v.ms) % 12) + 12) % 12] += 0.02;
-  for (const c of chords) { const p = parseChord(c.chord); if (p) { const d = (c.end_ms - c.start_ms) / 1000; pc[p.root] += d * 1.5; pc[(p.root + (p.minor ? 3 : 4)) % 12] += d; pc[(p.root + 7) % 12] += d; } }
-  const key = detectKey(pc);
+  const voiced = voicedPitches(frames);
+  const key = keyFromPitches(voiced, chords);
   const spell = spellFor(key.doh);
 
   // 每小节切格（每拍 slotsPerBeat 格），每格取人声中位音高
@@ -278,23 +299,45 @@ export function renderCard({ title = '', offset = 0, duration, tempo, beats, cho
   const voicedShare = sung.length / Math.max(1, flat.length);
   const head = [
     `【谱面卡】${title ? `${title} ` : ''}${clock(offset)}–${clock(offset + duration)}，共 ${n} 小节`,
-    `整体：约 ${bpm} BPM${bpm > 140 ? `（也可以听成 ${Math.round(bpm / 2)} BPM，每拍算两下）` : ''}，每小节 ${meter} 拍；${keyName}${dohNote}；人声大约 ${lo != null ? `${midiName(lo, spell)}–${midiName(hi, spell)}` : '（几乎没人声）'}`,
+    `整体：约 ${bpm} BPM${bpm > 140 ? `（也可以听成 ${Math.round(bpm / 2)} BPM，每拍算两下）` : ''}，每小节 ${meter} 拍；${keyName}${dohNote}；${melodyFrom === 'instrument' ? '主旋律（乐器）' : '人声'}大约 ${lo != null ? `${midiName(lo, spell)}–${midiName(hi, spell)}` : '（几乎没人声）'}`,
     `怎么读：每行一小节，「|」隔开每一拍，每拍分成 ${slotsPerBeat} 格；数字是简谱音，' 高八度 , 低八度，# b 升降；- 是上一个音拖着，0 是没唱。和弦后括号里是它在这个调里的级数，带 ? 的机器不太确定。${rms ? '「响」是这小节的响度（0–9）。' : ''}`
   ];
-  const warn = `提醒：这是机器从混音里扒的大概谱子——人声先从伴奏里分出来再跟音高，转音、滑音、很快的装饰音可能漏或者并成一个音；同一个音唱两下可能被并成拖长；和弦常把七和弦认成三和弦。${voicedShare < 0.2 ? '这段人声很少（可能是前奏 / 纯音乐），旋律行大多是 0。' : ''}${lowConf > n / 3 ? '这段和弦不确定的比较多。' : ''}`;
+  const lead = melodyFrom === 'instrument'
+    ? '这段几乎没有人声（纯音乐、前奏或间奏），旋律是从伴奏的乐器里测的，取的是最突出的那条乐器线，和声、伴奏的音型可能掺进来；'
+    : '人声先从伴奏里分出来再跟音高，';
+  const warn = `提醒：这是机器从混音里扒的大概谱子——${lead}转音、滑音、很快的装饰音可能漏或者并成一个音；同一个音唱两下可能被并成拖长；和弦常把七和弦认成三和弦。${voicedShare < 0.2 ? `这段${melodyFrom === 'instrument' ? '乐器也' : '人声'}很少有清楚的单音（可能是前奏 / 打击乐 / 和声铺底），旋律行大多是 0。` : ''}${lowConf > n / 3 ? '这段和弦不确定的比较多。' : ''}`;
   return [...head, '', ...rows, '', warn].join('\n');
 }
 
 /**
  * 扒一段：file 可以是视频或音频。start / seconds：从第几秒开始扒多久（最多 90 秒）。
- * 返回 { card, engine: 'gpu'|'cpu'|'mixed', took }。
+ * 返回 { card, engine: 'gpu'|'cpu'|'mixed', took }；2026-10-30 起还有 totalTook、facts（听觉通路几行）、features、
+ * image（旋律图 PNG 的绝对路径或 null）、caption（配图的那句话）、ear（本机耳朵的描述）。card 末尾已经带上听觉通路和耳朵两节。
  */
-export async function scoreFile(file, { title = '', start = 0, seconds = 45, log = () => {} } = {}) {
+export async function scoreFile(file, {
+  title = '', start = 0, seconds = 45, log = () => {},
+  // 2026-10-30 旋律第一期（douyin_score 直接调这里，插件不用改就能拿到后两节）：
+  // auditory 听觉通路几行；ear 本机耳朵（src/ear.js，CPU）和读谱并行跑，最多等 earMs，且不晚于 deadline（DSH 工具限时 300 秒，调用方可以传进来）；
+  // image 画旋律图；record 记进 state/heard-music.jsonl；who / source 记是谁、从哪来的。
+  auditory = true, ear = true, earMs = 150000, deadline = null, image = true, record = true,
+  // 2026-11-07 separate=false：快速听，不分人声（最慢的一步，平时 25 秒），旋律从滤过的整段测。抖音私信卡片用（工具总共 90 秒）
+  separate = true,
+  who = process.env.BILI_WATCHER || 'fish', source = /-score\.webm$/i.test(String(file)) ? 'douyin' : 'file', keepRaw = false
+} = {}) {
   if (!scoreAvailable()) throw new Error('读谱工具没装好');
   seconds = Math.max(10, Math.min(90, Number(seconds) || 45));
   start = Math.max(0, Number(start) || 0);
+  const tCall = Date.now();
+  const earCapAt = Math.min(tCall + earMs, deadline ? deadline - 5000 : Infinity);
+  const earPromise = ear
+    ? import('./ear.js').then(async (E) => {
+      const h = await E.hear(file, { start, seconds });
+      if (h.musicError) log(`[score] 耳朵的曲子那一半没听成：${h.musicError}`);
+      return E.describeHearing(h, { noteMusicFailure: true });
+    }).catch((error) => { log(`[score] 耳朵没听成：${error?.message ?? error}`); return ''; })
+    : null;
   // 2026-10-29：兜底，冒上来的错误先换成人话再给她（见 friendlyToolError）
-  return withLock(async () => {
+  const scored = await withLock(async () => {
     const t0 = Date.now();
     const gpu = await gpuFree();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'score-'));
@@ -305,18 +348,38 @@ export async function scoreFile(file, { title = '', start = 0, seconds = 45, log
       const duration = (fs.statSync(mix).size - 44) / 4 / 44100;
       const used = new Set();
       let vocals = path.join(dir, 'mix_vocals.wav');
+      const other = path.join(dir, 'mix_other.wav');
       let separated = false;
-      if (gpu) {
-        // 只在显卡上分；显卡这步失败不退 CPU（CPU 上要七八分钟），直接拿原曲
-        const r = await run(EXE.gpu, ['--separate', '-m', path.join(MODELS, 'htdemucs-f16.gguf'), '--stems', 'vocals', '--sep-output-dir', dir, '-f', mix], { timeoutMs: 180000 });
+      if (gpu && separate) {
+        // 只在显卡上分；显卡这步失败不退 CPU（CPU 上要七八分钟）。
+        // 2026-11-07：顺便要「其他乐器」那一轨（同一遍算出来的，不多花时间），纯音乐的旋律从它测；
+        // 超时从 180 秒降到 120 秒（平时 25 秒左右），11-07 两次卡满 180 秒才放弃，整次扒了 190 秒。
+        const r = await run(EXE.gpu, ['--separate', '-m', path.join(MODELS, 'htdemucs-f16.gguf'), '--stems', 'vocals,other', '--sep-output-dir', dir, '-f', mix], { timeoutMs: 120000 });
         separated = r.ok && fs.existsSync(vocals);
         if (separated) used.add('gpu');
       }
-      if (!separated) vocals = mix;
+      // 分不出来时不再拿整首原曲测：滤掉贝斯和高频再测（11-07 实测和人声的吻合从 64–79% 提到 72–81%，贝斯的低音少了）
+      let band = null;
+      if (!separated) {
+        const b = path.join(dir, 'band.wav');
+        const r = await run(FFMPEG, ['-v', 'error', '-y', '-i', mix, '-af', LEAD_BAND_FILTER, '-ac', '1', '-ar', '44100', '-c:a', 'pcm_s16le', b], { timeoutMs: 60000 });
+        if (r.ok && fs.existsSync(b)) band = b;
+        vocals = band || mix;
+      }
       const beats = await task('节拍', ['--beats', '-m', path.join(MODELS, 'beat-this-f16.gguf'), '--beats-format', 'json', '-f', mix], { gpu, timeoutMs: 300000 });
       const chords = await task('和弦', ['--chords', '-m', path.join(MODELS, 'btc-chords-large-f16.gguf'), '--chords-format', 'json', '-f', mix], { gpu, timeoutMs: 300000 });
-      const pitch = await task('旋律', ['--pitch', '-m', path.join(MODELS, 'crepe-full-f16.gguf'), '--pitch-format', 'json', '--pitch-hop-ms', '20', '-f', vocals],
-        { gpu, cpuArgs: ['--pitch', '-m', path.join(MODELS, 'crepe-tiny-f16.gguf'), '--pitch-format', 'json', '--pitch-hop-ms', '20', '-f', vocals], timeoutMs: 600000 });
+      const pitchOf = (src) => task('旋律', ['--pitch', '-m', path.join(MODELS, 'crepe-full-f16.gguf'), '--pitch-format', 'json', '--pitch-hop-ms', '20', '-f', src],
+        { gpu, cpuArgs: ['--pitch', '-m', path.join(MODELS, 'crepe-tiny-f16.gguf'), '--pitch-format', 'json', '--pitch-hop-ms', '20', '-f', src], timeoutMs: 600000 });
+      let pitch = await pitchOf(vocals);
+      let melodyFrom = separated ? 'vocals' : 'mix';
+      // 2026-11-07 老大：纯音乐也该听得出旋律。人声轨几乎没音高（纯音乐、前奏间奏）时，改从乐器里测主旋律；
+      // 实测一段去掉人声的真歌：人声轨只在 20% 的时间测到音高（多是漏进来的杂音），其他乐器轨 67%。
+      // 分不出人声时上面已经是从滤过的整首歌测的（纯音乐也就是从乐器测的），不用再测一遍
+      const inst = separated && fs.existsSync(other) ? other : null;
+      if (inst && voicedShareOf(pitch.data?.frames) < 0.3) {
+        const alt = await pitchOf(inst).catch(() => null);
+        if (alt && voicedShareOf(alt.data?.frames) >= voicedShareOf(pitch.data?.frames) + 0.2) { pitch = alt; melodyFrom = 'instrument'; }
+      }
       for (const x of [beats, chords, pitch]) used.add(x.which);
       const wav = readWavMono(mix);
       const rms = wav ? (a, b) => {
@@ -324,13 +387,61 @@ export async function scoreFile(file, { title = '', start = 0, seconds = 45, log
         let s = 0; for (let i = i0; i < i1; i++) s += wav.samples[i] ** 2;
         return i1 > i0 ? Math.sqrt(s / (i1 - i0)) : 0;
       } : null;
-      const card = renderCard({ title, offset: start, duration, tempo: beats.data?.tempo_bpm, beats: beats.data?.beats || [], chords: chords.data?.chords || [], frames: pitch.data?.frames || [], rms });
+      const card = renderCard({ title, offset: start, duration, tempo: beats.data?.tempo_bpm, beats: beats.data?.beats || [], chords: chords.data?.chords || [], frames: pitch.data?.frames || [], rms, melodyFrom });
       const engine = used.size > 1 ? 'mixed' : [...used][0];
-      log(`[score] ${title || path.basename(file)} ${start}+${seconds}s 用 ${engine} 扒了 ${((Date.now() - t0) / 1000).toFixed(0)} 秒`);
-      const note = separated ? '' : '（这次显卡被别的程序占着，没把人声单独分出来，旋律是从整首歌里测的，可能混进伴奏的音；和弦、节拍不受影响。想要干净的旋律，过会儿再扒一次。）\n';
-      return { card: note + card, engine, took: (Date.now() - t0) / 1000 };
+      log(`[score] ${title || path.basename(file)} ${start}+${seconds}s 用 ${engine} 扒了 ${((Date.now() - t0) / 1000).toFixed(0)} 秒（人声分${separated ? '出来了' : '不出来'}，旋律从${MELODY_FROM_LABEL[melodyFrom]}测）`);
+      const how = `旋律是从整段声音里${band ? '滤掉低音和高频后' : ''}测的，可能混进伴奏的音；和弦、节拍不受影响`;
+      const note = separated ? '' : separate
+        ? `（这次显卡被别的程序占着，没把人声单独分出来，${how}。想要干净的旋律，过会儿再扒一次。）\n`
+        : `（这是快速听：为了快，没把人声单独分出来，${how}。）\n`;
+      // 2026-10-30 旋律第一期：听觉通路（耳蜗 + 听觉皮层）在锁里算（要用这段混音的采样，几秒的事），画图放到锁外
+      let aud = null;
+      if (auditory) {
+        try {
+          const A = await import('./auditory.js');
+          const input = { offset: start, duration, tempo: beats.data?.tempo_bpm, beats: beats.data?.beats || [], chords: chords.data?.chords || [], frames: pitch.data?.frames || [] };
+          const coch = wav ? A.cochlea(wav.samples, wav.rate) : null;
+          const an = A.analyzeAuditory({ ...input, coch });
+          aud = { A, an, plot: A.plotData(an, { ...input, title, coch }), raw: keepRaw ? input : undefined };
+        } catch (error) { log(`[score] 听觉通路没算成：${error?.message ?? error}`); }
+      }
+      return { card: note + card, engine, took: (Date.now() - t0) / 1000, aud, separated, melodyFrom };
     } finally {
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 临时文件删不掉不要紧 */ }
     }
   }).catch((error) => { throw new Error(friendlyToolError(error?.message ?? error)); });
+  return finishListening(scored, { title, start, seconds, who, source, file, earPromise, earCapAt, image, record, log, t0: tCall });
+}
+
+/**
+ * 2026-10-30 旋律第一期：卡片末尾接上「听觉通路」和「本机耳朵的描述」，画图，记进 state/heard-music.jsonl（给控制台）。
+ * 哪一步失败都只是少一节，不影响谱面卡本身。耳朵最多等到 earCapAt（DSH 工具限时 300 秒）。
+ * 2026-11-06 全身打通检查 身6：读谱和耳朵的调对一对（auditory.js 的 compareKeys），记进这一行；差了在卡片末尾并列给她。
+ */
+export async function finishListening(scored, { title, start, seconds, who, source, file, earPromise, earCapAt, image, record, log, t0 }) {
+  const { aud } = scored;
+  let imagePath = null;
+  if (aud && image) {
+    try {
+      const out = aud.A.heardImagePath({ who });
+      await aud.A.renderAuditoryImage(aud.plot, out);
+      imagePath = out;
+    } catch (error) { log(`[score] 旋律图没画成：${error?.message ?? error}`); }
+  }
+  let ear = '';
+  if (earPromise) {
+    const wait = Math.max(0, earCapAt - Date.now());
+    ear = await Promise.race([earPromise, new Promise((r) => setTimeout(() => r(''), wait).unref?.())]) || '';
+  }
+  const facts = aud?.an.facts || [];
+  const keyCheck = aud ? aud.A.compareKeys(aud.an.key, ear) : null;
+  const extra = aud ? aud.A.auditorySection(facts, ear, keyCheck) : (ear ? `【本机耳朵的描述（机器把声音翻成的文字，不是声音本身）】\n${ear}` : '');
+  const card = extra ? `${scored.card}\n\n${extra}` : scored.card;
+  if (aud && record) {
+    try {
+      aud.A.recordHeard({ at: new Date().toISOString(), who, source, title, start, seconds, engine: scored.engine, separated: scored.separated, melodyFrom: scored.melodyFrom, took: Math.round((Date.now() - t0) / 100) / 10, facts, image: imagePath, ear, features: aud.an.features, keyCheck });
+    } catch (error) { log(`[score] 没记进 heard-music：${error?.message ?? error}`); }
+  }
+  log(`[score] 听觉通路 ${facts.length} 行，图${imagePath ? '有' : '无'}，耳朵${ear ? '有' : '无'}，共 ${((Date.now() - t0) / 1000).toFixed(0)} 秒（${path.basename(file)}）`);
+  return { card, engine: scored.engine, took: scored.took, totalTook: (Date.now() - t0) / 1000, facts, features: aud?.an.features || null, image: imagePath, caption: imagePath ? aud.A.IMAGE_CAPTION : '', ear, keyCheck, raw: aud?.raw };
 }

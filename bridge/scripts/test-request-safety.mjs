@@ -20,7 +20,10 @@ const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uD
   assert.ok(!/qBody\.slice\(0, 12\)/.test(src), '引用预览不再用 slice 截');
   const wf = new Function(`${src.match(/function wellFormedV2\(v\) \{[^\n]+\}/)[0]}\nreturn wellFormedV2;`)();
   assert.ok(!lone.test(wf('某某某\ud83d…')) && wf('🦆') === '🦆');
-  assert.equal((src.match(/api\.sessions\.prompt\(\{[^)]*?wellFormedContentV2\(/gs) || []).length, 4, '四处交给 DSH 的地方都过了兜底');
+  // 2026-10-31：不写死几处（「心」的会话加了一处），改成每一处交给 DSH 的都过了兜底
+  const prompts = (src.match(/api\.sessions\.prompt\(\{/g) || []).length;
+  assert.ok(prompts >= 5);
+  assert.equal((src.match(/api\.sessions\.prompt\(\{[^)]*?wellFormedContentV2\(/gs) || []).length, prompts, '每一处交给 DSH 的地方都过了兜底');
   assert.match(src, /res\.end\(JSON\.stringify\(obj, \(k, v\) => wellFormedV2\(v\), 2\)\)/);
   ok('半个 emoji：截断不切开，交给 DSH / 回给工具前兜底换掉');
 }

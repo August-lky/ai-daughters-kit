@@ -246,12 +246,12 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'hormone-feed-'));
   assert.ok(line, 'tick 写了一行');
   assert.ok(line.lv.focus > 0.4, `接线里已有的事件就能推出专注（${line.lv.focus}）`);
   assert.ok(Number.isFinite(line.lv.guard) && Number.isFinite(line.lv.driveOwner) && Number.isFinite(line.lv.driveSister), '日志里有戒备和驱力');
-  // 被敷衍（私聊里只回一个「嗯」）→ 戒备起来（妹妹对冷落敏感）
+  // 被晾着（2026-11-27 起不按「嗯」「哦」猜，她自己心情里记下被晾着 → createMoodFeel 给的 cold）→ 戒备起来（妹妹对冷落敏感）
   clock += 120e3;
-  feedAll(incomingHormoneEvents({ where: 'private', isOwner: true, text: '嗯' }));
-  feedAll(incomingHormoneEvents({ where: 'private', isOwner: true, text: '哦' }));
+  feedAll([{ type: 'cold', strength: 0.5, from: 'owner', via: 'self-mood' }]);
+  feedAll([{ type: 'cold', strength: 0.5, from: 'owner', via: 'self-mood' }]);
   clock += 120e3;
-  assert.ok(feed.tick().lv.guard > 0.1, '被敷衍两次，戒备起来');
+  assert.ok(feed.tick().lv.guard > 0.1, '她自己记下被晾着两回，戒备起来');
   assert.equal(feed.snapshot().persona, 'fish');
   ok('接线：不新增调用方接口，已有事件就能推出专注 / 戒备，日志里带 guard / focus / driveOwner / driveSister');
   fs.rmSync(dir, { recursive: true, force: true });

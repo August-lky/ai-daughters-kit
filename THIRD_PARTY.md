@@ -14,6 +14,12 @@
 | `bridge/plugins-ext/dsh-bili-whale/` | [Alterssss/dsh-bili-whale](https://github.com/Alterssss/dsh-bili-whale) | ALTERSSSS | MIT（`bridge/plugins-ext/dsh-bili-whale/LICENSE`） | 有：作息、通知、夜间。2026-10-29 起放在 `bridge/plugins-ext/`（代码里引用的就是这个位置，DSH 里用联接指过来） |
 | `bridge/public/vendor/sigma.min.js` | [sigma.js](https://www.sigmajs.org) | Alexis Jacomy, Guillaume Plique, Benoît Simard | MIT（`bridge/public/vendor/sigma.LICENSE`） | 无（原样带着，给「大脑页面」画图用） |
 | `bridge/public/vendor/graphology.umd.min.js` | [graphology](https://graphology.github.io) | Guillaume Plique (Yomguithereal) | MIT（`bridge/public/vendor/graphology.LICENSE`） | 无（原样带着，sigma.js 的图数据结构） |
+| `bridge/public/vendor/three/` | [three.js](https://threejs.org) 0.170.0（含 OrbitControls、BufferGeometryUtils、后期泛光几个 addons） | three.js authors | MIT（`bridge/public/vendor/three/LICENSE`） | 无（原样带着，3D 家和 3D 大脑用；来源见同目录 `VERSION`） |
+| `bridge/public/vendor/draw/rough.js` | [Rough.js](https://roughjs.com) 4.6.6 | Preet Shihn | MIT（`rough.LICENSE`） | 无（画画用，见同目录 README） |
+| `bridge/public/vendor/draw/perfect-freehand.cjs.js` | [perfect-freehand](https://github.com/steveruizok/perfect-freehand) 1.2.2 | Stephen Ruiz Ltd | MIT（`perfect-freehand.LICENSE`） | 无 |
+| `bridge/public/vendor/draw/simplex-noise.cjs.js` | [simplex-noise](https://github.com/jwagner/simplex-noise.js) 4.0.3 | Jonas Wagner | MIT（`simplex-noise.LICENSE`） | 无 |
+
+3D 大脑用的皮层网格（Anderson Winkler 制作，CC BY-SA 3.0）**不在仓库里**，`bridge/public/brain3d/` 页面会提示自己去下载。
 
 各插件自己引用的第三方项目，见它们目录里的 `THIRD_PARTY_NOTICES.md`、`NOTICE.md`、`PROVENANCE.md`。抖音插件 `media/vendor/` 里另有三个社区项目的源码，原 MIT 许可证也一起保留了。
 

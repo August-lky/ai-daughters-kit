@@ -85,7 +85,7 @@ process.on('exit', () => { globalThis.fetch = realFetch; });
   assert.equal(ex.status().roundsToday, 0);
   assert.throws(() => ex.start({ kind: '不存在' }), /activity 只能是/);
   const src = fs.readFileSync(path.join(ROOT, 'src', 'whale-explore.mjs'), 'utf8');
-  assert.match(src, /const material = createMaterial\(\{ impressionsFile: IMPRESSIONS, log \}\);\n\s+const \{ readImpressions, gather, detailOf, deepCandidates \} = material;/);
+  assert.match(src, /const material = createMaterial\(\{ impressionsFile: IMPRESSIONS, log(?:, withDouyin)? \}\);\n\s+const \{ readImpressions, gather, detailOf, deepCandidates \} = material;/);
   assert.ok(!/\n  async function gather\(|\n  async function detailOf\(|\n  async function deepCandidates\(/.test(src.slice(src.indexOf('export function createExplorer'))), 'createExplorer 里不再有自己的一份取素材代码');
   ok('小鲸鱼的 createExplorer 拆分后用同一份 createMaterial（recall / status / 活动名校验照旧）');
 }
@@ -238,23 +238,27 @@ let T = Date.parse('2026-10-29T06:00:00Z');
   assert.ok(!/chat\/completions|DEEPSEEK|api\.deepseek|apiKey|\.env/.test(tool), '姐姐这边不另外起模型调用');
 
   const sis = fs.readFileSync(path.join(ROOT, 'sister', 'sister.mjs'), 'utf8');
-  const wakeLine = sis.split('\n').find((l) => l.includes('[干什么你自己定：'));
+  // 2026-11-04 老大：醒来提示不再点名列菜单；她的娱乐跟妹妹一样，改成从工具集拼进【我有什么】（src/what-i-have.js）
+  const wakeLine = sis.split('\n').find((l) => l.includes('[干什么、干不干，你自己定；手边有什么见【我有什么】'));
   assert.ok(wakeLine);
-  for (const w of ['bili_search', 'bili_video', 'bili_debrief', 'music_score', 'qq_explore', 'qq_explore_recall', '《半只耳朵》', 'novel_open', 'novel_write', 'qq_keep_moment', '上网看看']) assert.ok(wakeLine.includes(w), `醒来提示里点名了 ${w}`);
-  assert.match(wakeLine, /下面这些也都可以/);
-  assert.ok(!/必须|一定要/.test(wakeLine));
-  assert.match(sis, /想干什么你自己定：找人说话、逛逛、读首歌的谱、接着写《半只耳朵》、什么都不做，都可以。/);
+  assert.ok(!/必须|一定要|下面这些也都可以/.test(wakeLine));
+  assert.ok(!/想干什么你自己定：找人说话/.test(sis), '睡醒那句不再列清单');
+  const { doingFacts } = await import('../src/what-i-have.js');
+  const doings = doingFacts(fs.readFileSync(path.join(ROOT, 'workspace', '工具集.md'), 'utf8'), 'sister').join('\n');
+  for (const w of ['B 站', '随便逛', '读谱', '合写小说', '留住一个瞬间', '上网']) assert.ok(doings.includes(w), `姐姐的「我有什么」里有 ${w}`);
 
-  const persona = fs.readFileSync(path.join(ROOT, 'sister', 'persona.md'), 'utf8');
-  for (const w of ['qq_explore', 'qq_explore_recall', 'music_score', 'bili_search', 'novel_open', 'novel_write', 'novel_prepare', 'qq_keep_moment']) assert.ok(persona.includes(w), `persona 里写了 ${w}`);
+  // 2026-11-05 拆卡：工具用法从 persona.md 搬进她脑子的 笔记/怎么做到.md（常驻卡里只留一句「在哪翻」）
+  const persona = fs.readFileSync(path.join(ROOT, 'sister', 'home', '脑子', '笔记', '怎么做到.md'), 'utf8');
+  assert.match(fs.readFileSync(path.join(ROOT, 'sister', 'persona.md'), 'utf8'), /《怎么做到》/, '常驻卡里写了去哪翻');
+  for (const w of ['qq_explore', 'qq_explore_recall', 'music_score', 'bili_search', 'novel_open', 'novel_write', 'novel_prepare', 'qq_keep_moment']) assert.ok(persona.includes(w), `怎么做到.md 里写了 ${w}`);
   const added = persona.split('\n').filter((l) => /^- (读谱|随便逛|合写小说|心里动了一下)/.test(l));
   assert.equal(added.length, 4);
   assert.ok(!added.some((l) => /必须|一定要|不得|禁止/.test(l)), '新加的只写许可，不写要求');
   assert.ok(added.every((l) => /可以|想.*就|不想/.test(l)), '都是「可以 / 想就…不想就…」的说法');
-  assert.ok(!/你能玩的比妹妹少/.test(persona.split('【自己找乐子】')[1].split('\n')[0]), '「你能玩的比妹妹少」那句旧话换掉了');
+  assert.ok(!/你能玩的比妹妹少/.test(persona), '「你能玩的比妹妹少」那句旧话换掉了');
   // 工具集（权威版 workspace/工具集.md，sync-toolset.mjs 抄到两个人的 笔记/）
   const toolset = fs.readFileSync(path.join(ROOT, 'workspace', '工具集.md'), 'utf8');
-  assert.match(toolset, /\*\*随便逛\*\*（🐳📖 一样的频道）：qq_explore/);
+  assert.match(toolset, /\*\*随便逛\*\*（🐳📖 一样的频道[^）]*）：qq_explore/); // 2026-11-05 括号里多了「两人都是在后台逛」
   assert.match(toolset, /📖 在自己这一轮里分三步做/);
   for (const n of ['novel_list', 'novel_open', 'novel_read', 'novel_prepare', 'novel_write', 'novel_edit', 'novel_section_done', 'novel_settings', 'novel_new']) assert.ok(toolset.includes(n), `工具集里写了 ${n}`);
   assert.match(toolset, /\*\*合写小说\*\*（🐳📖 一样）/);
@@ -271,7 +275,7 @@ let T = Date.parse('2026-10-29T06:00:00Z');
     const ex = tools.find((x) => x.name === 'qq_explore');
     const rc = tools.find((x) => x.name === 'qq_explore_recall');
     assert.ok(ex && rc);
-    assert.deepEqual(Object.keys(ex.inputSchema.properties).sort(), ['activity', 'hint', 'note', 'open']);
+    assert.deepEqual(Object.keys(ex.inputSchema.properties).sort(), ['activity', 'hint', 'myself', 'note', 'open']); // 2026-11-05 myself=true 才是三步，默认后台逛
     assert.deepEqual(ex.inputSchema.properties.activity.enum, EXPLORE_ACTIVITIES);
     assert.deepEqual(Object.keys(rc.inputSchema.properties).sort(), ['limit', 'query'], '和小鲸鱼的 qq_explore_recall 同名同参数（她那边多的 key / token 是桥接要的）');
     const nothing = await client.callTool({ name: 'qq_explore', arguments: {} });

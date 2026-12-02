@@ -85,7 +85,10 @@ export class BrowserLauncher {
       // open() 再也找不到自己上次建的那个页签 → 每次 douyin_open 都新建一个，
       // 主人实测跑三轮就攒出三个抖音页签。
       // 这里把 core.mjs 用的名字也认下来，两边就能复用同一个页签。
-      const accepted = new Set([label, PREPARE_PAGE_NAME, 'deepseek-douyin-dsh', 'deepseek-douyin-dsh-chat', 'deepseek-douyin-api']);
+      // ⚠ 本机补丁（2026-11-05，onewin，备份 browser-launcher.mjs.bak-onewin-1105）：不再认私信那一页（-dsh-chat）。
+      // 认了会给私信页装「自动暂停 + 改名 launcher」的脚本（以后每次刷新都跑），刷视频就会跑到私信窗口里。
+      // 准备入口就是刷视频那个窗口；私信窗口只归私信。
+      const accepted = new Set([label, PREPARE_PAGE_NAME, 'deepseek-douyin-dsh', 'deepseek-douyin-api']);
       if (accepted.has(await abortable(page.evaluate(() => window.name).catch(() => ''), signal))) return page;
     }
     return null;

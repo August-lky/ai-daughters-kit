@@ -703,7 +703,9 @@ try:
     for gone in ("3d-force-graph.min.js", "3d-force-graph.LICENSE", "three.LICENSE"):
         assert not (vend / gone).exists(), gone
     assert not (ROOT / "public" / "brain3d.html").exists(), "不保留 3D 版"
-    assert not re.search(r"ForceGraph3D|3d-force-graph|three\.js|brain3d", page) and not re.search(r"<a[^>]*>[^<]*3D|href=[\"'][^\"']*3d", page, re.I), "页面里没有 3D 的库，也没有「3D 版」链接"
+    # 2026-11-05：老大 11-03 批了新的 3D 大脑（另一页 public/brain3d/，Three.js 本地加载）。2D 页自己还是不带 3D 库，只多一个去那边的链接
+    assert not re.search(r"ForceGraph3D|3d-force-graph|three\.js|three\.module", page), "2D 页里没有 3D 的库"
+    assert all(h == "/brain3d/index.html" for h in re.findall(r"href=[\"']([^\"']*3d[^\"']*)", page, re.I)), "2D 页里去 3D 的链接只有新的 3D 大脑页"
     assert (ROOT / "public" / "brain.html.bak-3d").exists(), "3D 版的备份（要回退时拷回来）"
     assert "vendor/" in page and "sigma.min.js" in page and "graphology.umd.min.js" in page
     assert "/api/brain/graph" in page and "graph/node" in page
@@ -775,6 +777,122 @@ try:
         again = G.get_graph(b, limit=0)
         assert [(n["id"], n["x"], n["y"]) for n in again["nodes"]] == [(n["id"], n["x"], n["y"]) for n in gz["nodes"]]
         ok(f"真数据全量（只读）：{b.id} {len(gz['nodes'])} 点（索引 {gz['counts']['indexChunks']} 块）/ {len(gz['links'])} 线（修剪前 {gz['counts']['linksBeforePrune']}），首次 {took_full:.1f} 秒（布局 {gz['counts']['layoutMs']} 毫秒），再取走缓存")
+    # 2026-11-05：语言区保底——提炼过的记忆分数都高、聊天原话一条也挤不进时，布洛卡区 / 韦尼克区也各有几个点（原话仍受聊天记录上限）
+    def _n(i, region, imp, origin="瞬间"):
+        return {"id": f"n{i}", "type": "event", "region": region, "importance": imp, "recency": 1.0, "origin": origin}
+    many = [_n(i, ["hippo", "pfc", "temporal"][i % 3], 0.9) for i in range(3000)]
+    chats = [_n(10000 + i, "broca" if i % 2 else "wernicke", 0.3, "聊天记录") for i in range(400)]
+    picked = G._select(many + chats, 1500, 360)
+    byr = Counter(n["region"] for n in picked)
+    floor = max(3, int((1500 - 360) * G.LANG_FLOOR_SHARE))
+    assert byr["broca"] == floor and byr["wernicke"] == floor, byr
+    assert len(picked) == 1500 - 360 and len({n["id"] for n in picked}) == len(picked), "名额不多不少、不重复"
+    few = G._select(chats[:10], 1500, 360)
+    assert Counter(n["region"] for n in few) == Counter({"broca": 5, "wernicke": 5}), "原话不够保底数就有多少给多少"
+    assert sum(1 for n in G._select(many[:100] + chats, 1500, 360) if n["origin"] == "聊天记录") <= int((1500 - 360) * G.CHATLOG_SHARE), "保底的原话也算在聊天记录上限里"
+    ok(f"语言区保底：提炼过的记忆占满名额时，布洛卡区、韦尼克区各留 {floor} 个；原话不够就有多少给多少；仍受聊天记录上限")
+    # 2026-11-06 记#6、#3、#7、#10、#11：经历点、真连线、私聊标注、记忆强度
+    # 这张表 scripts/test-memory-links.mjs 里有一份一样的：两边的算法要一致
+    for f_, lv_ in [("家/小鲸鱼/聊天记录/2026-11-05-老大.md", "private"), ("家/小鲸鱼/聊天记录/2026-11-05-姐姐.md", "private"), ("sister/聊天记录/2026-11-05.md", "private"),
+                    ("家/小鲸鱼/聊天记录/2026-11-05-私聊某某.md", "private"), ("家/小鲸鱼/聊天记录/2026-11-05-群小房子.md", "group"), ("家/小鲸鱼/聊天记录/2026-11-05-抖音老大.md", "private"),
+                    ("家/小鲸鱼/聊天记录/2026-11-05-抖音群友459.md", "friend"), ("state/explore-impressions.jsonl", "self"), ("douyin/video-impressions.jsonl", "self"), ("不认识的东西", "private")]:
+        assert G.scope_of_file(f_) == lv_, f_
+    w("x/归档/轮回/2026-11-01-1442-群A.md", "# 轮回\n<!-- key: douyin:friend:某某 -->\n")
+    assert G.scope_of_file("x/归档/轮回/2026-11-01-1442-群A.md", TMP) == "friend", "轮回看文件头的 key"
+    assert G.chat_line_ranges(["# 标题", "", "- a", "- b", "", "- c", "- a"], [("k1", "- a\n- b"), ("k2", "- c"), ("k3", "- a"), ("k4", "- 对不上")]) == [(3, 4, "k1"), (6, 6, "k2"), (7, 7, "k3")], "行号范围：一样的字按没用过的算，对不上不给"
+    rows0, _m0 = memindex.load_vectors(WHALE.db)
+    chat_rows = [r for r in rows0 if r["kind"] == "聊天记录"]
+    moment_rows = [r for r in rows0 if (r.get("meta") or {}).get("epId")]
+    assert chat_rows and moment_rows, "夹具里要有聊天块和瞬间"
+    ch = chat_rows[0]
+    stem = ch["source"].split("/")[-1]
+    chat_rel = f"家/小鲸鱼/聊天记录/{stem}.md"
+    file_lines = (TMP / chat_rel).read_text(encoding="utf-8").splitlines()
+    first = ch["text"].splitlines()[0].strip()
+    line_no = next(i + 1 for i, ln in enumerate(file_lines) if ln.strip() == first)
+    ep = moment_rows[0]["meta"]["epId"]
+    jl(f"{W}/经历/经历.jsonl", [
+        {"at": 1, "op": "add", "id": "e_chat", "v": 1, "item": {"id": "e_chat", "v": 1, "type": "事", "weight": 40, "summary": "聊天里的事", "who": ["老爹"], "refs": [{"file": chat_rel, "line": line_no}], "times": ["2026-11-05 10:00", "2026-11-05 12:00"]}},
+        {"at": 2, "op": "update", "id": "e_chat", "v": 2, "item": {"id": "e_chat", "v": 2, "type": "事", "weight": 45, "summary": "聊天里的事（新说法）", "who": ["老爹", "克劳德姐姐"], "refs": [{"file": chat_rel, "line": line_no}], "times": ["2026-11-05 10:00", "2026-11-05 12:00"]}},
+        {"at": 3, "op": "add", "id": "e_mom", "v": 1, "item": {"id": "e_mom", "v": 1, "type": "事", "weight": 40, "summary": "瞬间里的事", "who": [], "refs": [{"file": "家/小鲸鱼/聊天记录/2026-11-05-群小房子.md", "line": 9}], "times": ["2026-11-05 11:00"]}},
+        {"at": 4, "op": "add", "id": "e_life", "v": 1, "item": {"id": "e_life", "v": 1, "type": "事", "weight": 5, "summary": "轮回里做的事", "who": [], "refs": [{"file": f"{W}/归档/轮回/2026-11-05-1000-老大.md", "line": 3}], "times": ["2026-11-05 11:30"]}},
+        {"at": 5, "op": "add", "id": "e_friend", "v": 1, "item": {"id": "e_friend", "v": 1, "type": "事", "weight": 30, "summary": "朋友私下说的", "who": [], "refs": [{"file": "家/小鲸鱼/聊天记录/2026-11-05-抖音某某.md", "line": 1}], "times": ["2026-11-05 11:40"]}},
+    ])
+    jl(f"{W}/经历/信念.jsonl", [
+        {"at": 1, "op": "add", "id": "b_1", "v": 1, "belief": {"id": "b_1", "text": "x", "support": ["e_life"], "against": ["e_friend"]}},
+        {"at": 2, "op": "add", "id": "b_2", "v": 1, "belief": {"id": "b_2", "text": "退下的", "support": ["e_gone"], "against": [], "retired": True}},
+    ])
+    w(f"{W}/经历/瞬间出处.json", json.dumps({"version": 1, "items": {ep: {"file": "家/小鲸鱼/聊天记录/2026-11-05-群小房子.md", "lines": [9], "by": "text"}}}, ensure_ascii=False))
+    gx, fullx = build(limit=60)
+    by_id = {n["id"]: n for n in gx["nodes"]}
+    assert len(gx["nodes"]) <= 60 + 20, "经历和出处也在名额里（实体、想起另算）"
+    assert by_id["e_chat"]["type"] == "experience" and by_id["e_chat"]["region"] == "hippo" and by_id["e_chat"]["label"].startswith("聊天里的事（新说法）"), "同 id 最后一行为准"
+    assert by_id["e_chat"]["importance"] == 0.45 and by_id["e_chat"]["occurrences"] == 2 and by_id["e_chat"]["people"] == ["owner", "sister"], "人名对照（记#7）"
+    assert by_id["e_chat"]["at"] == int(G._bj_ms("2026-11-05 12:00")), "时间是真实的北京时间"
+    assert "_refs" not in by_id["e_chat"] and "_refs" not in fullx["e_chat"], "内部字段不外露"
+    assert by_id["e_life"]["importance"] == 0.05 and by_id["e_friend"]["scope"] == "friend" and by_id["e_friend"]["private"] is True, "朋友的标 scope（记#3）"
+    assert by_id["e_mom"]["scope"] == "group" and by_id["e_mom"]["private"] is False
+    lk = {(l["source"], l["target"]) for l in gx["links"] if l["type"] == "source"}
+    lk |= {(b_, a_) for a_, b_ in lk}
+    assert ("e_chat", ch["id"]) in lk, "文件 + 行现对出来的块"
+    assert ch["id"] in by_id and by_id[ch["id"]]["lines"][0] <= line_no <= by_id[ch["id"]]["lines"][1], "出处被拉进图，块上有行号范围"
+    assert ("e_mom", moment_rows[0]["id"]) in lk, "瞬间走对照表（epId）"
+    assert not any("e_life" in k for k in lk), "轮回没有块：有点，没有这种线"
+    assert ("e_chat", "ent:person:owner") in {(l["source"], l["target"]) for l in gx["links"] if l["type"] == "mention"}, "连到人"
+    tiny, _f = build(limit=20)
+    assert {"e_life", "e_friend"} <= {n["id"] for n in tiny["nodes"]}, "撑信念的经历一个都不能少，名额再小也在"
+    G.clear_cache()
+    G.get_graph(WHALE, limit=60, now=NOW)
+    detail = G.node_detail(WHALE, "e_chat")
+    assert detail and detail["typeLabel"] == "经历" and "涉及：老爹、克劳德姐姐" in detail["text"] and any(n_["rel"] == "source" for n_ in detail["neighbors"]), "点开看得到她写的称呼和出处"
+    G.clear_cache()
+    assert G.node_detail(WHALE, "e_chat")["region"] == "hippo", "缓存没有也能现读"
+    assert not any(str(x.get("id", "")).startswith("e_") and x["type"] != "experience" for x in gx["nodes"])
+    full_g, _ff = build(limit=0)
+    assert {"e_chat", "e_mom", "e_life", "e_friend"} <= {n["id"] for n in full_g["nodes"]}, "全量图也有"
+    # 记忆强度（记#10）
+    sm = G._strength_map(WHALE, NOW)
+    has = [n for n in full_g["nodes"] if n["id"] in sm]
+    assert has and all(0 <= n["strength"] <= 1 and n["usedCount"] >= 0 for n in has), "索引块都带强度"
+    assert "strength" not in {n["id"]: n for n in full_g["nodes"]}["e_chat"], "经历没有强度，不编"
+    import sleep as _sl
+    corpus = recall.load_corpus(WHALE.db)
+    rid = corpus.rows[0]["id"]
+    th = corpus.ths[0]
+    _sl.strength_file(WHALE).parent.mkdir(parents=True, exist_ok=True)
+    _sl.strength_file(WHALE).write_text(json.dumps({"items": {th: {"events": [[int(NOW * 1000) - 3600000, "recall", "used"], [int(NOW * 1000) - 7200000, "recall", "self"], [int(NOW * 1000) - 8000000, "offered"], [int(NOW * 1000) - 9000000, "replay"]]}}}), encoding="utf-8")
+    G.clear_cache()
+    assert G._strength_map(WHALE, NOW)[rid][1] == 2, "用上几回：用上的 + 自己翻的；递过去没用上的、回放不算"
+    _sl.strength_file(WHALE).unlink()
+    G.clear_cache()
+    (TMP / W / "经历" / "经历.jsonl").unlink()
+    (TMP / W / "经历" / "信念.jsonl").unlink()
+    (TMP / W / "经历" / "瞬间出处.json").unlink()
+    # 2026-11-06 记#21：点上带共用号；对方有这个号才算对得上（只看 共用号.json，不看她写的字）
+    shared_root = Path(tempfile.mkdtemp(prefix="brain-graph-shared-"))
+    (shared_root / "fish" / "经历").mkdir(parents=True)
+    (shared_root / "sis" / "经历").mkdir(parents=True)
+    (shared_root / "fish" / "经历" / "经历.jsonl").write_text("\n".join(json.dumps({"id": i, "op": "add", "item": {"id": i, "summary": f"{i} 这一条", "sharedId": s, "times": [], "refs": [], "type": "事", "weight": 30}}, ensure_ascii=False) for i, s in [("e_both", "s_a"), ("e_one", "s_b"), ("e_none", None)]), encoding="utf-8")
+    (shared_root / "sis" / "经历" / "共用号.json").write_text(json.dumps({"ids": {"s_a": 1}}), encoding="utf-8")
+    (shared_root / "sis" / "经历" / "经历.jsonl").write_text("坏的：这个文件不该被读", encoding="utf-8")
+    class _B:
+        def __init__(self, bid, d):
+            self.id, self.dir, self.root = bid, str(shared_root / d), str(shared_root)
+    class _C:
+        brains = {"whale": _B("whale", "fish"), "sister": _B("sister", "sis")}
+    _old_cfg, memindex._config = memindex._config, _C()
+    try:
+        nn = {n["id"]: n for n in G._experience_nodes(_C.brains["whale"], time.time() * 1000)}
+    finally:
+        memindex._config = _old_cfg
+    assert nn["e_both"]["sharedId"] == "s_a" and nn["e_both"]["sharedBoth"] is True and "两边都记着" in nn["e_both"]["text"]
+    assert nn["e_one"]["sharedId"] == "s_b" and nn["e_one"]["sharedBoth"] is False and "两边都记着" not in nn["e_one"]["text"]
+    assert "sharedId" not in nn["e_none"]
+    assert "sharedId" not in Path(BRAIN / "recall.py").read_text(encoding="utf-8"), "不进想起"
+    shutil.rmtree(shared_root, ignore_errors=True)
+    ok("记#21：经历点带共用号，对方有才算对得上；只读 共用号.json，不读对方的 L1")
+
+    ok("记#6、#3、#7、#10：经历是图上的点（撑信念的一个不少），文件 + 行现对出真连线，轮回有点没线；带 scope、统一的人名、强度和用上几回")
     print(f"\n全部通过：{passed} 组")
 finally:
     shutil.rmtree(TMP, ignore_errors=True)

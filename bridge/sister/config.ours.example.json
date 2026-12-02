@@ -1,8 +1,12 @@
 {
+  "afterglow": {
+    "mode": "on",
+    "_note": "心里的余温：2026-11-23 老大「影子全部落地」改成 on；off 全关"
+  },
   "enabled": true,
-  "selfQQ": 10076,
-  "fishQQ": 10075,
-  "ownerQQ": 10052,
+  "selfQQ": 10147,
+  "fishQQ": 10145,
+  "ownerQQ": 10100,
   "snowlumaConfigDir": "E:/SnowLuma/config",
   "claudeExe": "auto",
   "model": "claude-opus-5-5",
@@ -17,12 +21,12 @@
     "ownerProactivePerDay": 0
   },
   "proxy": "http://127.0.0.1:7897",
-  "weeklyStopAt": 0.98,
   "shareWatching": true,
   "groups": [
-    10008,
-    10020,
-    10019
+    10013,
+    10035,
+    10034,
+    10016
   ],
   "groupDebounceSec": 2,
   "groupMaxWaitSec": 8,
@@ -33,22 +37,25 @@
   },
   "replyEffort": "medium",
   "groupAliases": {
-    "10019": "小房子"
+    "10034": "小房子"
   },
   "houseGroups": [
-    10019
+    10034
   ],
   "slowGroups": {},
   "houseTiming": {
-    "fishBatchSec": 10,
+    "fishBatchSec": 5,
     "fishOwnerBatchSec": 4,
-    "fishQuietSec": 12,
-    "sisterDebounceSec": 5,
+    "fishQuietSec": 6,
+    "sisterDebounceSec": 3,
     "sisterMaxWaitSec": 30,
-    "sisterMinGapSec": 12,
+    "sisterMinGapSec": 5,
     "sisterOwnerYieldSec": 3,
-    "sisterAfterFishSec": 4,
-    "sisterFishQuietSec": 6
+    "sisterAfterFishSec": 2,
+    "sisterFishQuietSec": 3,
+    "sisterYieldMaxSec": 8,
+    "fishYieldMaxSec": 12,
+    "fishAfterSisterSec": 2
   },
   "lineGap": {
     "baseMs": 400,
@@ -59,12 +66,32 @@
   "rotateIdleMin": 3,
   "pokeOthers": false,
   "hormones": {
-    "enabled": true
+    "enabled": true,
+    "lv2Live": {
+      "enabled": true,
+      "_说明": "2026-11-26 激素二代替老模型：这 12 样的水平用 lv2 的加对齐数（14 天醒着中位数之差；慢好奇两人都用妹妹的，姐姐老模型那一项卡在 1 的毛病不搬）。enabled:false 退回老模型",
+      "offsets": {
+        "longingOwner": -0.338,
+        "longingSister": -0.318,
+        "curiositySlow": -0.306,
+        "curiosityImpulse": 0,
+        "stress": -0.007,
+        "satisfaction": 0.168,
+        "alert": 0,
+        "boredom": -0.199,
+        "createUrge": -0.039,
+        "pride": -0.001,
+        "grievance": -0.011,
+        "security": 0.208
+      }
+    }
   },
-  "houseEffort": "low",
-  "groupEffort": "low",
-  "lurkEffort": "low",
-  "rotateAtTokens": 75000,
+  "houseEffort": "medium",
+  "groupEffort": "medium",
+  "lurkEffort": "medium",
+  "rotateAtTokens": 300000,
+  "rotateHardAtTokens": 320000,
+  "autocompactTokens": 400000,
   "lurkMaxImages": 1,
   "costGuard": {
     "maxUsdPerTurn": 1.5
@@ -81,5 +108,15 @@
   },
   "sleepyLine": {
     "enabled": true
+  },
+  "ownerFirst": {
+    "enabled": true,
+    "nudge": true
+  },
+  "imageText": {
+    "enabled": true
+  },
+  "memeShy": {
+    "feelLive": true
   }
 }

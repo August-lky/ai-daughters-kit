@@ -16,7 +16,8 @@ async function test(name, run, { observe = false } = {}) {
   tests++;
   const h = await bridgeHarness({ config: { socialV2: {
     wake: { preSleepWaitEnabled: observe, preSleepWaitMs: 1000 },
-    wait: { minMs: 100, maxMs: 2000, minQuietAfterNewMs: 0 },
+    // 11-06：10-23 起群里另有 10 秒最短静默（minQuietAfterNewGroupMs），KEY 是群，一起压成 0，不然等待超过 4 秒的请求超时
+    wait: { minMs: 100, maxMs: 2000, minQuietAfterNewMs: 0, minQuietAfterNewGroupMs: 0 },
     proactive: { enabled: false },
     sticker: { enabled: false },
   } } });
@@ -184,7 +185,9 @@ await test('wait exposes new messages and grants only their actually observed cu
 await test('another conversation token, pause, mode and allowlist guards still reject combined close', async ({ h, st, request, append }) => {
   append('protected conversation');
   await request('unread');
-  const otherToken = h.getSocialV2State('private:123').agentToken;
+  // 2026-10-31 跨会话：老大私聊（private:123）的令牌现在可以替她改别处的唤醒设置（见 test-cross-session.mjs），
+  // 所以「别的会话的令牌照旧被拒」改用另一个群的令牌来验；老大私聊令牌那一边（只改设置、不确认未读）在 test-cross-session 里测。
+  const otherToken = h.getSocialV2State('group:789').agentToken;
   const body = { config: ACTIVE, throughSeq: 1 };
   assert.equal((await request('wake-config', { body, token: otherToken })).status, 403);
   h.socialV2.paused = true;
@@ -306,6 +309,28 @@ await test('building a budgeted snapshot preserves whole oldest messages without
   assert.ok(JSON.stringify(snapshot).length <= h.cfg.socialV2.context.wakeMaxChars);
   assert.equal((await request('mark-read', { body: { throughSeq: 2 } })).status, 400);
   assert.deepEqual(seqs(st.unread), [1, 2, 3]);
+});
+
+await test('shown unread is folded in the snapshot but can still be acknowledged, even after a restart (M29 / M38)', async ({ h, st, request, append }) => {
+  h.cfg.socialV2.context.wakeRecentLimit = 0;
+  append('old one'); append('old two'); append('new three');
+  h.noteModelMessagesV2(st, st.unread.slice(0, 2));
+  st.modelSeenSeqs = new Set(); // 重启：回执只在内存里，「看过了」的记录存盘还在
+  const snapshot = h.buildWakeSnapshotV2(KEY);
+  assert.deepEqual(seqs(snapshot.messages), [3], 'only the unseen message is written out');
+  assert.deepEqual([snapshot.folded.count, snapshot.folded.fromSeq, snapshot.folded.toSeq], [2, 1, 2]);
+  assert.ok(!JSON.stringify(snapshot).includes('old one'), 'folded text stays out of the prompt');
+  assert.equal(snapshot.unreadCount, 3);
+  assert.equal(snapshot.partial, false);
+  assert.equal(snapshot.readThroughSeq, 3, 'she can acknowledge straight to the newest');
+  assert.equal((await request('mark-read', { body: { throughSeq: 3 } })).status, 400, 'building it grants nothing until delivery');
+  h.noteModelMessagesV2(st, [...snapshot.foldedMessages, ...snapshot.messages]);
+  assert.equal((await request('mark-read', { body: { throughSeq: 3 } })).status, 200);
+  assert.deepEqual(seqs(st.unread), []);
+  append('four'); append('five');
+  h.noteModelMessagesV2(st, st.unread.slice(0, 1));
+  st.shownSeqs = new Set(); // 换了会话
+  assert.deepEqual(seqs(h.buildWakeSnapshotV2(KEY).messages), [4, 5], 'a new session sees everything again');
 });
 
 await test('an in-flight wait rechecks paused, feature, tool and allowlist permissions without granting observation', async ({ h, st, request, append }) => {

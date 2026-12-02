@@ -1,0 +1,13 @@
+{
+  "name": "dsh-session-link",
+  "version": "0.1.0",
+  "description": "会话互通：让 QQ 桥接把一句话放进小鲸鱼某个正在跑的 DSH 会话（agent.inject / agent.steer）",
+  "type": "module",
+  "main": "./lib/index.js",
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

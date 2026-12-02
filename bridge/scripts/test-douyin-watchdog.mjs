@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { reloadReason, checkDouyinPages, maybeRecycleEdge, withChatPaused, DEFAULT_DOUYIN_WATCHDOG } from '../src/douyin-page-watchdog.js';
+import { recycleEdge, readChatWanted, reloadReason, checkDouyinPages, maybeRecycleEdge, withChatPaused, DEFAULT_DOUYIN_WATCHDOG, sleepEdgeStep, closeDouyinEdge, openDouyinEdge } from '../src/douyin-page-watchdog.js';
 
 let passed = 0;
 const ok = (name) => { passed++; console.log(`✅ ${name}`); };
@@ -51,7 +51,7 @@ const ok = (name) => { passed++; console.log(`✅ ${name}`); };
 
 {
   // 到线（正好 5GB 也算）就重开：等满 3 分钟她还在忙也照样重开；正常关完剩下的进程强制结束，核对到一个不剩
-  const cfg = { ...DEFAULT_DOUYIN_WATCHDOG, port: 1 };
+  const cfg = { ...DEFAULT_DOUYIN_WATCHDOG, port: 1, chatAutostartFile: path.join(os.tmpdir(), 'dyw-none-autostart.json') };
   const posts = [];
   const fakeFetch = async (url, opts = {}) => {
     if (opts.method === 'POST') { posts.push(url.replace(/^.*douyin-browser/, '')); return { ok: true, json: async () => ({}) }; }
@@ -77,7 +77,7 @@ const ok = (name) => { passed++; console.log(`✅ ${name}`); };
 
 {
   // 刷新页面前后：私信开着先停、刷完再开；没开就直接刷，不碰私信
-  const cfg = { ...DEFAULT_DOUYIN_WATCHDOG, settingsUrl: 'http://127.0.0.1:1/api/douyin-browser/state' };
+  const cfg = { ...DEFAULT_DOUYIN_WATCHDOG, settingsUrl: 'http://127.0.0.1:1/api/douyin-browser/state', chatAutostartFile: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dyw-pause-')), 'chat-autostart.json') };
   const make = (running) => {
     const calls = [];
     let on = running;
@@ -101,6 +101,118 @@ const ok = (name) => { passed++; console.log(`✅ ${name}`); };
   await assert.rejects(withChatPaused({ cfg, fetchImpl: c.fetchImpl, wait: async () => {} }, async () => { throw new Error('reload 超时'); }));
   assert.deepEqual(c.calls, ['/chat/stop', '/chat/start'], '刷新失败也把私信开回来');
   ok('刷新页面：私信开着先停再开（10-26 18:49 直接刷新把两个联系人弄暂停了），失败也接上');
+}
+
+// 2026-11-05（dywatch）：重开时 /chat/stop 把自启开关写成 false，重开失败也要写回原值。全程假 fetch / 假 kill / port:1 / 临时开关文件。
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dyw-auto-'));
+  const file = path.join(dir, 'chat-autostart.json');
+  const run = async (before, { startOk, throwAtKill = false }) => {
+    fs.writeFileSync(file, JSON.stringify({ wanted: before }));
+    const cfg = { ...DEFAULT_DOUYIN_WATCHDOG, port: 1, chatAutostartFile: file };
+    const fakeFetch = async (url, opts = {}) => {
+      if (opts.method === 'POST') {
+        if (/chat\/stop$/.test(url)) fs.writeFileSync(file, JSON.stringify({ wanted: false })); // 插件的 stopChat 会这样写
+        if (/chat\/start$/.test(url) && startOk) fs.writeFileSync(file, JSON.stringify({ wanted: true }));
+        return { ok: true, json: async () => ({}) };
+      }
+      if (/\/state$/.test(url)) return { ok: true, json: async () => ({ token: 't', chat: { running: true, busy: false }, watch: { running: false } }) };
+      throw new Error('没有 Edge');
+    };
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn) => realSetTimeout(fn, 0);
+    try { await recycleEdge({ cfg, fetchImpl: fakeFetch, kill: async () => { if (throwAtKill) throw new Error('boom'); return 0; } }); } catch { /* 期望的 */ } finally { globalThis.setTimeout = realSetTimeout; }
+    return JSON.parse(fs.readFileSync(file, 'utf8')).wanted;
+  };
+  assert.equal(await run(true, { startOk: false }), true, '重开后 /chat/start 一直不成功：开关写回 true');
+  assert.equal(await run(true, { startOk: false, throwAtKill: true }), true, '重开中途出错：也写回');
+  assert.equal(await run(false, { startOk: false }), false, '原来就是 false 不乱改');
+  assert.equal(readChatWanted(path.join(dir, '没有这个文件')), null);
+  passed += 1;
+  console.log('✅ 重开失败 / 出错：私信自启开关恢复成重开前的值');
+}
+
+// 2026-11-05 晚（chatkeep）：重开后按私信开关把私信页挂回来；不再 /browser/open 开出刷视频页。假 fetch / 假 kill / port:1 / 临时开关文件。
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dyw-keep-'));
+  const file = path.join(dir, 'chat-autostart.json');
+  const run = async (wanted) => {
+    fs.writeFileSync(file, JSON.stringify({ wanted }));
+    const posts = [];
+    let on = false;
+    const fakeFetch = async (url, opts = {}) => {
+      if (opts.method === 'POST') { posts.push(url.replace(/^.*douyin-browser/, '')); if (/chat\/start$/.test(url)) on = true; return { ok: true, json: async () => ({}) }; }
+      if (/\/state$/.test(url)) return { ok: true, json: async () => ({ token: 't', chat: { running: on, busy: false }, watch: { running: false } }) };
+      throw new Error('没有 Edge');
+    };
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn) => realSetTimeout(fn, 0);
+    try { await recycleEdge({ cfg: { ...DEFAULT_DOUYIN_WATCHDOG, port: 1, chatAutostartFile: file }, fetchImpl: fakeFetch, kill: async () => 0 }); } finally { globalThis.setTimeout = realSetTimeout; }
+    return posts;
+  };
+  assert.deepEqual(await run(true), ['/chat/start'], '私信卡着没在跑、开关是开：重开后也开私信');
+  assert.deepEqual(await run(false), [], '私信开关是关、没在刷：什么都不开，不开出刷视频页');
+  const bridge = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  assert.ok(bridge.includes('cfg.douyinWatchdog?.closeWhenAsleep !== true) return;'), '睡着默认不关 Edge');
+  passed += 1;
+  console.log('✅ 重开后私信页挂回来；睡着默认不关 Edge');
+}
+
+// 2026-11-05：刷新页面那条路（withChatPaused）的 /chat/stop 也会把自启开关写成 false，要写回。假 fetch / 临时开关文件。
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dyw-pause2-'));
+  const file = path.join(dir, 'chat-autostart.json');
+  const run = async (before, { startOk, throws = false }) => {
+    fs.writeFileSync(file, JSON.stringify({ wanted: before }));
+    const cfg = { ...DEFAULT_DOUYIN_WATCHDOG, settingsUrl: 'http://127.0.0.1:1/api/douyin-browser/state', chatAutostartFile: file };
+    let on = true;
+    const fetchImpl = async (url, init) => {
+      if (init?.method === 'POST') {
+        if (/chat\/stop$/.test(url)) { on = false; fs.writeFileSync(file, JSON.stringify({ wanted: false })); }
+        if (/chat\/start$/.test(url) && startOk) { on = true; fs.writeFileSync(file, JSON.stringify({ wanted: true })); }
+        return { ok: true };
+      }
+      return { json: async () => ({ token: 't', chat: { running: on, busy: false } }) };
+    };
+    try { await withChatPaused({ cfg, fetchImpl, wait: async () => {} }, async () => { if (throws) throw new Error('reload 超时'); }); } catch { /* 期望的 */ }
+    return JSON.parse(fs.readFileSync(file, 'utf8')).wanted;
+  };
+  assert.equal(await run(true, { startOk: true }), true);
+  assert.equal(await run(true, { startOk: false }), true, '开回来一直不成：开关写回 true');
+  assert.equal(await run(true, { startOk: false, throws: true }), true, '刷新出错：也写回');
+  assert.equal(await run(false, { startOk: false }), false, '原来就是 false 不乱改');
+  passed += 1;
+  console.log('✅ 刷新页面停私信：自启开关恢复成刷新前的值');
+}
+
+// 2026-10-31：桥接的 loadConfig 只抄名单里的键，douyinWatchdog 漏了，老大设的 2GB 一直没生效
+{
+  const bridge = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  assert.match(bridge, /douyinWatchdog: \{ \.\.\.\(file\.douyinWatchdog \?\? \{\}\) \}/, 'loadConfig 要把 config.json 的 douyinWatchdog 带上');
+  assert.match(bridge, /cfg: cfg\.douyinWatchdog \?\? \{\}/, '看门用的是 cfg.douyinWatchdog');
+  passed += 1;
+  console.log('✅ 接线：config.json 的 douyinWatchdog（比如 maxEdgeGB）真的传到看门那里');
+}
+
+// 2026-10-31 老大：睡着关抖音 Edge、醒了再开（只关 Edge，私信服务不停）
+{
+  assert.equal(sleepEdgeStep({ asleep: true, watching: false, edgeAlive: true, closedForSleep: false }), 'close');
+  assert.equal(sleepEdgeStep({ asleep: true, watching: true, edgeAlive: true, closedForSleep: false }), '', '在刷视频不关');
+  assert.equal(sleepEdgeStep({ asleep: true, watching: false, edgeAlive: true, closedForSleep: true }), '', '关过了不重复关');
+  assert.equal(sleepEdgeStep({ asleep: false, watching: false, edgeAlive: false, closedForSleep: true }), 'open', '醒了打开');
+  assert.equal(sleepEdgeStep({ asleep: false, watching: false, edgeAlive: true, closedForSleep: false }), '', '醒着没关过就不动');
+  // port:1 + 假的 kill / alive：碰不到真的抖音 Edge
+  let kills = 0;
+  const left = await closeDouyinEdge({ cfg: { ...DEFAULT_DOUYIN_WATCHDOG, port: 1 }, kill: async () => (++kills === 1 ? 2 : 0), alive: async () => false, wait: async () => {} });
+  assert.equal(left, 0); assert.equal(kills, 2, '没清干净再来一次');
+  const posts = [];
+  const ok2 = await openDouyinEdge({ cfg: { settingsUrl: 'http://127.0.0.1:1/api/douyin-browser/state' }, fetchImpl: async (url, init) => { if (init?.method === 'POST') { posts.push(url.replace(/^.*douyin-browser/, '')); return { ok: true }; } return { json: async () => ({ token: 't' }) }; } });
+  assert.ok(ok2); assert.deepEqual(posts, ['/browser/open']);
+  const bridge = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
+  assert.ok(bridge.includes('closeDouyinEdge({ cfg: { port } })'), '桥接里接上了');
+  assert.ok(!bridge.slice(bridge.indexOf('douyinSleepTimer'), bridge.indexOf('douyinSleepTimer.unref')).includes('chat/stop'), '睡着只关 Edge，不停私信服务');
+  passed += 1;
+  console.log('✅ 睡着关抖音 Edge（在刷视频不关、关过不重复）、醒了打开；不停私信服务');
 }
 
 console.log(`全部通过：${passed} 组`);

@@ -4,6 +4,7 @@
 //   node bili-dynamic.mjs list
 //   node bili-dynamic.mjs post --text "..." --dry | --go
 //   node bili-dynamic.mjs rm --id <dyn_id> --dry | --go
+import { bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -63,7 +64,7 @@ async function list(mid) {
     const desc = c.desc ?? {}
     let body = ''
     try { body = (JSON.parse(c.card).item?.description ?? JSON.parse(c.card).item?.content ?? '').slice(0, 60) } catch {}
-    console.log(`    dyn_id=${desc.dynamic_id_str}  ${new Date((desc.timestamp ?? 0) * 1000).toLocaleTimeString('zh-CN')}  ${body}`)
+    console.log(`    dyn_id=${desc.dynamic_id_str}  ${bjServer(desc.timestamp ?? 0, 'HH:mm:ss')}  ${body}`)
   }
   return (d.data?.cards ?? []).map((c) => String(c.desc?.dynamic_id_str))
 }

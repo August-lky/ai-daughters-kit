@@ -395,8 +395,10 @@ const web = await startConsole();
   assert.equal(sCfg.hormones.enabled, false);
   const ht = await post({ action: 'hormones', enabled: true });
   assert.equal(ht.json.enabled, true); assert.equal(timersStarted, 1, '热开：定时器接上');
-  const ef = await post({ action: 'effort', effort: 'xhigh', replyEffort: 'low' });
-  assert.equal(ef.json.ok, true); assert.equal(sCfg.effort, 'xhigh'); assert.equal(sCfg.replyEffort, 'low');
+  const lowRefused = await post({ action: 'effort', replyEffort: 'low' });
+  assert.equal(lowRefused.json.ok, false, '11-09 老大：没有 low 这档了');
+  const ef = await post({ action: 'effort', effort: 'xhigh', replyEffort: 'medium' });
+  assert.equal(ef.json.ok, true); assert.equal(sCfg.effort, 'xhigh'); assert.equal(sCfg.replyEffort, 'medium');
   assert.equal(JSON.parse(fs.readFileSync(sisterCfgFile, 'utf8')).effort, 'xhigh');
   // 小服务自己也要令牌、只认本机 Host
   const direct = (p, o) => req(`http://127.0.0.1:${sisterPort}`, p, o);
@@ -506,14 +508,16 @@ const web = await startConsole();
   assert.ok(html.includes('href="/brain.html"'), '页面里有去 /brain.html 的入口');
   assert.ok(!/(src|href)\s*=\s*["']https?:\/\//i.test(html) && !/@import|url\(\s*["']?https?:/.test(html), '不依赖外网');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/.test(html), '数据一律 textContent 写进页面，不拼 HTML');
-  for (const w of ['此刻在干什么', '正在想', '思考', '刚发出', '没说出口', '排队中的', '心情', '激素', '本来会', '感受句', '最近想起', '瞬间', '便签', 'self', '碎碎念', '日记', '成长札记', '印象', '交接', '半只耳朵', '抖音', 'B 站', '随便逛', '屏幕', '上下文用量', '最近报错', '妈妈信箱', '今天的花费', '留话', '叫醒', '让她睡', '影子记录', '思考强度', '暂时读不到', '来源：', '更新于']) assert.ok(html.includes(w), `页面里有「${w}」`);
-  const used = new Set([...html.matchAll(/['"`](\/api\/[a-z/]+)/g)].map((m) => m[1]));
-  for (const p of used) assert.ok(isDaughtersPath(p), `页面用到的接口 ${p} 归路由模块管（有令牌闸门）`);
+  for (const w of ['此刻在干什么', '正在想', '思考', '刚发出', '没说出口', '排队中的', '心情', '激素', '冒出来', '身体里的激素', '感受句', '最近想起', '瞬间', '便签', 'self', '碎碎念', '日记', '成长札记', '印象', '交接', '半只耳朵', '抖音', 'B 站', '随便逛', '屏幕', '上下文用量', '最近报错', '妈妈信箱', '今天的花费', '留话', '叫醒', '让她睡', '激素（在用）', '思考强度', '暂时读不到', '来源：', '更新于']) assert.ok(html.includes(w), `页面里有「${w}」`);
+  const used = new Set([...html.matchAll(/['"`](\/api\/[a-z/-]+)/g)].map((m) => m[1]));
+  // 2026-10-30 收尾：「说话队列和状态中心」那一块读桥接自己的两个只读接口，它们在桥接的总闸门里（没令牌 401、agent 令牌 403，见 test-concurrency-bridge），不归这个路由模块管
+  const BRIDGE_READONLY = new Set(['/api/speech-queue', '/api/state-center']);
+  for (const p of used) assert.ok(isDaughtersPath(p) || BRIDGE_READONLY.has(p), `页面用到的接口 ${p} 归路由模块管（有令牌闸门）`);
   assert.ok(used.has('/api/daughters/action') && used.has('/api/daughters/ops') && [...used].some((p) => p.startsWith('/api/live/')), '页面确实用到了操作、运行情况、实时流');
   assert.ok(html.includes('confirm: true'), '写操作带 confirm:true');
   assert.ok(html.includes('data-theme="dark"') && html.includes('prefers-color-scheme'), '深浅色');
   assert.ok(html.includes('createElementNS'), '图是内联 SVG');
-  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]; // 页面自己那段（11-05 起后面还有共用顶栏 <script data-site-nav>，另有 test-theme 管）
   assert.doesNotThrow(() => new vm.Script(script), '页面脚本语法没问题'); // 只编译不运行
   ok('页面静态检查：入口、不依赖外网、不拼 HTML、29 项要的内容、接口都有闸门、写操作带确认、脚本语法');
 }
@@ -541,7 +545,7 @@ const web = await startConsole();
     assert.ok(!FORBID.test(read(rel)), `${rel} 里不许有页面相关的字眼：${(FORBID.exec(read(rel)) || [])[0]}`);
   }
   // 姐姐 / 小鲸鱼的「老大留话」前缀：家常话，不提页面
-  assert.ok(/老大留了一句话给你/.test(sis) && /老大留了一句话给你/.test(read('src/bridge.js')));
+  assert.ok(/\$\{OWN\(\)\}留了一句话给你/.test(sis) && /\$\{OWN\(\)\}留了一句话给你/.test(read('src/bridge.js'))); // 2026-11-05 跟着她定的叫法
   ok('源码断言：控制台 / 实时思考 / /api/live / 花费 都不在提示构造、工具说明、角色卡、工具集和自我说明里');
 }
 

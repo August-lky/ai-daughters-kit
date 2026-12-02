@@ -13,7 +13,7 @@ let passed = 0;
 let failures = 0;
 
 async function test(name, config, run) {
-  // 心情文件：桥接按 DSH_HOME 找 feiyu-mood/state.json；测试里指到临时目录，不去读真的
+  // 心情文件：2026-11-27 起桥接读她脑子里的 最近/心情.json（跟着 ROOT 走，临时目录）；DSH_HOME 照旧指到临时目录
   const dshHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hormone-bridge-dsh-'));
   const h = await bridgeHarness({ globals: { process: { pid: process.pid, platform: process.platform, kill: process.kill, env: { DSH_HOME: dshHome }, exit: (code) => { throw new Error(`unexpected exit ${code}`); } } }, config: {
     allow: { private: ['123', '777', '888'], groups: ['456', '789'] },
@@ -51,7 +51,8 @@ await test('老大私聊进来：影子记录有 msg_from_owner（带夸奖 → 
   assert.ok((lines[0].ap || []).includes('praise'), `被夸认出来了：${lines[0].ap}`);
   assert.ok(!fs.readFileSync(path.join(h.temp, 'state', 'hormones-fish.jsonl'), 'utf8').includes('谢谢你'), '原文不落盘');
   const log = readChat(h, '-老大');
-  assert.match(log, /^# 小鲸鱼和老大（\d+月\d+日 周.）\n\n- \d\d:\d\d \*\*老大\*\*：今天你做得真棒，谢谢你\n$/, log);
+  // 2026-11-05：署名跟着她叫他的叫法（没定过是老爹），文件名照旧 -老大
+  assert.match(log, /^# 小鲸鱼和老爹（\d+月\d+日 周.）\n\n- \d\d:\d\d \*\*老爹\*\*：今天你做得真棒，谢谢你\n$/, log);
   clearWakes(h, ['private:123']);
 });
 
@@ -90,7 +91,7 @@ await test('群消息：被 @ 记 mentioned + group_msg(toMe)；小房子里姐�
   assert.match(g, /# 小鲸鱼在群「456」/);
   assert.match(g, /\*\*路人名片\*\*：大家好呀/);
   assert.match(g, /\*\*路人名片\*\*：@小鲸鱼测试 在吗|\*\*路人名片\*\*：@999 在吗/);
-  assert.match(g, /\*\*老大\*\*：老大也来一句/, '老大在群里也署「老大」，不用名片');
+  assert.match(g, /\*\*老爹\*\*：老大也来一句/, '老大在群里署她叫他的叫法（没定过是老爹），不用名片');
   assert.match(readChat(h, '-群小房子'), /\*\*姐姐\*\*：妹妹早/);
   assert.match(readChat(h, '-姐姐'), /\*\*姐姐\*\*：私聊一句/);
   for (const k of ['group:456', 'group:789', 'private:777']) clearWakes(h, [k]);
@@ -124,9 +125,10 @@ await test('发送失败 / 工具出错 / 写碎碎念 / 心情 / 天气 / 兴�
   h.refreshHormoneInterests();
   assert.equal(feed.tick(), null, '刚写过一行，一分钟内不再写（没有新事件也没有心情）');
   // 有心情文件：正面 / 负面各取最大的一项 → mood 事件
-  fs.mkdirSync(path.join(h.dshHome, 'feiyu-mood'), { recursive: true });
+  const moodDir = path.join(h.temp, '家', '小鲸鱼', '脑子', '最近'); // 2026-11-27 心情她自己记：读她脑子里的 最近/心情.json（原来是心情插件）
+  fs.mkdirSync(moodDir, { recursive: true });
   const nowMs = Date.now();
-  fs.writeFileSync(path.join(h.dshHome, 'feiyu-mood', 'state.json'), JSON.stringify({ mood: 70, dims: { happy: 15, worry: 6 }, updatedAt: nowMs, lastDecayAt: nowMs }));
+  fs.writeFileSync(path.join(moodDir, '心情.json'), JSON.stringify({ mood: 70, dims: { happy: 15, worry: 6 }, updatedAt: nowMs, lastDecayAt: nowMs }));
   h.feedHormoneMood();
   const mood = feed.snapshot().hormones;
   assert.ok(mood.moodPos > 0.45 && mood.moodPos <= 0.5 && mood.moodNeg > 0.15 && mood.moodNeg <= 0.2, `心情进了状态：pos=${mood.moodPos} neg=${mood.moodNeg}`);
@@ -152,7 +154,7 @@ await test('hormones.enabled=false：什么影子文件都不写，聊天记录�
   h.getHormoneFeed().tick();
   await h.chatLogIdle();
   assert.deepEqual(fs.readdirSync(path.join(h.temp, 'state')).filter((f) => f.startsWith('hormones-')), [], '没有影子文件');
-  assert.match(readChat(h, '-老大'), /\*\*老大\*\*：你好/);
+  assert.match(readChat(h, '-老大'), /\*\*老爹\*\*：你好/);
   clearWakes(h, ['private:123']);
 });
 

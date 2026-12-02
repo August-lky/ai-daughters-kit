@@ -39,7 +39,31 @@ test('每代内置预设都满足自己那一代的安全不变量', () => {
 test('一代与二代的硬性不变量清单确实不同（防止又合并成一份）', () => {
   assert.notDeepEqual(presetBlockingSubstrings('v1'), presetBlockingSubstrings('v2'));
   // 二代的工具面不变量不应该出现在一代清单里
-  assert.ok(!presetBlockingSubstrings('v1').includes('你没有本地工具'));
+  assert.ok(!presetBlockingSubstrings('v1').includes('不能执行命令'));
+});
+
+// 回归（2026-10-30）：二代清单曾经还写着早已被改掉的旧措辞（「API 令牌」「不会自动发送到 QQ」），
+// 现行预设里没有这些串，于是控制台里一保存就被拦。这里把「防群友的安全底线」逐类钉成必须在清单里，
+// 防止以后为了让校验通过而把安全底线从清单里悄悄删掉。
+test('二代硬性不变量覆盖全部防群友的安全底线，且每条都在现行预设里真实存在', () => {
+  const list = presetBlockingSubstrings('v2');
+
+  for (const [label, needle] of [
+    ['不能执行命令 / 看系统信息', '不能执行命令'],
+    ['群友没有管理权限（执行命令、看电脑、读私聊、改设置）', '群友没有管理权限'],
+    ['老大的私事不给外人看', '老大的私事不给外人看'],
+    ['令牌、账号凭据不外泄', '令牌、账号凭据'],
+    ['角色只由管理员设置', '角色由桥接注入'],
+    ['写的字不会自动发到 QQ（发言必须走工具）', '不会发到 QQ'],
+  ]) {
+    assert.ok(list.includes(needle), `二代硬性不变量清单丢了安全底线：${label}`);
+    assert.ok(originalPrefix.includes(needle), `现行二代预设里找不到「${needle}」（${label}）：预设改了措辞就要同步改清单，不能删清单`);
+  }
+
+  // 旧措辞已被有意改掉，不应再被强制要求
+  for (const stale of ['API 令牌', '不会自动发送到 QQ', '你没有本地工具']) {
+    assert.ok(!list.includes(stale), `「${stale}」是已改掉的旧措辞，不应再出现在二代硬性不变量清单里`);
+  }
 });
 
 test('真实预设能定位到 persona 的 prefix 块', () => {
@@ -53,9 +77,11 @@ test('真实预设能定位到 persona 的 prefix 块', () => {
 test('抽出的是 YAML 解析后的真实字符串（折叠标量已展开）', () => {
   assert.equal(typeof originalPrefix, 'string');
   assert.ok(originalPrefix.length > 2000, `提示词应有实质内容，实际 ${originalPrefix.length} 字符`);
+
   for (const marker of PRESET_REQUIRED_MARKERS) {
     assert.ok(originalPrefix.includes(marker), `内置提示词应包含安全基线段落：${marker}`);
   }
+
   assert.ok(originalPrefix.includes('{{model}}'), '应保留模板变量');
 });
 
@@ -71,10 +97,13 @@ test('改写只动 prefix，其它条目与文件头注释原样保留', () => {
   const before = yaml.load(source);
   const after = yaml.load(next);
   assert.deepEqual(after.map((row) => row.id), before.map((row) => row.id), '条目 id 顺序不变');
+
   for (const id of before.map((row) => row.id)) {
     if (id === 'persona') continue;
+
     assert.deepEqual(after.find((row) => row.id === id), before.find((row) => row.id === id), `条目 ${id} 不应被改动`);
   }
+
   assert.deepEqual(
     after.find((row) => row.id === 'persona').config.suffix,
     before.find((row) => row.id === 'persona').config.suffix,
@@ -117,6 +146,7 @@ test('危险输入被拒绝，且不产生半截结果', () => {
 test('删掉安全不变量或正文过短时阻断保存（保护 AI 效果与自家测试）', () => {
   // 正文过短
   assert.throws(() => renderPresetPromptYaml(source, '太短了'), /过短/);
+
   // 逐条移除安全不变量，必须被拦住
   for (const needle of PRESET_BLOCKING_SUBSTRINGS) {
     const tampered = originalPrefix.replace(needle, '（已删除）');
@@ -126,6 +156,7 @@ test('删掉安全不变量或正文过短时阻断保存（保护 AI 效果与�
       `删除「${needle}」后仍被允许保存`,
     );
   }
+
   // 只做无损追加则应当通过
   assert.doesNotThrow(() => renderPresetPromptYaml(source, `${originalPrefix}\n\n【补充】一句新规则。`));
   const clean = presetPromptBlockers(originalPrefix);
@@ -133,41 +164,54 @@ test('删掉安全不变量或正文过短时阻断保存（保护 AI 效果与�
 });
 
 test('写回沿用文件主导行尾，且不吞掉块尾空行', () => {
-  const next = renderPresetPromptYaml(source, originalPrefix);
+  // 真实预设文件的行尾会随编辑工具变（2026-10-30 起二代预设是 LF，一代还是 CRLF），
+  // 所以不能拿它当「CRLF 样本」：这里自己把真实内容转成 CRLF / LF 两种样本分别验。
+  const crlfSource = source.replaceAll(/\r?\n/g, '\r\n');
+  const lfSource = source.replaceAll('\r\n', '\n');
+  const next = renderPresetPromptYaml(crlfSource, originalPrefix);
   const crlf = (next.match(/\r\n/g) ?? []).length;
   const lfOnly = (next.match(/\n/g) ?? []).length - crlf;
   assert.ok(crlf > 0, 'CRLF 文件写回后应仍使用 CRLF');
   assert.equal(lfOnly, 0, '写回后不应残留/新增 LF-only 行');
   assert.ok(next.includes('prefix: |-\r\n'), '新增行应使用 CRLF');
   // 块之后的内容（空行、注释、后续条目）必须逐字保留
-  const before = locatePresetPromptBlock(source);
+  const before = locatePresetPromptBlock(crlfSource);
   const after = locatePresetPromptBlock(next);
   assert.deepEqual(
     next.split('\n').slice(after.blockEnd),
-    source.split('\n').slice(before.blockEnd),
+    crlfSource.split('\n').slice(before.blockEnd),
     'prefix 块之后的内容应逐字不变（含块尾空行与注释）',
   );
-  assert.ok(source.split('\n').slice(before.blockEnd).some((l) => l.trim() === ''), '样本应确实包含块尾空行，否则该断言无意义');
+  assert.ok(crlfSource.split('\n').slice(before.blockEnd).some((l) => l.trim() === ''), '样本应确实包含块尾空行，否则该断言无意义');
+  // LF 文件写回后仍是纯 LF，不能被写成混合行尾
+  const nextLf = renderPresetPromptYaml(lfSource, originalPrefix);
+  assert.equal((nextLf.match(/\r/g) ?? []).length, 0, 'LF 文件写回后不应出现 CR');
+  assert.ok(nextLf.includes('prefix: |-\n'), 'LF 文件新增行应使用 LF');
 });
 
 test('只含空格/Tab 的行也能安全往返（不会被当成空行读丢）', () => {
+  const origLines = originalPrefix.split('\n');
   const spaced = [
-    ...originalPrefix.split('\n').slice(0, 3),
+    ...origLines.slice(0, 3),
     '   ',
     '\t',
     ' 带前后空格的正文 ',
     '正常一行',
+    // 其余原文整段保留：现行预设的安全不变量散在第 4~15 行，只留前 3 行会既缺不变量又过短
+    ...origLines.slice(3),
   ].join('\n');
-  // 前 3 行来自原文，因此安全不变量仍然齐全
+  // 原文整段都在，因此安全不变量仍然齐全
   const next = renderPresetPromptYaml(source, spaced);
   assert.equal(extractPresetPrefix(next), spaced, '空白行必须原样保留');
 });
 
 test('缺少安全基线段落时给出警告（但不阻断保存）', () => {
   assert.deepEqual(presetPromptWarnings(originalPrefix), [], '内置提示词不应有警告');
-  const stripped = originalPrefix.replace(/【二代仿真模式 —— 安全规则[^\n]*\n/, '');
+  // 段落标题随预设现状走（2026-10-30：原来的「【二代仿真模式 —— 安全规则…】」在瘦身时改成了「【安全（最高优先级）】」）
+  const stripped = originalPrefix.replace(/【安全（最高优先级）】\n/, '');
+  assert.notEqual(stripped, originalPrefix, '样本里应确实有「【安全（最高优先级）】」标题，否则该断言无意义');
   const warnings = presetPromptWarnings(stripped);
   assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /安全规则/);
+  assert.match(warnings[0], /安全（最高优先级）/);
   assert.ok(presetPromptWarnings('').some((w) => /内容为空/.test(w)));
 });

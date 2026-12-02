@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { bjTime, createEpisodeStore, detectCall, formatEpisode, moodSnapshot, normalizeEpisode } from '../src/episodes.js';
+import { EPISODE_LIMITS, bjTime, createEpisodeStore, detectCall, formatEpisode, moodSnapshot, normalizeEpisode } from '../src/episodes.js';
 import { STRONG_RE, extractSessionEpisodes, readTranscriptLines } from '../src/episode-extract.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,7 +14,7 @@ function ok(name) { passed += 1; console.log(`✅ ${name}`); }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'episodes-test-'));
 const OWNER = 'private:1000000001';
 const GROUP = 'group:20002';
-const FRIEND = 'douyin:friend:群友193';
+const FRIEND = 'douyin:friend:群友352';
 const SKEW = 3 * 3600e3;
 const NOW = Date.now();
 const mk = (over) => ({ at: NOW - 60e3, key: OWNER, sid: 's', who: '主人', them: ['主人：你今天开心吗'], me: ['开心呀'], inner: '他在关心我', mood: { v: 74, top: '甜蜜' }, call: '', felt: '', tags: [], source: 'extract', ...over });
@@ -51,8 +51,23 @@ const mk = (over) => ({ at: NOW - 60e3, key: OWNER, sid: 's', who: '主人', the
   ok('normalizeEpisode 裁到 ≤2KB / ≤6 句 / inner ≤150');
 }
 
-// 5. 仓库：去重、上限 300（先丢没感受的旧抽取记录）
-const store = createEpisodeStore({ dir: path.join(tmp, 'episodes'), skewMs: SKEW, ownerKey: OWNER, now: () => NOW });
+// 4.1 2026-11-07：截断不能切开花体字 / emoji（UTF-16 两个单元），否则落盘成孤立代理字符，下游索引和记忆库都会崩
+{
+  for (const pad of [0, 1, 2, 3]) {
+    const fancy = 'x'.repeat(pad) + '𝓵'.repeat(400);
+    const ep = normalizeEpisode(mk({ them: [fancy], me: [fancy], felt: fancy, inner: fancy, who: fancy }));
+    for (const v of [ep.them[0], ep.me[0], ep.felt, ep.inner, ep.who]) {
+      assert.ok(v.isWellFormed(), `pad=${pad} 留下了半个字符`);
+      assert.ok(v.endsWith('…'), '仍然要带省略号');
+    }
+  }
+  assert.equal(normalizeEpisode(mk({ who: '𝓵'.repeat(5) })).who, '𝓵'.repeat(5));
+  ok('截断不切开代理对，没超长的花体字不动');
+}
+
+// 5. 仓库：去重、上限（先丢没感受的旧抽取记录）。2026-11-06 记#16：真的上限改成 2000，这里还用 300 测挤掉的规则，省得写两千条
+assert.equal(EPISODE_LIMITS.perKey, 2000);
+const store = createEpisodeStore({ dir: path.join(tmp, 'episodes'), skewMs: SKEW, ownerKey: OWNER, now: () => NOW, limits: { ...EPISODE_LIMITS, perKey: 300 } });
 {
   const a = store.append(mk({ at: NOW - 100e3, them: ['主人：同一句话'] }));
   const b = store.append(mk({ at: NOW - 100e3 + 60e3, them: ['主人：同一句话'], felt: '后来补的感受' }));
@@ -78,7 +93,7 @@ const store = createEpisodeStore({ dir: path.join(tmp, 'episodes'), skewMs: SKEW
 // 6. 统一记忆（2026-10-29 老大：每人只有一个脑子，不按会话隔离）：哪个出处都看得到所有出处的瞬间
 {
   store.append(mk({ key: GROUP, who: '群友', them: ['群友A：群里说的秘密话'], me: ['嘘'], at: NOW - 30e3 }));
-  store.append(mk({ key: FRIEND, who: '群友193', them: ['群友193：抖音上私下说的'], me: ['我知道了'], at: NOW - 20e3 }));
+  store.append(mk({ key: FRIEND, who: '群友352', them: ['群友352：抖音上私下说的'], me: ['我知道了'], at: NOW - 20e3 }));
   const g = store.search(GROUP, { query: '开心' });
   assert.ok(g.length >= 1 && g.every((e) => e.key === OWNER), '群里也搜得到主人私聊的瞬间');
   assert.ok(store.search(GROUP, {}).some((e) => e.key === GROUP) && store.search(GROUP, {}).some((e) => e.key !== GROUP), '自己的和别处的都在');
@@ -100,7 +115,7 @@ const store = createEpisodeStore({ dir: path.join(tmp, 'episodes'), skewMs: SKEW
 // 7. recall 格式与长度
 {
   const r = store.recall(OWNER, { query: '抖音', limit: 3 });
-  assert.ok(/^【\d\d\/\d\d \d\d:\d\d 抖音私信（和「群友193」），私聊里的(，心情 \d+（[^）]*）)? · 编号 [a-f0-9]{10}】\n群友193：抖音上私下说的\n你：我知道了\n当时心里：他在关心我\n你后来写下的感觉：（当时没留感受）$/.test(r.text), r.text);
+  assert.ok(/^【\d\d\/\d\d \d\d:\d\d 抖音私信（和「群友352」），私聊里的(，心情 \d+（[^）]*）)? · 编号 [a-f0-9]{10}】\n群友352：抖音上私下说的\n你：我知道了\n当时心里：他在关心我\n你后来写下的感觉：（当时没留感受）$/.test(r.text), r.text);
   const all = store.recall(OWNER, { limit: 10 });
   assert.ok(all.text.length <= 1500, `len=${all.text.length}`);
   assert.ok(all.found >= 1 && all.ids.length === all.found);
@@ -195,10 +210,10 @@ const store = createEpisodeStore({ dir: path.join(tmp, 'episodes'), skewMs: SKEW
   const c7 = { id: 'call_7', name: 'mcp__snowluma__qq_send_message', args: { key: GROUP, token: TOKEN, messages: '这句没发出去' } };
   call(T + 30 * 60e3 + 10e3, c7);
   result(T + 30 * 60e3 + 11e3, 'call_7', 'Error: 发送失败', true);
-  // 回合 4：抖音朋友私信（路由到 douyin:friend:群友193），心情时间线 delta ≥3（②）
+  // 回合 4：抖音朋友私信（路由到 douyin:friend:群友352），心情时间线 delta ≥3（②）
   const d8 = { id: 'call_8', name: 'douyin_chat_read', args: { recipientId: 'conv:friend1' } };
   call(T + 50 * 60e3, d8);
-  result(T + 50 * 60e3, 'call_8', JSON.stringify({ conversation: { id: 'conv:friend1', displayName: '群友193' }, messages: [{ direction: 'incoming', text: '你声音好好听', id: 'msg:1', arrivalClassification: 'new' }, { direction: 'incoming', text: '旧的', id: 'msg:0', arrivalClassification: 'old-history' }] }));
+  result(T + 50 * 60e3, 'call_8', JSON.stringify({ conversation: { id: 'conv:friend1', displayName: '群友352' }, messages: [{ direction: 'incoming', text: '你声音好好听', id: 'msg:1', arrivalClassification: 'new' }, { direction: 'incoming', text: '旧的', id: 'msg:0', arrivalClassification: 'old-history' }] }));
   const d9 = { id: 'call_9', name: 'douyin_chat_send', args: { recipientId: 'conv:friend1', message: '谢谢你呀' } };
   assistant(T + 50 * 60e3 + 2e3, '被夸了有点高兴', [d9]);
   call(T + 50 * 60e3 + 2e3, d9);
@@ -212,7 +227,7 @@ const store = createEpisodeStore({ dir: path.join(tmp, 'episodes'), skewMs: SKEW
 
   const store2 = createEpisodeStore({ dir: path.join(tmp, 'episodes2'), skewMs: SKEW, ownerKey: OWNER, now: () => NOW });
   const indexFile = path.join(tmp, 'episodes2', 'extracted.json');
-  const env = { sessionsDir, ownerQQ: '1000000001', moodTimeline: [{ at: T + 50 * 60e3 + 1e3, mood: 78, delta: 4, dims: { happy: 9 } }], douyinAllowlist: [{ id: 'conv:owner', name: '主人号', role: 'owner' }, { id: 'conv:friend1', name: '群友193', role: 'friend' }], store: store2, indexFile };
+  const env = { sessionsDir, ownerQQ: '1000000001', moodTimeline: [{ at: T + 50 * 60e3 + 1e3, mood: 78, delta: 4, dims: { happy: 9 } }], douyinAllowlist: [{ id: 'conv:owner', name: '主人号', role: 'owner' }, { id: 'conv:friend1', name: '群友352', role: 'friend' }], store: store2, indexFile };
   const r = extractSessionEpisodes(sid, env);
   assert.equal(r.key, OWNER);
   const keys = r.episodes.map((e) => e.key);
@@ -226,7 +241,7 @@ const store = createEpisodeStore({ dir: path.join(tmp, 'episodes'), skewMs: SKEW
   assert.deepEqual(e2.them, ['便携鸭：小鲸鱼你会唱歌吗']);
   assert.deepEqual(e2.me, ['会一点点']);
   assert.ok(e2.tags.includes('记过'));
-  assert.deepEqual(e3.them, ['群友193：你声音好好听']);
+  assert.deepEqual(e3.them, ['群友352：你声音好好听']);
   assert.deepEqual(e3.me, ['谢谢你呀']);
   assert.equal(e3.mood.v, 78);
   assert.equal(e3.mood.d, 4);
@@ -261,6 +276,67 @@ const store = createEpisodeStore({ dir: path.join(tmp, 'episodes'), skewMs: SKEW
   assert.equal(guard({ name: 'mcp__snowluma__qq_memory_append' }), undefined);
   assert.ok(typeof guard({ name: 'pwsh' }) === 'string');
   ok('qq-tool-restrict 放行 qq_keep_moment / qq_recall');
+}
+
+// 翻篇（2026-11-06 全身打通检查 记#17）：只有她自己标；只进 瞬间/翻篇.json，只影响心，压着不动；能撤销
+{
+  const dir = path.join(tmp, 'turn', '瞬间');
+  const pressedFile = path.join(dir, '压着.json');
+  const store = createEpisodeStore({ dir, pressedFile, ownerKey: OWNER });
+  const heavy = { v: 40, top: '难过', d: 4, dd: 9 };
+  const a = store.append(mk({ them: ['主人：那回是我不对'], mood: heavy }));
+  const b = store.append(mk({ at: NOW - 3600e3, them: ['主人：另一件事'], mood: null }));
+  const c = store.append(mk({ at: NOW - 7200e3, them: ['主人：又一件大事'], mood: heavy }));
+  assert.deepEqual(store.listTurned(), [], '没人替她标：一开始是空的');
+  assert.equal(fs.existsSync(path.join(dir, '翻篇.json')), false);
+  assert.ok(store.listPressed().some((x) => x.id === a.id));
+
+  assert.equal(store.turnPage('没有这个号').ok, false, '编号不存在不标');
+  assert.equal(fs.existsSync(path.join(dir, '翻篇.json')), false);
+
+  const t = store.turnPage(a.id);
+  assert.deepEqual([t.ok, t.id, t.already], [true, a.id, false]);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, '翻篇.json'), 'utf8'));
+  assert.deepEqual(saved.items.map((x) => x.id), [a.id], '只记她标的那一条');
+  assert.deepEqual(store.listPressed().map((x) => x.id).sort(), [a.id, c.id].sort(), '压着的一条不少：翻篇只影响心');
+  assert.deepEqual(JSON.parse(fs.readFileSync(pressedFile, 'utf8')).released || [], [], '也不记 released：撤销以后不用再捡回来');
+  assert.equal(store.turnPage(a.id).already, true, '再标一次不重复');
+  assert.equal(store.listTurned().length, 1);
+
+  assert.equal(store.turnPage(b.id).ok, true, '不在压着清单里的也能标');
+  assert.equal(store.rebuildPressed(), 2, '重新扫一遍：翻篇的还在压着里');
+  assert.ok(store.listPressed().some((x) => x.id === a.id));
+  assert.ok(store.find(a.id), '瞬间本身还在，一个字不删');
+  assert.match(store.recall(OWNER, { query: '不对' }).text, /那回是我不对/, '自己翻瞬间照样翻得到');
+
+  // 撤销：从 翻篇.json 拿掉（brain/recall.py 读的就是这份，心又能翻到，见 test-brain-recall.py），压着还是不动
+  const u = store.undoTurnPage(a.id);
+  assert.deepEqual([u.ok, u.id, u.was], [true, a.id, true]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, '翻篇.json'), 'utf8')).items.map((x) => x.id), [b.id], '只拿掉这一条');
+  assert.equal(store.undoTurnPage(a.id).was, false, '再撤一次：本来就没标');
+  assert.equal(store.undoTurnPage('没有这个号').was, false, '编号不对不报错、不动文件');
+  assert.deepEqual(store.listTurned().map((x) => x.id), [b.id]);
+  assert.deepEqual(store.listPressed().map((x) => x.id).sort(), [a.id, c.id].sort(), '撤销也不动压着');
+  assert.equal(store.turnPage(a.id).already, false, '撤销了可以重新标');
+  store.undoTurnPage(a.id);
+  store.undoTurnPage(b.id);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, '翻篇.json'), 'utf8')).items, [], '全撤完是空清单');
+
+  const noPressed = createEpisodeStore({ dir: path.join(tmp, 'turn2'), ownerKey: OWNER });
+  const d = noPressed.append(mk({ them: ['主人：没有压着文件'] }));
+  assert.equal(noPressed.turnPage(d.id).ok, true, '没配压着文件也能标');
+  assert.equal(noPressed.undoTurnPage(d.id).was, true, '没配压着文件也能撤');
+  ok('翻篇：只记她标的，编号不对不标，压着不动，瞬间本身不动，能撤销');
+
+  const mcp = fs.readFileSync(path.join(__dirname, '..', 'src', 'mcp-snowluma-safe.js'), 'utf8');
+  const sisterMcp = fs.readFileSync(path.join(__dirname, '..', 'sister', 'qq-mcp.mjs'), 'utf8');
+  const bridge = fs.readFileSync(path.join(__dirname, '..', 'src', 'bridge.js'), 'utf8');
+  const actions = "z.enum(['keep', 'turn_page', 'undo_turn_page'])";
+  assert.ok(mcp.includes(actions) && mcp.includes('...(turning ? { action } : {})'), '妹妹的工具带 action');
+  assert.ok(bridge.includes("body.action === 'turn_page'") && bridge.includes('episodeStore.turnPage(episodeId)') && bridge.includes("body.action === 'undo_turn_page'") && bridge.includes('episodeStore.undoTurnPage(episodeId)'), '桥接接上');
+  assert.ok(sisterMcp.includes(actions) && sisterMcp.includes('episodes.turnPage(episodeId)') && sisterMcp.includes('episodes.undoTurnPage(episodeId)'), '姐姐也有一份');
+  for (const text of [mcp, sisterMcp]) assert.ok(!text.includes('也不再当「压着」浮上来'), '工具说明不能再说放下压着');
+  ok('翻篇工具：两边 qq_keep_moment 都有 action="turn_page" 和 "undo_turn_page"，说明照实写');
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

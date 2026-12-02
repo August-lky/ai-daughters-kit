@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "idleMinutes": 120,
+  "excludeSessions": [],
+  "extraMcpPatterns": []
+}

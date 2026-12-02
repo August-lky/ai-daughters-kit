@@ -2,16 +2,19 @@ import { mkdirSync, readFileSync, writeFileSync, openSync, closeSync, unlinkSync
 import path from 'node:path';
 import { bumpChatPriority } from './chat-priority.mjs';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from './playwright-runtime.mjs';
 import { MemoryStore } from './memory.mjs?v=2';
 import { TOOL_DEFINITIONS, validateToolArguments } from './tool-definitions.mjs?v=10';
 import { VideoLimits } from './video-limits.mjs';
+import { traceTool } from './tool-timing.mjs';
 import { resolveRuntimePaths, resolveNodeExecutable } from './runtime-paths.mjs?v=10';
 import { PersonaMemory } from './persona-memory.mjs?v=10';
 import { BrowserLauncher, connectDedicatedBrowser, newWindowPage } from './browser-launcher.mjs';
+// 本机补丁（2026-10-30，blackshot）：截图前先确认视频有画面，见 frame-grab.mjs。
+import { waitForFrame, judgeFrame, shotLooksBlack, imageMeanLuma, videoFrameJpeg } from './frame-grab.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 // 遍历标签页读 window.name 时必须封顶：一个被风控/验证码占住的抖音页会让 evaluate
@@ -27,7 +30,8 @@ const VIDEO_ACTIONS=new Set(['douyin_open','douyin_search','douyin_open_video','
 //    转写最多再等 AUDIO_TRANSCRIBE_TIMEOUT_MS；超时/失败一律不影响画面结果，也不拖住下一次决策。
 // 2) 被动监听页面自己拉的 aweme/v1/web/(tab/feed|aweme/detail) JSON（不发任何额外请求、不碰 play_addr），
 //    按作品 id 缓存 desc / music.title / music.author / 可能存在的字幕字段，合并进 state().video。
-const AUDIO_MAX_SECONDS=30, AUDIO_TRANSCRIBE_TIMEOUT_MS=20_000, AUDIO_SEGMENTS_MAX=12, AUDIO_TEXT_MAX=1500;
+// 本机补丁（2026-11-20，audiowait，备份 core.mjs.bak-audiowait-1120）：老大「放宽一点」。机器忙 / 隔久头一回刷时听写 + 配乐分析冷启动会过 20 秒，整段被丢（11-20 中午 9 段丢 3 段），放到 30 秒；autonomous-watch 的 observe 看门同步加 10 秒。
+const AUDIO_MAX_SECONDS=30, AUDIO_TRANSCRIBE_TIMEOUT_MS=30_000, AUDIO_SEGMENTS_MAX=12, AUDIO_TEXT_MAX=1500;
 const AWEME_RESPONSE=/\/aweme\/v1\/web\/(tab\/feed|aweme\/detail)\/?(?:[?#]|$)/;
 const AWEME_CACHE_MAX=200;
 const awemeListenerAttached=new WeakSet();
@@ -85,13 +89,23 @@ export function mergeAwemeInfo(state,cache) {
   Object.assign(state.video,{...(info.desc?{desc:info.desc}:{}),...(info.music?{music:info.music}:{}),...(info.captions?{captions:info.captions}:{}),infoMatchedBy:info.matchedBy});
   return state;
 }
+// 本机补丁（2026-11-12，lyricnote）：她听初音日语歌，听写「乱七八糟」。实测 SenseVoice、Whisper small / large-v3-turbo 对外语歌（合成人声 + 伴奏）都对不上画面字幕，
+// 换大模型还会编字。所以外语歌的听写照给，但标明只是大概的音，有歌词字幕以字幕为准。
+const FOREIGN_SONG_LANGS=new Set(['ja','ko','en']);
+export function foreignSongNote(result) {
+  const lang=String(result?.language||'').toLowerCase();
+  const sung=Boolean(result?.music)||(Array.isArray(result?.events)&&result.events.includes('背景音乐'));
+  if(!FOREIGN_SONG_LANGS.has(lang)||!sung||!String(result?.text||'').trim()) return '';
+  return `${{ja:'日语',ko:'韩语',en:'英语'}[lang]}歌词的机器听写只是大概的音，常常不成句；画面上有歌词字幕的话，以字幕为准。`;
+}
 // 把转写结果裁成能放进决策请求的小对象。
 export function trimAudioResult(result) {
   if(!result||result.ok!==true) return {text:'',error:cleanText(result?.error||result?.status||'transcribe-failed',120)||'transcribe-failed'};
   const segments=Array.isArray(result.segments)?result.segments.filter(item=>item&&typeof item.text==='string'&&item.text.trim()).slice(0,AUDIO_SEGMENTS_MAX).map(item=>({start:Math.round((item.relativeStart??item.start??0)*10)/10,end:Math.round((item.relativeEnd??item.end??0)*10)/10,text:cleanText(item.text,300)})):[];
   const events=Array.isArray(result.events)?result.events.filter(item=>typeof item==='string'&&item).slice(0,6):[];
   const music=result.music&&typeof result.music.description==='string'?{description:cleanText(result.music.description,200),...(Number.isFinite(result.music.tempoBpm)?{tempoBpm:result.music.tempoBpm}:{})}:null;
-  return {text:cleanText(result.text,AUDIO_TEXT_MAX),language:result.language||null,segments,...(result.silent===true?{silent:true}:{}),...(events.length?{events}:{}),...(music?{music}:{})};
+  const lyricNote=foreignSongNote(result);
+  return {text:cleanText(result.text,AUDIO_TEXT_MAX),language:result.language||null,segments,...(result.silent===true?{silent:true}:{}),...(events.length?{events}:{}),...(music?{music}:{}),...(lyricNote?{lyricNote}:{})};
 }
 // 2026-10-24：douyin_chat_read 原样返回时每条消息带约 600 字内部核对字段（身份证据、排序方式、到达分类……），
 // 真正的话只有几十个字，一次读十几条就是一万多字，还要每一步都带着。给她看的只留：编号（observe 要用）、谁说的、说了什么、
@@ -135,41 +149,106 @@ function alive(pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) return false;
   try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
 }
+// 本机补丁（2026-11-05，dywatch）：仅 Windows 查命令行；查不了（非 Windows、超时、出错）一律当「是」，保持原来的行为。
+// 结果按 pid 缓存，同一个 pid 只查一次；只在 browser.json 的 pid 活着时才会走到这里。
+const hostPidCache = new Map();
+export function isBrowserHostPid(pid, run = execFileSync) {
+  if (process.platform !== 'win32') return true;
+  if (hostPidCache.has(pid)) return hostPidCache.get(pid);
+  let yes = true;
+  try {
+    const out = String(run('powershell.exe', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}").CommandLine`], { windowsHide: true, timeout: 5000, encoding: 'utf8' }));
+    if (out.trim()) yes = /browser-host\.mjs/.test(out);
+  } catch { /* 查不到就按原来的当作是 */ }
+  if (!yes) hostPidCache.set(pid, yes); // 「是」不缓存：进程号之后也可能被重用
+  return yes;
+}
 function aborted(signal) { signal?.throwIfAborted(); }
 async function wait(ms, signal) { await delay(ms, undefined, { signal }); }
 
-async function lock(name, signal) {
-  mkdirSync(CONTROL, { recursive: true });
-  const file = path.join(CONTROL, `${name}.lock`);
-  const deadline = Date.now() + 35_000;
-  while (true) {
+// 2026-11-11 移植 1.4.6（opslock，备份见 core.mjs 在 live 目录的原版）：跨进程浏览器操作锁 acquireBrowserOperationLock。
+// 上游做法：同进程先按锁名排队（先来先得，不再 150ms 轮询抢锁），再拿锁文件；锁文件带 token，只删自己的；
+// 持有进程已死、且锁文件内容没被别人改过才回收。最多排 35 秒，超时报 BROWSER_LOCK_BUSY。
+// 本机保留：① 10 分钟 createdAt 兜底（进程号被复用时也能放掉死锁，10-31 补丁）；② 损坏/空锁超过 2 秒且内容不变就删（上游改成报错要人工自检，本机无人值守不采纳）；
+// ③ 报错仍用「同一入口仍在操作浏览器，请稍后重试。」（autonomous-watch 的 FATAL 正则不匹配它，按"这一拍没成"处理）；④ 放锁不抛错（上游归属变化会抛，finally 里抛会盖掉真实结果）。
+// 同进程排队用 globalThis + Symbol.for：chat-browser / video-forward 引 core.mjs?v=9，插件引 ?v=10，是两个模块实例，排队必须共用。
+// 看门狗配合：autonomous-watch execute() 的 45s/82s 超时信号会传进来，排队中被中止立即让出队位，不会占着队列。
+const LOCK_QUEUES = Symbol.for('dafeiyu.browser-operation-queues.v1');
+const lockQueues = globalThis[LOCK_QUEUES] ||= new Map();
+const LOCK_HOLDERS = Symbol.for('dafeiyu.browser-operation-holders.v1');
+const lockHolders = globalThis[LOCK_HOLDERS] ||= new Map();
+const LOCK_STALE_MS = 10 * 60_000;
+const lockBusy = name => Object.assign(new Error('同一入口仍在操作浏览器，请稍后重试。'), { code: 'BROWSER_LOCK_BUSY', lockName: name, status: 409 });
+async function lockTurn(key, signal, timeoutMs, name) {
+  const previous = lockQueues.get(key) || Promise.resolve(); let finish, begin;
+  // 排在后面的人只等「我开始 + 我结束」：我正常轮到、或判定前面卡死而接手时 begin()，都不会再被卡死的那位拖住。
+  const started = new Promise(resolve => { begin = resolve; }), gate = new Promise(resolve => { finish = resolve; }), tail = started.then(() => gate);
+  void previous.catch(() => {}).then(() => begin());
+  lockQueues.set(key, tail); void tail.then(() => { if (lockQueues.get(key) === tail) lockQueues.delete(key); });
+  let timer, onAbort;
+  try {
     aborted(signal);
-    try {
-      const descriptor = openSync(file, 'wx');
-      writeFileSync(descriptor, JSON.stringify({ pid: process.pid, createdAt: Date.now() }));
-      closeSync(descriptor);
-      return () => { try { unlinkSync(file); } catch { /* 已释放的锁无需处理。 */ } };
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      try {
-        const owner = JSON.parse(readFileSync(file, 'utf8'));
-        if (!alive(owner.pid)) { unlinkSync(file); continue; }
-      } catch {
-        // 空锁只在超过两秒且内容再次一致时释放，给刚启动的持有者留出写入时间。
-        try {
-          const content=readFileSync(file,'utf8');
-          if(Date.now()-statSync(file).mtimeMs>2000) {
-            try { JSON.parse(content); } catch {
-              if(readFileSync(file,'utf8')===content) unlinkSync(file);
-            }
-          }
-        } catch { /* 其他进程已经释放。 */ }
-      }
-      if (Date.now() > deadline) throw new Error('同一入口仍在操作浏览器，请稍后重试。');
-      await wait(150, signal);
-    }
-  }
+    await Promise.race([started, new Promise((resolve, reject) => {
+      // 同进程里的持有者卡死超过 10 分钟（例如某个 evaluate 永久挂起）时不再傻等，和文件锁的 10 分钟兜底一致。
+      timer = setTimeout(() => { const holder = lockHolders.get(key); if (holder && Date.now() - holder.since > LOCK_STALE_MS) { begin(); resolve(); } else reject(lockBusy(name)); }, timeoutMs);
+      if (signal) { onAbort = () => reject(signal.reason || new Error('已取消排队。')); signal.addEventListener('abort', onAbort, { once: true }); }
+    })]);
+    aborted(signal); return finish;
+  } catch (error) { finish(); throw error; }
+  finally { clearTimeout(timer); if (onAbort) signal.removeEventListener('abort', onAbort); }
 }
+export async function acquireBrowserOperationLock(name, { signal, directory = CONTROL, timeoutMs = 35_000 } = {}) {
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(name) || !path.isAbsolute(directory) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1) throw new TypeError('浏览器操作锁参数无效。');
+  const started = Date.now(), rawKey = path.resolve(directory) + '\0' + name, key = process.platform === 'win32' ? rawKey.toLowerCase() : rawKey;
+  const releaseTurn = await lockTurn(key, signal, timeoutMs, name);
+  const file = path.join(directory, `${name}.lock`), token = randomUUID();
+  // 排队若因同进程持有者超时被放行，给文件锁留一点时间走 10 分钟回收。
+  const deadline = Math.max(started + timeoutMs, Date.now() + 1000);
+  try {
+    mkdirSync(directory, { recursive: true });
+    while (true) {
+      aborted(signal); let descriptor;
+      try { descriptor = openSync(file, 'wx', 0o600); }
+      catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        let raw = null, owner = null;
+        try { raw = readFileSync(file, 'utf8'); owner = JSON.parse(raw); }
+        catch (failure) {
+          if (failure.code === 'ENOENT') continue;
+          // 空锁/坏锁：超过两秒且内容再次一致才删，给刚启动的持有者留写入时间（本机行为）。
+          try { if (raw !== null && Date.now() - statSync(file).mtimeMs > 2000 && readFileSync(file, 'utf8') === raw) { unlinkSync(file); continue; } }
+          catch (error2) { if (error2.code === 'ENOENT') continue; }
+          owner = null;
+        }
+        if (owner) {
+          const dead = !alive(owner.pid);
+          // 本机补丁 2026-10-31：持有者崩了以后 Windows 会把同一个进程号分给别的程序，alive() 一直为真，锁就永远放不掉
+          // （10-30 DSH 掉线时留下的 tab-dsh.lock，进程号被 mcp-host-server 复用，抖音一整晚「同一入口仍在操作浏览器」）。单次操作远用不了 10 分钟，超过就当死锁。
+          const stale = Date.now() - Number(owner.createdAt || 0) > LOCK_STALE_MS;
+          if (dead || stale) {
+            try { if (readFileSync(file, 'utf8') === raw) { unlinkSync(file); continue; } }
+            catch (error2) { if (error2.code === 'ENOENT') continue; throw error2; }
+          }
+        }
+        if (Date.now() >= deadline) throw lockBusy(name);
+        await wait(Math.min(50, timeoutMs), signal); continue;
+      }
+      try { writeFileSync(descriptor, JSON.stringify({ pid: process.pid, token, createdAt: Date.now() })); } finally { closeSync(descriptor); }
+      lockHolders.set(key, { since: Date.now(), token });
+      let released = false;
+      return () => {
+        if (released) return; released = true;
+        try {
+          const owner = JSON.parse(readFileSync(file, 'utf8'));
+          if (owner.pid === process.pid && owner.token === token) unlinkSync(file);
+          else try { console.error('[browser-lock-changed]', JSON.stringify({ lock: name })); } catch {}
+        } catch { /* 已释放或被回收的锁无需处理。 */ }
+        finally { if (lockHolders.get(key)?.token === token) lockHolders.delete(key); releaseTurn(); }
+      };
+    }
+  } catch (error) { releaseTurn(); throw error; }
+}
+const lock = (name, signal, directory = CONTROL) => acquireBrowserOperationLock(name, { signal, directory });
 
 async function version() {
   try {
@@ -183,11 +262,15 @@ async function endpoint(signal) {
     const stateFile = path.join(CONTROL, 'browser.json');
     let state;
     try { state = JSON.parse(readFileSync(stateFile, 'utf8')); } catch { /* 首次运行没有状态。 */ }
-    const owned = state?.profile === PROFILE && state.port === PORT && alive(state.pid);
+    // ⚠ 本机补丁（2026-11-05，dywatch，非上游代码）：browser.json 里的旧 pid 被无关程序重用（11-05 是 98048 变成一个无关 node），
+    // alive() 为真 → owned=true → 不 spawn 新的 browser-host、干等 25 秒超时。pid 活着还要确认命令行真含 browser-host.mjs。
+    // 端口已经在应答时不查（保持原行为、不多花时间）；只在要决定「要不要 spawn」时才查。
+    const ownedBase = state?.profile === PROFILE && state.port === PORT && alive(state.pid);
     if (await version()) {
-      if (!owned || !state.ready) throw new Error('9227 端口不属于本工具的专用浏览器，请先释放端口。');
+      if (!ownedBase || !state.ready) throw new Error('9227 端口不属于本工具的专用浏览器，请先释放端口。');
       return `http://127.0.0.1:${PORT}`;
     }
+    const owned = ownedBase && isBrowserHostPid(state.pid);
     if (!owned) {
       const output = openSync(path.join(CONTROL, 'browser-host.log'), 'a');
       try {
@@ -372,6 +455,40 @@ export class BrowserController {
       return {paused,existingPage};
     } finally { if(temporary) await connection?.close().catch(()=>{}); }
   }
+  // ⚠ 本机补丁 2026-10-31（sleep-offline，备份 core.mjs.bak-sleepoffline-1031；插件更新会覆盖，要重打，见 E:\qq-bridge\workspace\问题清单.md）：
+  // 老大：「妹妹睡着了之后，抖音上的她好像还没睡」。她睡着时把专用的抖音页签（刷视频、私信、launcher 开的）都换成空白页，
+  // 抖音上就不挂着在线了。只换页，不关页签、不关浏览器；页签名字留着（connect() 靠名字认页签），醒来后谁先用，connect() 认出空白页就自己回抖音。
+  async leaveForSleep() {
+    let connection=this.browser, temporary=false;
+    try {
+      if(!connection?.isConnected()) {
+        let owner;
+        try { owner=JSON.parse(readFileSync(path.join(CONTROL,'browser.json'),'utf8')); } catch { return {left:0,existingPage:false}; }
+        if(owner.profile!==PROFILE || owner.port!==PORT || !owner.ready || !alive(owner.pid) || !await version()) return {left:0,existingPage:false};
+        connection=await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`,{timeout:3000}); temporary=true;
+      }
+      let left=0,existingPage=false;
+      for(const candidate of connection.contexts().flatMap(context=>context.pages())) {
+        if(candidate.isClosed()) continue;
+        const name=await candidate.evaluate(()=>window.name).catch(()=>'');
+        if(!String(name).startsWith('deepseek-douyin-')) continue;
+        // 2026-11-05 晚（chatkeep，备份 core.mjs.bak-chatkeep-1105）：老大「私信窗口一直挂着收消息，睡着只关看视频的那页」。私信页不换空白。
+        if(/-chat$/.test(String(name))) continue;
+        existingPage=true;
+        // 2026-11-05 晚老大：「睡着了就把刷视频那页关掉，不要缓存空白」。刷视频页（连同以前换下来的空白页）直接关掉，醒了她想刷再开（connect() 会开新窗口）。
+        const url=String(candidate.url());
+        if(!url.startsWith('https://www.douyin.com') && url!=='about:blank') continue;
+        // 拿这个页签自己的锁（和 withPage 同一把）：私信 / 刷视频正操作到一半时不关，等它这一步做完；等不到就下一分钟再说
+        let release;
+        try { release=await lock(`tab-${String(name).slice('deepseek-douyin-'.length)}`); } catch { continue; }
+        try {
+          await candidate.close().catch(()=>{});
+          if(candidate.isClosed()) left++;
+        } finally { release(); }
+      }
+      return {left,existingPage};
+    } finally { if(temporary) await connection?.close().catch(()=>{}); }
+  }
   store() { return this.memory ??= new MemoryStore(resolveRuntimePaths().memoryDbPath); }
   getPersonaMemory() {
     if (!this.personaMemory) {
@@ -436,9 +553,10 @@ export class BrowserController {
     });
     this.queue = operation; return operation;
   }
-  async connect(signal) {
+  async connect(signal,{skipFeed=false}={}) {
     aborted(signal);
-    if (this.browser?.isConnected() && this.page && !this.page.isClosed()) return this.page;
+    // 2026-10-31（sleep-offline）：她睡着时页签被换成了空白页，醒来再用要先回抖音（下面 about:blank 那段），不能直接拿去用。
+    if (this.browser?.isConnected() && this.page && !this.page.isClosed() && this.page.url() !== 'about:blank') return this.page;
     if (!this.browser?.isConnected()) { this.browser = await connectDedicatedBrowser(await endpoint(signal), { signal }); this.page = null; }
     const context = this.browser.contexts()[0];
     // ⚠ 本机补丁（2026-10-21）：同时认 launcher 的页签名。
@@ -449,10 +567,32 @@ export class BrowserController {
     // 于是**再开一个新的** —— 跑几轮就攒出好几个抖音标签页。
     // 小鲸鱼的判断：「open 每次都会新开一个标签页，而不是复用已存在的那个」。
     const label = `deepseek-douyin-${this.source}`;
-    const acceptedNames = new Set([label, 'deepseek-douyin-launcher']);
+    // ⚠ 本机补丁（2026-11-05，onewin，备份 core.mjs.bak-onewin-1105）：老大「刷抖音和聊天两个窗口一个 Edge」。
+    // 原来私信（dsh-chat）也认 launcher 的页，刷视频和私信就会抢到同一个窗口里、互相滑走。
+    // 现在：只有刷视频认 launcher（launcher 就是刷视频那个窗口的准备态）；私信只认自己的名字。
+    // 两种都在时先认自己名字的那个。
+    const chat = /-chat$/.test(this.source);
+    const acceptedNames = new Set(chat ? [label] : [label, 'deepseek-douyin-launcher']);
+    let exact = null, fallback = null, restored = null;
     for (const candidate of context.pages()) {
-      if (!String(candidate.url()).startsWith('https://www.douyin.com')) continue;
-      if (acceptedNames.has(await quickPageName(candidate))) { this.page = candidate; break; }
+      if (!String(candidate.url()).startsWith('https://www.douyin.com') && candidate.url() !== 'about:blank') continue; // 空白页：睡着时换下来的那个（名字还在）
+      const name = await quickPageName(candidate);
+      if (name === label) { exact = candidate; break; }
+      if (!fallback && acceptedNames.has(name)) fallback = candidate;
+      // ⚠ 本机补丁（2026-11-05 晚，chatrestore；改之前的样子见 core.mjs.bak-chatpage-1105 加 chatpage 那段）：Edge 冷启动会恢复上次开着的 /chat 页签，名字丢了，
+      // 私信认不出就再开一个——老大看到「启动打开了两个 chat 窗口」。私信先认这种没名字、停在消息页上的页（认了就起名字，下面会写上）。
+      if (!fallback && !restored && chat && !name && /^https:\/\/www\.douyin\.com\/chat(?:[/?#]|$)/.test(String(candidate.url()))) restored = candidate;
+    }
+    if (exact || fallback || restored) this.page = exact || fallback || restored;
+    // 本机补丁（2026-11-07，coldstart，备份 core.mjs.bak-coldstart-1107）：老大「chat 的 Edge 多开了一个 about:blank，新开的视频也没在推荐页」。
+    // Edge 被强关后冷启动会恢复上一轮的页面：启动自带的空白页没人用就一直留着，恢复的 /video 窗口没名字、插件认不出，自己在那放。
+    // 只在私信认领恢复页这一刻清（这时才是刚冷启动）：没名字的空白页和抖音页关掉；有名字的、别的网站的都不碰。
+    if (restored && this.page === restored) for (const candidate of context.pages()) {
+      if (candidate === restored || candidate.isClosed()) continue;
+      const url = String(candidate.url());
+      if (url !== 'about:blank' && !url.startsWith('https://www.douyin.com')) continue;
+      if (await candidate.evaluate(() => window.name).catch(() => 'unknown')) continue; // 问不出名字（页面卡着）也不关
+      await candidate.close().catch(() => {});
     }
     // ⚠ 2026-10-21：这里原本还有一段"顺手关掉多余的同源抖音页签"。
     // 已经删掉 —— 主人实测：「点击分享后刚点我的头像还没点分享，edge 进程就没了」。
@@ -473,10 +613,17 @@ export class BrowserController {
     aborted(signal);
     if (this.page.url() === 'about:blank') {
       if(this.source.endsWith('-chat')) {
-        await this.page.goto(RECOMMEND,{waitUntil:'domcontentloaded'});
+        // ⚠ 本机补丁（2026-11-05 晚，chatpage，备份 core.mjs.bak-chatpage-1105）：老大「私信页进 douyin.com/chat，不要在视频页打开」。
+        // 私信页开在消息页，等会话列表那栏（.imContainer）出来。消息页上没有 im-entry，下面等它那句只留 1 秒（不白等 30 秒）。
+        await this.page.goto('https://www.douyin.com/chat',{waitUntil:'domcontentloaded'});
         await this.page.evaluate(name=>{window.name=name;},label);
-        await this.page.locator('[data-e2e="im-entry"]').waitFor({state:'visible',timeout:15_000});
-      }else await this.navigate(RECOMMEND, signal);
+        await this.page.locator('.imContainer').first().waitFor({state:'visible',timeout:30_000}).catch(()=>{});
+        // ⚠ 本机补丁（2026-11-05，imentry2，备份 core.mjs.bak-imentry2-1105）：原来这里等入口 15 秒、超时直接抛
+        // 「locator.waitFor: Timeout 15000ms exceeded」。11-05 睡醒冷启动就卡在这：Edge 刚起来，入口 15 秒内没出。
+        // 这里只是顺手等一等；真找不到交给 chat-browser.mjs 的 findImEntry（会诊断、恢复一次、报清楚原因）。
+        await this.page.locator('[data-e2e="im-entry"]').waitFor({state:'visible',timeout:1_000}).catch(()=>{});
+      // 本机补丁（2026-11-07，cardaudio）：马上要去具体作品页时不先开推荐页。实测冷启动光推荐页就 26.7 秒，开视频一共 49.5 秒，工具总共只有 90 秒。
+      }else if(!skipFeed) await this.navigate(RECOMMEND, signal);
     }
     return this.page;
   }
@@ -561,14 +708,16 @@ export class BrowserController {
     });
     this.queue=operation;return operation;
   }
-  execute(name, args = {}, { signal, humanAuthorized = false, autonomousRunId } = {}) {
+  execute(name, args = {}, { signal, humanAuthorized = false, autonomousRunId, noAudio = false } = {}) {
     const definition = TOOL_DEFINITIONS.find(tool=>tool.name===name);
     if (!definition) return Promise.reject(new Error('不支持的抖音工具。'));
     try { validateToolArguments(definition,args); } catch(error) { return Promise.reject(error); }
     // ⚠ 本机补丁（2026-10-22）：只读本机记录，不排浏览器队列（自主观看正在 observe 时也能马上回）。
     if (name.startsWith('douyin_chat_')) { try { bumpChatPriority(this.limits().stateDir); } catch { /* 让不了路也照常执行 */ } }
     if (name==='douyin_video_recall') return import('./video-impressions.mjs').then(({recallVideos})=>recallVideos(this.limits().stateDir,{videoId:args.videoId,query:args.query,recentShared:args.recentShared===true,limit:args.limit}));
+    const queuedAt = Date.now(); let startedAt = 0; // 2026-11-07 cardaudio：诊断，见 tool-timing.mjs
     const operation = this.queue.catch(()=>{}).then(async()=>{
+      startedAt = Date.now();
       let releaseNativeLease;
       try {
       aborted(signal);
@@ -701,7 +850,7 @@ export class BrowserController {
       try {
         onAbort = () => { try { console.error('[browser-close-on-abort]', JSON.stringify({ source: this.source, op: name, reason: String(signal?.reason?.message ?? signal?.reason ?? '').slice(0, 160) })); } catch {} this.browser?.close().catch(()=>{}); };
         signal?.addEventListener('abort',onAbort,{once:true});
-        await this.connect(signal);
+        await this.connect(signal,{skipFeed:name==='douyin_open_video'&&Boolean(args.url)});
         aborted(signal);
         if (['api', 'dsh'].includes(this.source)) {
           const mode = await this.getWatchMode();
@@ -734,7 +883,7 @@ export class BrowserController {
           await (await this.currentVideo()).evaluate(async(video, play)=>{ if(play) await video.play();else video.pause(); },name==='douyin_play');
           if (name==='douyin_play') await wait(600,signal);
         }
-        if (name==='douyin_observe'||name==='douyin_screenshot') return await this.capture(name==='douyin_observe'?args.seconds??3:0,signal,{recordLearning:!autonomousRunId});
+        if (name==='douyin_observe'||name==='douyin_screenshot') return await this.capture(name==='douyin_observe'?args.seconds??3:0,signal,{recordLearning:!autonomousRunId,noAudio});
         if(name==='douyin_listen') return await this.listen(args.seconds??8,signal);
         if(name==='douyin_score') return await this.scoreCurrent(args.seconds??30,signal);
         aborted(signal);
@@ -742,6 +891,10 @@ export class BrowserController {
       } finally { signal?.removeEventListener('abort',onAbort); release(); }
       } finally { await releaseNativeLease?.(); }
     });
+    if(!autonomousRunId) { // 自动刷的调用太多，只量她自己调的
+      const trace = error => traceTool(this.limits().stateDir,{name,source:this.source,queueMs:(startedAt||Date.now())-queuedAt,runMs:startedAt?Date.now()-startedAt:0,error});
+      operation.then(()=>trace(),trace);
+    }
     this.queue=operation; return operation;
   }
   async currentVideo() {
@@ -866,7 +1019,7 @@ export class BrowserController {
     return {changed:before.video.id&&after.video?.id?before.video.id!==after.video.id:null,
       before:before.video,after:after.video,state:after};
   }
-  async capture(seconds,signal,{recordLearning=true}={}) {
+  async capture(seconds,signal,{recordLearning=true,noAudio=false}={}) {
     const captureStarted=Date.now();
     let state=await this.state();
     if(state.loginRequired||state.verificationRequired||state.privateChatVisible) return {state,frames:[],note:'登录、验证或私信面板遮挡画面，本次没有采集图片。'};
@@ -888,13 +1041,16 @@ export class BrowserController {
     // ⚠ 本机补丁（2026-10-23，audio）：抽帧的同时录这一窗口的音轨（最多 30 秒），窗口结束后再转写。
     // 录音/转写任何失败都只落到 result.audio（或不挂），绝不影响画面结果；超时就放弃并中止转写子进程。
     let audioTask=null,audioBudget=null;
-    if(seconds>=1&&before.id&&!before.live&&!before.paused) {
+    // 本机补丁（2026-11-07，cardaudio，备份 core.mjs.bak-cardaudio-1107）：noAudio 不录不转写。看私信卡片用：实测一次转写要等约 20 秒（工具总共只有 90 秒），转出来还没人用。
+    if(!noAudio&&seconds>=1&&before.id&&!before.live&&!before.paused) {
       audioBudget=new AbortController();
       const audioSignal=signal?AbortSignal.any([signal,audioBudget.signal]):audioBudget.signal;
       audioTask=this.observeAudio(Math.min(Math.floor(seconds),AUDIO_MAX_SECONDS),audioSignal);
     }
     const dropAudio=()=>{if(audioBudget&&!audioBudget.signal.aborted){audioBudget.abort(new Error('采样中断，放弃这段音轨。'));audioTask.catch(()=>{});}};
     let loopDone=false;
+    // 本机补丁（2026-10-30，blackshot）：nudged = 视频暂停着又没出过画面，为取画面播了一下，截完要停回去。
+    let nudged=false,blankNote=null;
     try {
     for(let index=0;index<samples;index++) {
       aborted(signal);
@@ -909,9 +1065,34 @@ export class BrowserController {
       // 本机补丁（2026-10-26，front）：私信正占着前台（chat-browser.mjs 挂的标记）就先等它做完，最多 15 秒，别把它挤到后台。
       for(const end=Date.now()+15_000;Number(globalThis.__douyinChatFrontUntil)>Date.now()&&Date.now()<end;) {aborted(signal);await new Promise(r=>setTimeout(r,250));}
       await frontIfStalled(this.page);
+      // 本机补丁（2026-10-30，blackshot）：截图一片黑（只有标题、点赞数正常，视频整块黑、中间一个播放三角）。
+      // 原因：换条后视频要再过几秒才解出第一帧，这几秒播放器就是黑底加播放三角；douyin_screenshot 只截一下，正好截在里面。
+      // 现在先只读地问页面「视频有画面了吗」，没有就等（第一张最多 6 秒，后面的 2.5 秒）；
+      // 暂停着又一直没画面，就像 douyin_play 那样播一下，等画面出来，循环结束后再停回去；
+      // 等完还没有就不交黑图，只在 note 里说一声。探测本身出错就照老办法直接截。
+      let rect={x,y,width,height},probe=null,verdict='unknown';
+      try {
+        probe=await waitForFrame(this.page,{maxMs:index?2500:6000,signal});
+        verdict=judgeFrame(probe);
+        if(verdict==='loading'&&probe?.paused&&!nudged) {
+          nudged=true;
+          await (await this.currentVideo()).evaluate(async video=>{try{await video.play();}catch{/* 播不了就算了，下面照样等一下 */}}).catch(()=>{});
+          probe=await waitForFrame(this.page,{maxMs:3000,signal});
+          verdict=judgeFrame(probe);
+        }
+      } catch(error) { if(signal?.aborted) throw error; verdict='unknown'; probe=null; }
+      if(verdict==='loading') {blankNote='视频这会儿还没出画面（刚换条还在加载，或者一直没开始播），这次没有截。可以等一两秒再截一次，或者先 douyin_play 让它播起来。';continue;}
+      if(probe?.rect&&probe.rect.w>=2&&probe.rect.h>=2&&verdict!=='unknown') rect={x:probe.rect.x,y:probe.rect.y,width:probe.rect.w,height:probe.rect.h};
       // 采样保留动画和光标，避免截图期间改写播放器页面的样式。
-      const data=await this.page.screenshot({type:'jpeg',quality:65,clip:{x,y,width,height},animations:'allow',caret:'initial',timeout:10_000});
+      let data=await this.page.screenshot({type:'jpeg',quality:65,clip:rect,animations:'allow',caret:'initial',timeout:10_000});
       aborted(signal);
+      // 视频自己有画面、截图却几乎全黑（比如窗口被压在后面，屏幕合成没带上视频）→ 改用视频本身的当前帧。
+      if(verdict==='ok'&&probe?.lum>=12) {
+        try {
+          const shotLuma=await imageMeanLuma(this.page,data.toString('base64'));
+          if(shotLooksBlack(probe.lum,shotLuma)) {const jpeg=await videoFrameJpeg(this.page); if(jpeg) data=Buffer.from(jpeg,'base64');}
+        } catch(error) { if(signal?.aborted) throw error; /* 比对失败就用原截图 */ }
+      }
       const checked=await this.state();
       if(checked.loginRequired||checked.verificationRequired||checked.unsupportedPage||checked.privateChatVisible) return {state:checked,frames:[],note:'截图期间出现登录、验证、私信面板或离开抖音，已丢弃本次画面。'};
       if(!sameWork(checked.video?.id,before.id)) {stoppedReason='截图期间切换作品，本帧已丢弃。';break;}
@@ -920,19 +1101,23 @@ export class BrowserController {
       sampledState=checked;sampledAt=Date.now();
     }
     loopDone=true;
-    } finally { if(!loopDone) dropAudio(); /* 提前 return/抛错时别让录音和转写在后台空转 */ }
-    let audio;
+    } finally {
+      if(!loopDone) dropAudio(); /* 提前 return/抛错时别让录音和转写在后台空转 */
+      if(nudged) await (await this.currentVideo()).evaluate(video=>{video.pause();}).catch(()=>{}); // 2026-10-30 blackshot：只为取画面播的，按原样停回去
+    }
+    let audio,audioLate=false;
     if(audioTask) {
       if(stoppedReason||!frames.length) dropAudio();
       else {
         let timer; const timeout=new Promise(resolve=>{timer=setTimeout(()=>resolve(undefined),this.audioTranscribeTimeoutMs??AUDIO_TRANSCRIBE_TIMEOUT_MS);});
         try { audio=await Promise.race([audioTask.catch(()=>({text:'',error:'audio-failed'})),timeout]); } finally { clearTimeout(timer); }
-        if(audio===undefined) { audioBudget.abort(new Error('音轨转写超时，放弃。')); audioTask.catch(()=>{}); }
+        if(audio===undefined) { audioLate=true; audioBudget.abort(new Error('音轨转写超时，放弃。')); audioTask.catch(()=>{}); }
       }
     }
     const result={state:sampledState,frames,observation:{seconds,videoId:before.id,stoppedReason,beforeTime:before.time,beforePaused:before.paused,afterTime:sampledState.video?.time,paused:sampledState.video?.paused,
-      note:audio&&typeof audio.text==='string'&&audio.text?'采集的是实际视频视口画面，只能说明这些采样时刻；audio.text 是同一窗口音轨的语音转写（只有人声/歌词，听不到旋律和音色）。':'采集的是实际视频视口画面，只能说明这些采样时刻；这一窗口没有拿到可用的语音转写（可能是纯配乐、静音或转写未完成）。'},
-      ...(audio&&typeof audio==='object'?{audio}:{})};
+      note:noAudio?'采集的是实际视频视口画面，只能说明这些采样时刻；这次没有录音。':audio&&typeof audio.text==='string'&&audio.text?'采集的是实际视频视口画面，只能说明这些采样时刻；audio.text 是同一窗口音轨的语音转写（只有人声/歌词，听不到旋律和音色）。':audioLate?'采集的是实际视频视口画面，只能说明这些采样时刻；这一窗口的声音录了，但机器这会儿忙，听写没赶上时间就放弃了——不是没声音，也不是耳朵坏了，再看一个窗口一般就有。':'采集的是实际视频视口画面，只能说明这些采样时刻；这一窗口没有拿到可用的语音转写（可能是纯配乐、静音或转写未完成）。'},
+      ...(audio&&typeof audio==='object'?{audio}:{}),
+      ...(!frames.length&&blankNote?{note:blankNote}:{})};
     if (frames.length && ['api','dsh'].includes(this.source)) {
       try {
         const persona=this.getPersonaMemory(),origin={source:this.source};
@@ -1018,8 +1203,17 @@ export class BrowserController {
       aborted(signal);
       const {scoreFile}=await import('file:///E:/qq-bridge/src/score.js');
       const title=cleanText(captured.state?.video?.title||captured.state?.video?.desc||'',60);
-      const result=await scoreFile(target,{title,start:0,seconds});
-      return {ok:true,videoId:captured.videoId,seconds,card:result.card,note:'card 是谱面卡原文，按里面的「怎么读」读。'};
+      // ⚠ 本机补丁（2026-10-30，melody2）：旋律图跟着回传。who/source 明写（控制台「耳朵」按它分是谁听的、从哪来的）。
+      // 图走插件原有的 frames 通道（dsh-plugin.mjs 的 projectFrames 存成 DSH 附件再递给模型）；caption 单独放在 imageCaption 里，图有没有送到看 imageStatus。
+      const result=await scoreFile(target,{title,start:0,seconds,who:'fish',source:'douyin'});
+      const frames=[];
+      try{
+        if(result.image){
+          const png=readFileSync(result.image);
+          if(png.length>0&&png.length<2_500_000) frames.push({mimeType:'image/png',data:png.toString('base64'),videoId:captured.videoId});
+        }
+      }catch{}
+      return {ok:true,videoId:captured.videoId,seconds,card:result.card,...(frames.length?{imageCaption:result.caption}:{}),frames,note:'card 是谱面卡原文，按里面的「怎么读」读。'+(frames.length?' 随附的图是这段旋律画成的图（说明见 imageCaption）。':'')};
     } finally { try{unlinkSync(target);}catch{} }
   }
   async listen(seconds,signal) {
@@ -1027,7 +1221,8 @@ export class BrowserController {
     if(!settings.enabled) return {ok:true,audioAvailable:false,note:'音频能力默认关闭，请由用户在本机控制台选择开启。'};
     const captured=await this.captureAudio(seconds,signal);
     const result=await this.transcribeRecording(captured,{seconds,signal});
-    return {ok:true,audioAvailable:result.ok===true,state:captured.state,audio:{...result,videoId:captured.videoId,beforeTime:captured.beforeTime,afterTime:captured.afterTime,seconds},note:'只采集当前视频这一小段实际音轨；转写不能代替音乐或环境声理解。'};
+    const lyricNote=foreignSongNote(result);
+    return {ok:true,audioAvailable:result.ok===true,state:captured.state,audio:{...result,videoId:captured.videoId,beforeTime:captured.beforeTime,afterTime:captured.afterTime,seconds,...(lyricNote?{lyricNote}:{})},note:lyricNote?`只采集当前视频这一小段实际音轨。${lyricNote}`:'只采集当前视频这一小段实际音轨；转写不能代替音乐或环境声理解。'};
   }
   async close() {
     this.cancelLimitsWatch?.(); this.cancelLimitsWatch=null;

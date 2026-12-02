@@ -6,7 +6,7 @@
 //   · 桥接知道的各会话「忙不忙」；
 //   · 抖音自己刷的那个循环（它不属于任何一个会话）。
 // 只说别处的事，不重复本会话的事；简短、家常，不出现数字和时间戳；一句话最多说三处。
-// 隐私：别处是私聊时，不把私聊里说的原话带到群里来（只说「在老大私聊那边回话」）；本会话也是私聊时才引原话。
+// 隐私（2026-11-01 老大纠正：记忆是通的）：私聊里说的也带过来，在群里标「私聊里的，别往外讲」——只标注，不过滤。
 //
 // 纯函数，方便测试：describeElsewhere(input) → 一段话（没有就 ''）；elsewhereBlock(input) → 带标题和换行的一整块。
 
@@ -108,7 +108,9 @@ export function describeElsewhere({
     const isPrivateThere = String(p.key).startsWith('private:');
     const where1 = where(p.key);
     const recentActivity = p.activity && now - p.activityAt <= windowMs;
-    const sayOk = p.said && now - p.saidAt <= sayMs && (!isPrivateThere || currentPrivate);
+    // 2026-11-01 老大纠正（记忆是通的）：私聊那边说的也带过来，在群里标一句别往外讲（只标注，不过滤）
+    const sayOk = p.said && now - p.saidAt <= sayMs;
+    const privMark = isPrivateThere && !currentPrivate ? '（私聊里的，别往外讲）' : '';
     let text = '';
     let rank = 0;
 
@@ -121,7 +123,7 @@ export function describeElsewhere({
     }
 
     if (sayOk) {
-      const said = `刚说了「${clip(p.said, 16)}」`;
+      const said = `刚说了「${clip(p.said, 16)}」${privMark}`;
       text = text ? `${text}，${said}` : `${where1}${said}`;
       rank = Math.max(rank, 1);
     }

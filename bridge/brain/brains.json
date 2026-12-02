@@ -13,7 +13,8 @@
       "brain": "家/小鲸鱼/脑子",
       "gallery": "家/小鲸鱼/形象图",
       "extraSources": [{ "path": "家/小鲸鱼/聊天记录", "kind": "聊天记录" }],
-      "fishMemory": true
+      "fishMemory": true,
+      "heartRecall": "own"
     },
     "sister": {
       "name": "姐姐",
@@ -22,7 +23,8 @@
       "brain": "sister/home/脑子",
       "gallery": "",
       "extraSources": [{ "path": "sister/聊天记录", "kind": "聊天记录" }],
-      "fishMemory": false
+      "fishMemory": false,
+      "heartRecall": "all"
     }
   }
 }

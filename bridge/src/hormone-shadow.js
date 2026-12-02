@@ -18,12 +18,23 @@
 //
 // 日志轮转：当天写 hormones-<who>.jsonl；换天时改名成 hormones-<who>.<日期>.jsonl，
 // 单个文件超过 maxBytes 也另起一份（.<日期>.<序号>.jsonl）；只留最近 keepDays 天。
+//
+// 2026-10-31 lv2 影子通道（Augusta：激素的涨落要有原因；src/hormones-lv2.js、src/hormone-causes.js 文件头）：
+// record 的同一个事件（已经过了关键词判断的那一份）也喂一份给 lv2，tick 时 lv2 也推进一步。lv2 只写自己的三个文件：
+//   hormones-lv2-<who>.json   lv2 状态 + 最近的原因记录（限量滚动）+ explainState 的结果（控制台读这个）
+//   hormones-lv2-<who>.jsonl  每分钟一行 lv2 的水平（跟老日志同一个 at，方便并排比）
+//   hormone-causes-<who>.jsonl 每一笔变化一行原因记录（事件、通路、各调节因子、变化前后、预计回落时间）
+// 两个 jsonl 超过上限就改名成 .1.jsonl（只留一份旧的）。lv2 的一切都在自己的 try 里：出错只走 onError，
+// 老模型的日志行、老状态文件、tick 的返回值一个字节不变（scripts/test-hormones-lv2.mjs 有回归测试）。lv2:false 不建。
 
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   BEHAVIORS, appraise, createState, feltLine, hazards, interestList, interestMatch, levels, makeRng, mergeCfg, roll, step, upgradeState,
 } from './hormones.js';
+import { createLv2State, lv2Levels, stepLv2, upgradeLv2State } from './hormones-lv2.js';
+export const LV2_LIVE_VARS = Object.freeze(['longingOwner', 'longingSister', 'curiositySlow', 'curiosityImpulse', 'stress', 'satisfaction', 'alert', 'boredom', 'createUrge', 'pride', 'grievance', 'security']);
+import { explainState } from './hormone-causes.js';
 
 const MIN = 60e3;
 const r3 = (x) => Math.round(x * 1000) / 1000;
@@ -46,6 +57,16 @@ function writeJsonAtomic(file, data) {
   fs.renameSync(tmp, file);
 }
 
+/** 追加几行；文件超过 maxBytes 先改名成 <名>.1.jsonl（覆盖上一份旧的），所以最多占 2×maxBytes。 */
+function appendRolling(file, rows, maxBytes) {
+  try {
+    if (fs.statSync(file).size >= maxBytes) fs.renameSync(file, file.replace(/.jsonl$/, '.1.jsonl'));
+  } catch { /* 还没有文件 */ }
+
+  fs.appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}
+`).join(''));
+}
+
 /**
  * opts：
  * - who：'fish' | 'sister'；stateDir：state 目录
@@ -57,10 +78,13 @@ function writeJsonAtomic(file, data) {
  * - sleepHistory：[{sleep, wake}] 真实毫秒，第一次建状态时用来学作息相位
  * - asleep：第一次建状态时是不是睡着
  * - clock：() => 本机毫秒（测试注入）
+ * - lv2：false 时不建 lv2 影子通道；lv2MaxBytes / causesMaxBytes：两个 lv2 日志的滚动上限
  */
 export function createHormoneShadow({
   who, stateDir, cfg = {}, skewMs = () => 0, seed, sisterName, sleepHistory = [], asleep = false, interests: interests0 = [],
   maxBytes = 5 * 1024 * 1024, keepDays = 14, minGapMs = 55e3, clock = () => Date.now(), onError = () => {},
+  lv2 = true, lv2MaxBytes = 8 * 1024 * 1024, causesMaxBytes = 4 * 1024 * 1024,
+  lv2Live = null, // 2026-11-26 老大「激素二代替老模型」：{ enabled, offsets: { 变量: 对齐数 } }，见 applyLv2Live
 } = {}) {
   if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
 
@@ -89,6 +113,54 @@ export function createHormoneShadow({
   const rng = makeRng(sh.rng);
   let pendingTypes = [];
   const pendingAp = new Set();
+
+  // ── lv2 影子通道（见文件头）：起点从老模型的读数抄一份，每一项都记成一个名叫 seed 的原因 ──
+  const lv2StateFile = path.join(stateDir, `hormones-lv2-${who}.json`);
+  const lv2LogFile = path.join(stateDir, `hormones-lv2-${who}.jsonl`);
+  const causesFile = path.join(stateDir, `hormone-causes-${who}.jsonl`);
+  let l2 = null;
+  let l2Written = 0; // 已经写进 causesFile 的最后一条原因记录的 id
+
+  if (lv2 !== false) {
+    try {
+      const saved2 = readJson(lv2StateFile);
+      l2 = upgradeLv2State(saved2?.state) || createLv2State({ now: hs.t, persona: who, asleep: hs.asleep, sleepLog: hs.sleepLog, seed: hs.h });
+      l2Written = saved2?.state ? Number(saved2.written) || 0 : 0;
+    } catch (error) { onError(error); l2 = null; }
+  }
+
+  const feedLv2 = (ev) => {
+    if (!l2) return;
+
+    try { l2 = stepLv2(l2, { now: Math.max(l2.t, ev.at), events: [ev] }).state; } catch (error) { onError(error); }
+  };
+
+  const tickLv2 = (now, nowHost, stamp) => {
+    if (!l2) return;
+
+    try {
+      l2 = stepLv2(l2, { now }).state;
+      const lv = lv2Levels(l2);
+      const row = {
+        at: new Date(nowHost).toISOString(), bj: `${stamp.day} ${stamp.hm}`, day: stamp.day, asleep: l2.sleep.asleep,
+        lv: Object.fromEntries(Object.entries(lv).filter(([, x]) => Number.isFinite(x)).map(([k, x]) => [k, r3(x)])), causes: l2.causes.length,
+      };
+
+      if (lv.clamped.length > 0) row.clamped = lv.clamped; // 数值安全网截过的（正常应该没有）
+
+      fs.mkdirSync(stateDir, { recursive: true });
+      appendRolling(lv2LogFile, [row], lv2MaxBytes);
+      const fresh = l2.records.filter((r) => r.id > l2Written);
+
+      if (fresh.length > 0) {
+        const bjOf = (ms) => { const b = bjStamp(ms); return `${b.day} ${b.hm}`; };
+        appendRolling(causesFile, fresh.map((r) => ({ bj: bjOf(r.at), ...r })), causesMaxBytes);
+        l2Written = fresh.at(-1).id;
+      }
+
+      writeJsonAtomic(lv2StateFile, { at: row.at, written: l2Written, explain: explainState(l2, l2.t, { sisterName: name }), state: l2 });
+    } catch (error) { onError(error); }
+  };
 
   const save = () => {
     try {
@@ -131,6 +203,20 @@ export function createHormoneShadow({
     }
   }
 
+  // 2026-11-26 老大批「激素二代替老模型」：每推进一步，这 12 样的水平换成 lv2 的（起落按原因：慢慢涨上去、按半衰期落、同一件事反复来会习惯、缺觉更扎心……），
+  // 再加对齐数——lv2 的「平常」跟老模型不在一个刻度上（想念 lv2 平时 0.37、老的 0.05），下游（找人 / 去群里的发生率、心情推送、看护线）都是按老刻度调的；
+  // 对齐数 = 两边 14 天醒着时的中位数之差（scripts 回放：对齐后一天的冲动次数基本不变）。困（sleepPressure）不换，走身体核心。
+  // 老模型的其余部分（来往记录、冷却、黏、亲近、buzz、专注、戒备的算法）照旧，戒备 / 驱力按换过的水平现算。lv2Live.enabled=false 退回老的。
+  function applyLv2Live() {
+    if (!lv2Live?.enabled || !l2) return;
+    try {
+      const lv = lv2Levels(l2);
+      const off = lv2Live.offsets || {};
+
+      for (const k of LV2_LIVE_VARS) if (Number.isFinite(lv[k])) hs.h[k] = Math.max(0, Math.min(1, lv[k] + (Number(off[k]) || 0)));
+    } catch (error) { onError(error); }
+  }
+
   return {
     who,
     stateFile,
@@ -138,6 +224,10 @@ export function createHormoneShadow({
     /** 换她的兴趣词表（['猫', {word:'钢琴', weight:2}] 或 {猫:1}）。 */
     setInterests(list) {
       interests = interestList(list);
+    },
+    /** 2026-11-26 亲近度 { owner, sister }（0～1）：进想念的涨速（hormones.js bondMulOf）。 */
+    setBondClose(close) {
+      hs.bondClose = close && typeof close === 'object' ? { ...close } : undefined;
     },
     /**
      * 喂一个事件：{ type, at?（本机毫秒）, text?, replyDelayMs?, novelty?, strength?, interestMatch?, negative?, positive?, toMe?, reply?, kind?, from?, about? }。
@@ -162,8 +252,20 @@ export function createHormoneShadow({
         hs = step(hs, { now: Math.max(hs.t, at), events: [ev] }, C);
         resetVirtualOnContact(event.type);
         pendingTypes.push(event.type);
+        feedLv2(ev); // 同一个事件也喂一份给 lv2（自己 try，出错不影响上面）
+        applyLv2Live();
 
         if (event.type === 'sleep' || event.type === 'wake') save();
+      } catch (error) { onError(error); }
+    },
+    /**
+     * 2026-11-06 五感（src/senses-shadow.js）：只喂 lv2，不进老模型（老模型的读数有活路径在用）。at 是本机毫秒。不触发任何行为。
+     */
+    recordLv2(event) {
+      try {
+        if (!event?.type) return;
+
+        feedLv2({ ...event, at: real(Number.isFinite(+event.at) ? +event.at : clock()) });
       } catch (error) { onError(error); }
     },
     /** 每分钟调一次。返回这一分钟的记录（没到一分钟返回 null）。 */
@@ -172,6 +274,7 @@ export function createHormoneShadow({
         const now = real(nowHost);
         const prevT = hs.t;
         hs = step(hs, { now }, C);
+        applyLv2Live();
 
         if (sh.lastLineAt && nowHost - sh.lastLineAt < minGapMs) return null;
 
@@ -220,6 +323,7 @@ export function createHormoneShadow({
         sh.logDay = stamp.day;
         sh.lastLineAt = nowHost;
         save();
+        tickLv2(now, nowHost, stamp);
 
         return line;
       } catch (error) { onError(error);
@@ -230,6 +334,12 @@ export function createHormoneShadow({
     snapshot() {
       return { hormones: structuredClone(hs), levels: levels(hs, C), felt: sh.felt, persona: hs.persona };
     },
+    /** lv2 影子通道的快照：状态副本、水平、「现在为什么是这样」（lv2 没开 / 出错返回 null）。 */
+    lv2Snapshot() {
+      try { return l2 ? { state: structuredClone(l2), levels: lv2Levels(l2), explain: explainState(l2, l2.t, { sisterName: name }) } : null; } catch (error) { onError(error); return null; }
+    },
+    lv2StateFile,
+    causesFile,
     /** 每分钟自己 tick；返回停止函数。定时器 unref，不拖住进程退出。 */
     start(intervalMs = 60e3) {
       const timer = setInterval(() => this.tick(), intervalMs);

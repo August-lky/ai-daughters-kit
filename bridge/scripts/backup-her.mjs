@@ -7,6 +7,7 @@
 //   姐姐/    persona.md、脑子/、人设/、聊天记录/、状态/（会话交接、激素、心情推送、表情库……不含令牌）
 //   共享/    合写/（《半只耳朵》）、妈妈的本子/
 //   声音/    voices.json、样音/、参考音/、服务脚本（不含模型）
+//   妈妈/    妈妈是谁.md（档案）、工作笔记/（Claude Code 的 memory）、工作文档/（计划书、施工单、信箱、问题清单……）
 //   状态/    桥接里属于「她」的：social-v2（去令牌）、黑话、表情库、看过的印象、激素当前状态和记录、心情推送、信箱……
 //   代码/    qq-bridge 全部代码（含 brain/、public/、plugins-ext/dsh-bili-whale、sister 程序）、抖音 / 鱼的记忆 / 心情插件的本机补丁版
 //   部署/    deploy.ps1、restore.mjs、自检.mjs、还原号码.mjs、恢复说明.md、配置骨架、清单.json
@@ -25,6 +26,7 @@ import { parseEnv } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { brainOf, MOM_DIR, NOVEL_ROOT } from '../src/brains.js';
 import { pushWithRetry, resolveProxy } from './git-push-retry.mjs';
+import { exportRecycleForBackup } from '../src/recycle-bin.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOME = os.homedir();
@@ -46,7 +48,8 @@ const S = brainOf('sister');
 const TEXT_EXT = new Set(['.md', '.json', '.jsonl', '.js', '.mjs', '.cjs', '.ts', '.py', '.yml', '.yaml', '.txt', '.ps1', '.bat', '.cmd', '.vbs', '.html', '.css', '.example', '.sh', '.toml', '.cfg', '.ini']);
 // 代码文件里的号码要换成「还是数字」的假号码，换成文字会把语法弄坏（10-29 恢复要能直接跑起来）；还原号码.mjs 能按对照表换回来
 const CODE_EXT = new Set(['.js', '.mjs', '.cjs', '.ts', '.py']);
-const SKIP_NAME = /(^|[\\/])(node_modules|\.git|__pycache__|browser-profile|\.npm-cache)([\\/]|$)|\.bak($|[-.])|\.log(\.\d+)?$|\.pyc$|vectors\.db(-journal|-wal|-shm)?$|^\.env$|(^|[\\/])config\.json$|console-token$|\.tmp$/i;
+// 2026-11-07：压缩包脱敏和扫描都看不进去，一律不收（workspace/妈妈/会话记录/ 的原文 zip 漏进来过，见 collect 里的 codeFilter）
+const SKIP_NAME = /(^|[\\/])(node_modules|\.git|__pycache__|browser-profile|\.npm-cache)([\\/]|$)|\.bak($|[-.])|\.log(\.\d+)?$|\.pyc$|vectors\.db(-journal|-wal|-shm)?$|^\.env$|(^|[\\/])config\.json$|console-token$|session-link-token$|api-key.txt$|\.tmp$|\.(zip|7z|rar|tar|gz|tgz)$/i;
 
 const log = (...a) => console.log('[backup]', ...a);
 const readJson = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return d; } };
@@ -135,17 +138,34 @@ function buildCodeFake(aliases) {
   CODE_FAKE = new Map();
   for (const id of aliases.keys()) CODE_FAKE.set(id, String(900000000 + keys.indexOf(id)));
 }
+// 2026-11-05：原来每段文字都把对照表里几百个号码各编一次正则、各替换一遍；记忆库导出 30MB 后整理要半小时以上，被掐掉（11-04、11-05 两次「Command failed」）。
+// 改成所有号码合成一条正则、只编一次，一遍换完（对照表是纯数字，不用转义）
+let ID_RE_CACHE = { aliases: null, size: -1, re: null };
+function idRegex(aliases) {
+  if (ID_RE_CACHE.aliases !== aliases || ID_RE_CACHE.size !== aliases.size) {
+    const ids = [...aliases.keys()].sort((a, b) => b.length - a.length);
+    ID_RE_CACHE = { aliases, size: aliases.size, re: ids.length ? new RegExp(`(?<!\\d)(?:${ids.join('|')})(?!\\d)`, 'g') : null };
+  }
+  return ID_RE_CACHE.re;
+}
 function redactText(text, aliases, code = false) {
   let t = text;
-  for (const [id, alias] of aliases) t = t.replace(new RegExp(`(?<!\\d)${id}(?!\\d)`, 'g'), code ? CODE_FAKE.get(id) : alias);
+  const idRe = /\d{6}/.test(t) ? idRegex(aliases) : null;
+  if (idRe) t = t.replace(idRe, (id) => (code ? CODE_FAKE.get(id) : aliases.get(id)));
   // 上下文里明显是 QQ 号/群号、但不在对照表里的数字（代码里是测试随手写的，不换）
   if (!code) t = t.replace(/((?:QQ|qq|Q号|QQ号|ownerQQ|uin|user_id|userId|group_id|groupId|群号|private:|group:)["'\s:：=号]{0,4})(\d{5,12})(?!\d)/g, '$1<号码>');
+  // 2026-11-04：会话令牌（48 位十六进制）——轮回存档、用过的留言里夹着唤醒提示的【会话令牌】，扫描扫到就停了整次备份；这里先换掉
+  t = t.replace(/(?<![A-Za-z0-9])[0-9a-f]{48}(?![A-Za-z0-9])/g, '<会话令牌>');
+  // 2026-11-05：群友在群里贴别人的 API key 问「是不是真的」，进了聊天记录和记忆库，扫描一扫到就停了整次备份；不是我们的密钥，也不该留，换掉（代码文件不换，照旧靠扫描把关）
+  if (!code) t = t.replace(/(?<![A-Za-z0-9])sk-[A-Za-z0-9]{20,}/g, '<疑似密钥>');
+  // 2026-11-22：群友贴的亚马逊存储下载链接里带 AKIA 开头的访问钥匙（X-Amz-Credential），也不是我们的，同样换掉
+  if (!code) t = t.replace(/AKIA[0-9A-Z]{16}/g, '<疑似密钥>');
   // 内网 IP
   t = t.replace(/(?<![\d.])(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?![\d.])/g, '<内网IP>');
   return t;
 }
 // JSON 按结构脱敏：字符串照文本脱敏，号码型的数字换成代号字符串——保证写回去还是合法 JSON。
-// 原来是数字的（比如 "ownerQQ": 10052）换成字符串后，还原号码.mjs 要知道它原来是数字：把这类字段名记进 NUMKEYS，
+// 原来是数字的（比如 "ownerQQ": 10100）换成字符串后，还原号码.mjs 要知道它原来是数字：把这类字段名记进 NUMKEYS，
 // 每个文件一份，汇总到 部署/号码类型.json（只有字段名，没有号码）。
 let NUMKEYS = null;
 function redactValue(v, aliases, key = '') {
@@ -223,6 +243,7 @@ function knownSecrets() {
     })(readJson(f, {}));
   }
   try { addVal(fs.readFileSync(path.join(ROOT, 'state', 'console-token'), 'utf8')); } catch { /* ignore */ }
+  try { addVal(fs.readFileSync(path.join(ROOT, 'state', 'session-link-token'), 'utf8')); } catch { /* ignore */ } // 2026-10-31 会话互通的令牌
   for (const c of Object.values(readJson(path.join(ROOT, 'state', 'social-v2.json'), {}).conversations || {})) addVal(c?.agentToken);
   return vals;
 }
@@ -239,13 +260,14 @@ const KNOWN_FALSE_POSITIVES = new Set([['sk-KFC', 'crazyDaY4Vme5Oquickly'].join(
 function scan(aliases) {
   const secrets = knownSecrets();
   const hits = [];
-  const idRe = [...aliases.keys()].map((id) => [id, new RegExp(`(?<!\\d)${id}(?!\\d)`)]);
+  const allIds = idRegex(aliases);
+  const hasId = (s) => { if (!allIds) return false; allIds.lastIndex = 0; return allIds.test(s); };
   (function walk(dir) {
     for (const name of fs.readdirSync(dir)) {
       if (name === '.git') continue;
       const p = path.join(dir, name);
       const rel = path.relative(OUT, p);
-      for (const [, re] of idRe) if (re.test(name)) hits.push(`${rel} 文件名里有残留号码`);
+      if (hasId(name)) hits.push(`${rel} 文件名里有残留号码`);
       if (fs.statSync(p).isDirectory()) { walk(p); continue; }
       if (!TEXT_EXT.has(path.extname(name).toLowerCase())) continue;
       const lines = fs.readFileSync(p, 'utf8').split('\n');
@@ -253,15 +275,32 @@ function scan(aliases) {
         const where = `${rel}:${i + 1}`;
         for (const s of secrets) if (line.includes(s)) hits.push(`${where} 已知密钥原值`);
         for (const [re, label] of SECRET_PATTERNS) { const m = re.exec(line); if (m && !KNOWN_FALSE_POSITIVES.has(m[0])) hits.push(`${where} ${label}`); }
-        for (const [, re] of idRe) if (re.test(line)) hits.push(`${where} 残留号码`);
+        if (hasId(line)) hits.push(`${where} 残留号码`);
       });
     }
   })(OUT);
   return hits;
 }
 
+// 2026-10-30 记忆库（brain/store.py，SQLite）：二进制库没法按号码脱敏，所以备份的是事件日志导出的 jsonl（每人一份，按 id 排序），
+// 放进 状态/记忆库/，跟别的文本一起走脱敏和扫描。记忆表是从脑子的 .md 镜像出来的，.md 已经在备份里，不重复导。导不出来不影响别的备份。
+function exportMemoryStore() {
+  const db = path.join(ROOT, 'state', 'memory-store', 'store.db');
+  if (!fs.existsSync(db)) { log('记忆库还没建，跳过'); return 0; }
+  const out = path.join(OUT, '状态', '记忆库');
+  try {
+    execFileSync(process.env.PYTHON || 'python', [path.join(ROOT, 'brain', 'store.py'), 'export', '--out', out],
+      { env: { ...process.env, PYTHONIOENCODING: 'utf-8' }, windowsHide: true, timeout: 180000, stdio: 'pipe' });
+    // 2026-11-12 按月拆：events-<owner>/<YYYY-MM>.jsonl（store.py export 会删掉旧的单文件）
+    return fs.readdirSync(out, { withFileTypes: true }).reduce((n, d) => n + (d.isDirectory() ? fs.readdirSync(path.join(out, d.name)).filter((f) => f.endsWith('.jsonl')).length : d.name.endsWith('.jsonl') ? 1 : 0), 0);
+  } catch (error) { log(`记忆库导出失败（不影响别的备份）：${String(error?.message ?? error).slice(0, 200)}`); return 0; }
+}
+
 // ── 5. 内容 ─────────────────────────────────────────────────────────────────
 // 2026-10-29 新结构：路径全从 src/brains.js 取（脑子、形象图、聊天记录、合写、妈妈的本子），不写死。
+// 脑子/收件/（2026-10-31）：别人在 QQ 里发来、她用 qq_read_file 下载的文件（src/qq-files.js），不是她的记忆，不进备份
+const notInbox = (brain) => (p) => path.resolve(p) !== path.resolve(brain.dir, '收件');
+
 function collect() {
   const n = {};
   const st = (f) => path.join(ROOT, 'state', f);
@@ -269,7 +308,7 @@ function collect() {
   // ── 小鲸鱼 ──
   n['小鲸鱼/角色卡'] = copy(path.join(ROOT, 'roles'), '小鲸鱼/角色卡', { filter: (p) => /\.md$/i.test(p) });
   // 脑子整个放（身份/长期/人/瞬间/日子/最近/笔记/作品/归档/.索引）；向量库 vectors.db 被 SKIP_NAME 跳过，恢复后重建
-  n['小鲸鱼/脑子'] = copy(W.dir, '小鲸鱼/脑子');
+  n['小鲸鱼/脑子'] = copy(W.dir, '小鲸鱼/脑子', { filter: notInbox(W) });
   n['小鲸鱼/形象图'] = copy(W.gallery, '小鲸鱼/形象图');
   n['小鲸鱼/聊天记录'] = copy(W.chatLogs, '小鲸鱼/聊天记录');
   n['小鲸鱼/鱼的记忆'] = copy(path.join(DSH, 'fish-memory'), '小鲸鱼/鱼的记忆', { filter: (p) => /\.json$/i.test(p) });
@@ -281,7 +320,7 @@ function collect() {
 
   // ── 姐姐 ──
   n['姐姐/persona'] = copy(path.join(ROOT, 'sister', 'persona.md'), '姐姐/persona.md');
-  n['姐姐/脑子'] = copy(S.dir, '姐姐/脑子');
+  n['姐姐/脑子'] = copy(S.dir, '姐姐/脑子', { filter: notInbox(S) });
   n['姐姐/人设'] = copy(S.persona, '姐姐/人设');
   n['姐姐/聊天记录'] = copy(S.chatLogs, '姐姐/聊天记录');
   // 她的状态（会话交接、激素当前状态和记录、心情推送、表情库、读哪个群……）；令牌、运行日志、花费记录、每次叫醒生成的 system.md 不要
@@ -293,6 +332,19 @@ function collect() {
   // ── 共享 ──
   n['共享/合写'] = copy(NOVEL_ROOT, '共享/合写');
   n['共享/妈妈的本子'] = copy(MOM_DIR, '共享/妈妈的本子');
+
+  // ── 妈妈（2026-10-30 老大：妈妈也要备份进来，每次都带上；公开仓库不放）──
+  // 妈妈是谁.md 是档案（身份、规矩、她们是谁 / 有什么、做过 / 没做完 / 准备做）；工作笔记 = Claude Code 的 memory；工作文档 = 计划书、施工单、信箱
+  n['妈妈/妈妈是谁.md'] = copy(path.join(ROOT, 'workspace', '妈妈', '妈妈是谁.md'), '妈妈/妈妈是谁.md');
+  // 2026-11-01：换账号 / 换机器时的交接（交接-日期.md），整个 workspace/妈妈/ 下的交接都带上
+  for (const f of fs.readdirSync(path.join(ROOT, 'workspace', '妈妈')).filter((x) => /^交接-.*\.md$/.test(x))) n[`妈妈/${f}`] = copy(path.join(ROOT, 'workspace', '妈妈', f), `妈妈/${f}`);
+  n['妈妈/工作笔记'] = copy(path.join(HOME, '.claude', 'projects', 'E--', 'memory'), '妈妈/工作笔记');
+  for (const f of ['大整理计划-2026-10-29.md', '大脑方案-2026-10-29.md', '控制台施工单-2026-10-29.md', '妈妈信箱.md', '妈妈施工须知.md', '问题清单.md', '松绑清单-2026-10-29.md', '工具集.md', '我是怎么做出来的.md', '大肥鱼权利清单.md', 'AGENTS.md',
+    // 2026-11-01 老大：妈妈做过的、没做完的、要注意的全部进备份——10-30 以后新写的方案和施工单也带上
+    '控制台施工单-2026-10-31.md', '图书馆方案-2026-10-30.md', '器官拟真方案-2026-10-31.md', '器官拟真方案-v2-2026-10-31.md', '人格卡底线拆分草稿-2026-10-31.md', '鱼的城-方案-2026-11-01.md', '姐姐性格-草稿.md', '给小鲸鱼问题排查的简报.md', '模型对比-2026-10-24.md', 'MEMORY.md']) {
+    n[`妈妈/工作文档/${f}`] = copy(path.join(ROOT, 'workspace', f), `妈妈/工作文档/${f}`);
+  }
+  n['妈妈/工作文档/参考图'] = copy(path.join(ROOT, 'workspace', '参考图'), '妈妈/工作文档/参考图');
 
   // ── 声音（不含模型）──
   n['声音/voices.json'] = copy(path.join(VOICE, 'voices.json'), '声音/voices.json');
@@ -308,18 +360,23 @@ function collect() {
   // ── 状态（桥接里属于「她」的）──
   const hers = ['slang.json', 'slang-session.json', 'stickers.json', 'explore-impressions.jsonl', 'explore-state.json', 'session-titles.json', 'session-titles-extra.json',
     'current-role.json', 'wake-notes.json', 'wake-notes.used.json', 'group-manage.jsonl', 'session-moves.json', 'compactions.json',
-    'hormones-fish.json', 'hormones-fish.jsonl', 'mood-push-fish.json', 'sleep-state.json', 'asleep-log.json', 'bedtime-diary.json', 'mirror-state.json',
+    'hormones-fish.json', 'hormones-fish.jsonl', 'hormones-lv2-fish.json', 'hormones-lv2-fish.jsonl', 'hormone-causes-fish.jsonl', 'mood-push-fish.json', // lv2 / 原因记录（10-31）：校准要用 'sleep-state.json', 'asleep-log.json', 'bedtime-diary.json', 'mirror-state.json',
     'qzone-state.json', 'bili-watch.jsonl', 'douyin-monitor.json', 'initial-prompts.json', 'chatlog-groups.json', 'mode.json', 'profile-state.json'];
   for (const f of hers) n[`状态/${f}`] = copy(st(f), `状态/${f}`);
   const social = readJson(st('social-v2.json'));
   if (social) { fs.mkdirSync(path.join(OUT, '状态'), { recursive: true }); fs.writeFileSync(path.join(OUT, '状态', 'social-v2.json'), JSON.stringify(stripTokens(social), null, 2)); n['状态/social-v2.json'] = 1; }
   n['状态/妈妈信箱'] = copy(path.join(ROOT, 'state', 'mom-mailbox', 'letters.json'), '状态/mom-mailbox/letters.json');
+  n['状态/记忆库'] = exportMemoryStore();
+  // 回收站（2026-10-31 老大：回收站也进私人备份，只带 30 天内的——超过的本来就要自动删）：轻量记忆 + 梗本划掉的 → 状态/memory-recycle/（跟桥接里同名，搬家还原回原处），
+  // 图书馆书架回收站的记录 → 状态/书架回收站.json（不含书的正文）。内容里有原话和号码，之后跟别的文本一起走脱敏（号码换代号）和扫描。
+  n['状态/回收站'] = exportRecycleForBackup({ memoryDir: path.join(ROOT, 'state', 'memory-recycle'), libraryHome: path.join(ROOT, 'library', 'data'), outDir: path.join(OUT, '状态') });
   // 她自己改本子 / 改 self 的历史（note-history、self-history）
   n['状态/agents'] = copy(path.join(ROOT, 'state', 'agents'), '状态/agents');
   for (const f of ['video-impressions.jsonl', 'watch-tell.jsonl', 'share-ledger.json', 'react-ledger.json']) n[`状态/抖音/${f}`] = copy(path.join(DOUYIN, 'state', f), `状态/抖音/${f}`);
 
   // ── 代码 ──
-  const codeFilter = (p) => !/(^|[\\/])(state|tmp|backup)([\\/]|$)/.test(path.relative(ROOT, p));
+  // 2026-11-07：workspace/妈妈/会话记录/ 是妈妈会话的原文导出，没脱敏，说明里写明只放本机；这里以前没排除，11-07 跟着 workspace 一起进了备份，推送从几 MB 涨到 402 MB，90 秒超时全掐
+  const codeFilter = (p) => { const r = path.relative(ROOT, p); return !/(^|[\\/])(state|tmp|backup)([\\/]|$)/.test(r) && !/^workspace[\\/]妈妈[\\/]会话记录([\\/]|$)/.test(r); };
   for (const d of ['src', 'plugins', 'plugins-ext', 'dsh', 'scripts', 'public', 'workspace', 'docs', 'browser', 'brain']) n[`代码/${d}`] = copy(path.join(ROOT, d), `代码/qq-bridge/${d}`, { filter: codeFilter });
   for (const f of fs.readdirSync(ROOT).filter((x) => /^(package(-lock)?\.json|config\.example\.json|README.*\.md|RULES\.md|LICENSE|.*\.(bat|vbs|ps1)|\.gitignore|\.npmrc)$/i.test(x))) copy(path.join(ROOT, f), `代码/qq-bridge/${f}`);
   copy(path.join(ROOT, 'roles', 'README.md'), '代码/qq-bridge/roles/README.md');
@@ -333,6 +390,10 @@ function collect() {
   n['代码/抖音插件'] = copy(DOUYIN, '代码/dsh-douyin-browser-local', { filter: (p) => !/(^|[\\/])(state|media)([\\/]|$)/.test(path.relative(DOUYIN, p)) });
   n['代码/鱼的记忆插件'] = copy(path.join(NM, 'dsh-fish-memory'), '代码/dsh-fish-memory');
   n['代码/心情插件'] = copy(path.join(NM, 'dsh-feiyu-mood'), '代码/dsh-feiyu-mood');
+  n['代码/梗百科插件'] = copy(path.join(NM, 'dsh-memewiki'), '代码/dsh-memewiki', { filter: (p) => !/[\\/]data([\\/]|$)/.test(path.relative(NM, p)) });
+  // 候潮城（2026-12-02 老大：进私人备份）：代码、定稿、文档、城主笔记。data（钥匙、主人令牌、城的库）、deploy/out（打好的包）、vendor（图书馆核心，开源仓库里有）不要
+  const HOUCHAO = process.env.HOUCHAO_DIR || 'E:/houchao-city';
+  n['代码/候潮城'] = copy(HOUCHAO, '代码/houchao-city', { filter: (p) => !/^(data|vendor|deploy[\\/]out)([\\/]|$)/.test(path.relative(HOUCHAO, p)) });
   const bili = readJson(path.join(DSH, 'bili-whale.config.json'));
   if (bili) {
     for (const k of ['owner', 'self']) if (bili[k]) bili[k] = { mid: '<略>', name: '<略>' };
@@ -473,10 +534,12 @@ ${Object.entries(counts).map(([k, v]) => `- ${k}：${v} 个文件`).join('\n')}
 function git(...a) { return execFileSync('git', a, { cwd: OUT, encoding: 'utf8', windowsHide: true }).trim(); }
 
 async function main() {
+  log('开始整理'); // 11-06 那次被掐时一行输出都没有，看不出卡在哪一步；留两行进度
   prepareOut();
   const aliases = buildAliases();
   buildCodeFake(aliases);
   const counts = collect();
+  log('复制完，开始脱敏');
   writeReadme(counts, aliases.size);
   const redacted = redactTree(OUT, aliases);
   fs.writeFileSync(path.join(OUT, '部署', '号码类型.json'), JSON.stringify(Object.fromEntries(Object.entries(NUMTYPES).sort(([a], [b]) => a.localeCompare(b))), null, 1) + '\n');
@@ -514,4 +577,6 @@ async function main() {
   }
 }
 
-main().catch((error) => { log(`出错：${error?.message ?? error}`); process.exitCode = 1; });
+// 测试（scripts/test-recycle-bin.mjs）要借脱敏 / 扫描这几个函数，import 时设 BACKUP_HER_NO_MAIN=1 就不会真去整理备份；平时直接运行行为不变。
+export { redactTree, redactNames, scan, OUT as BACKUP_OUT };
+if (process.env.BACKUP_HER_NO_MAIN !== '1') main().catch((error) => { log(`出错：${error?.message ?? error}`); process.exitCode = 1; });

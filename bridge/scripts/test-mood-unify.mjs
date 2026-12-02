@@ -22,6 +22,8 @@ import {
   memoryWords, moodWords, plainDigits, readHormoneLevels, recentRecalls, resolveInBrain, snippetOf, toolErrorWords
 } from '../src/self-view.js';
 import { createBrains } from '../src/brains.js';
+import { personalToolset } from '../src/toolset-copy.js'; // 11-06：工具集每人一份，「老大」换成她自己的叫法
+import { ownerCall } from '../src/home.js';
 import { MOOD_LINE_HINT, appendToolFails, routeReply, stripMoodLines } from '../sister/sister.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -60,12 +62,13 @@ const MIN = 60e3;
   // 写盘：先把现在的心情衰减到此刻，再改；一行 = 时间线里一笔
   const now = Date.parse('2026-10-29T12:00:00Z');
   const next = applyMoodLine({ mood: 70, dims: {}, lastDecayAt: now }, '很难过，因为妹妹不理我', now);
-  assert.equal(next.mood, 58);
+  assert.equal(next.mood, 61); // 2026-11-27 一行心情按「现在大概在哪」往那儿挪一半：很难过 → 水平 52，从 70 挪到 61
   assert.equal(next.dims.sad, 12);
   assert.equal(next.lastReason, '妹妹不理我');
   assert.equal(next.timeline.length, 1);
   const back = applyMoodLine({ mood: 40, dims: {}, lastDecayAt: now }, '一般般', now);
   assert.equal(back.mood, 55, '「一般」把心情往平常（70）回一半');
+  { let s = { mood: 100, dims: { calm: 25 }, lastDecayAt: now }; for (let i = 0; i < 20; i += 1) s = applyMoodLine(s, '踏实，因为挨着妹妹', now + i * 60e3); assert.ok(s.mood >= 74 && s.mood <= 80, `一直说踏实不会顶满（${s.mood}）`); assert.ok(s.dims.calm < 25 && s.dims.calm > 12, `情绪已经比说的多就不再加，照常慢慢落（${s.dims.calm}）`); }
   ok('心情行：情绪词 / 程度 / 否定 / 一般 / 因为后面是理由；认不出只记理由；一行记成时间线里的一笔');
 }
 
@@ -86,10 +89,13 @@ const MIN = 60e3;
   assert.ok(!/要|必须|一定|钱|花费|token|控制台/i.test(MOOD_LINE_HINT), MOOD_LINE_HINT);
   // 唤醒里真的带了（一个会话一次），收到后真的写进心情文件
   const sis = read('sister/sister.mjs');
-  assert.match(sis, /if \(moodHintNow\) moodLine \+= MOOD_LINE_HINT;/);
-  assert.match(sis, /prompt: carry \+ momNote \+ ownerNote \+ heldNote \+ fishNow \+ moodLine \+/, '心情行的许可跟在心情那一句后面递给她');
+  // 11-06：11-05 瘦身后写成「moodHint = moodHintNow ? MOOD_LINE_HINT : ''」再接在 sectionOnce('mood', …) 后面，意思没变
+  assert.match(sis, /const moodHint = moodHintNow \? MOOD_LINE_HINT : '';/);
+  assert.match(sis, /moodLine = sectionOnce\('mood', moodLine\) \+ moodHint;/);
+  // 2026-10-30：中间多了 dreamNote（昨晚的梦）、rotatePrep（要换会话了），顺序要求不变
+  assert.match(sis, /prompt: carry \+ momNote \+ (?:\w+ \+ )*ownerNote \+ heldNote \+ fishNow \+ (?:skyLine \+ )?(?:\w+ \+ )*moodLine \+/, '心情行的许可跟在心情那一句后面递给她');
   assert.match(sis, /if \(moodHintNow\) st\.moodHintFor = r\.sessionId/);
-  assert.match(sis, /if \(moodSpec\) \{ try \{ if \(mood\.setFromLine\(moodSpec\)\)/, '解析出来的心情行写进她的心情');
+  assert.match(sis, /if \(moodSpec\) \{ try \{ if \(mood\.setFromLine\(moodSpec(?:, \{ with: [^\n]*?\})?\)\)/, '解析出来的心情行写进她的心情（2026-11-27 带上当时在跟谁说话）');
   assert.match(sis, /stripMoodLines\(r\.text\)\.trim\(\)/, '没说出口的那一栏不把心情行算进去');
   const dir = tmp('mood-line-');
   const store = createMoodStore({ file: path.join(dir, '心情.json'), pushFile: moodPushFile(dir, 'sister') });
@@ -278,7 +284,7 @@ const MIN = 60e3;
     assert.match(prompt, /【心情】（此刻你）心情/, '没有插件理由时，推动量给了一个来源，所以那一句出现');
     // 激素喂心情读的是插件那份（不是叠好的），不绕圈
     const bridgeSrc = read('src/bridge.js');
-    assert.match(bridgeSrc, /const feedHormoneMood = \(\) => \{ const ev = moodHormoneEvent\(readMoodFile\(MOOD_STATE_FILE\), Date\.now\(\)\)/);
+    assert.match(bridgeSrc, /const feedHormoneMood = \(\) => \{ const st = readMoodFile\(MOOD_STATE_FILE\); const ev = moodHormoneEvent\(st, Date\.now\(\)\)/); // 2026-11-27 同一份顺带给 moodFeel（委屈看她自己记的）
     assert.match(bridgeSrc, /\[\(\) => moodPusher\.tick\(\), HORMONE_REFRESH\.moodMs\]/);
     assert.ok(!/readMoodFile\(MOOD_STATE_FILE\)/.test(bridgeSrc.replace(/const feedHormoneMood[^\n]*\n/, '').replace(/function readFishMoodV2\(\)[\s\S]*?\n  \}/, '')), '除了喂激素那一处，桥接里没有别处直接读插件的心情文件');
     // 页面上的心情也是叠好的
@@ -308,7 +314,7 @@ const MIN = 60e3;
   assert.match(inGroup, /「群D」群里正在刷抖音/, inGroup);
   assert.match(inGroup, /刚说了「这条视频笑死我了哈哈哈哈哈哈/);
   assert.match(inGroup, /老大私聊那边正在回话/);
-  assert.ok(!inGroup.includes('陪你'), '别处是私聊，在群里不带原话');
+  assert.ok(inGroup.includes('陪你') && inGroup.includes('（私聊里的，别往外讲）'), '记忆是通的（11-01）：别处是私聊也带原话，在群里标一句别往外讲');
   assert.ok(!inGroup.includes('很久以前') && !inGroup.includes('写合写的书'), '本会话的事 / 太久以前的事不说');
   assert.ok(inGroup.split('；').length <= 3, '最多三处');
   // 在老大私聊里被叫醒：别处是群 / 小房子，可以带原话
@@ -611,7 +617,8 @@ fs.writeFileSync(path.join(outside, 'private.md'), '不该被看到');
   const real = createBrains();
   for (const id of ['whale', 'sister']) {
     for (const [src, dst] of [['workspace/工具集.md', real.brainOf(id).toolset], ['workspace/我是怎么做出来的.md', path.join(real.brainOf(id).notes, '我是怎么做出来的.md')]]) {
-      if (fs.existsSync(dst)) assert.equal(fs.readFileSync(dst, 'utf8'), read(src), `${id} 的 ${path.basename(dst)} 跟权威版一致（跑过 scripts/sync-toolset.mjs）`);
+      const want = src === 'workspace/工具集.md' ? personalToolset(read(src), ownerCall(id === 'whale' ? 'fish' : 'sister', ROOT)) : read(src); // 11-05 起工具集按她的叫法抄
+      if (fs.existsSync(dst)) assert.equal(fs.readFileSync(dst, 'utf8'), want, `${id} 的 ${path.basename(dst)} 跟权威版一致（跑过 scripts/sync-toolset.mjs）`);
     }
   }
   ok('源码断言：新模块和两份文档里没有控制台 / 实时思考 / 花费；文档介绍了 self_view，并且同步到了两人各自的笔记');

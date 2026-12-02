@@ -11,7 +11,7 @@
 // 一条记录：
 //   { id, at, key, sid, who, them:[对方原话 ≤6], me:[她的原话 ≤6], inner:"≤150 字的推理节选",
 //     mood:{v, top, d?}|null, call:"称呼或空", felt:"她自己写的感受 ≤120 字或空", tags:[], source:"live"|"extract" }
-// 上限：每个 key ≤300 条（先丢最旧、没留感受的抽取记录），每条 ≤2KB。
+// 上限：每个 key ≤2000 条（2026-11-06 从 300 提上来；先丢最旧、没留感受的抽取记录），每条 ≤2KB。
 //
 // 隐私：这里只存消息正文、对方的称谓（主人 / 群友昵称 / 抖音朋友名字）、时间戳、
 // 她自己的推理节选。令牌、QQ 号、userId 一律不进这个文件。
@@ -24,7 +24,10 @@ import { isHeavySwing, moodSnapshot } from './mood.js';
 export { moodSnapshot };
 
 export const EPISODE_LIMITS = Object.freeze({
-  perKey: 300,
+  // 每个出处留多少个瞬间。2026-11-06 老大（全身打通检查 记#16）：300 太少，妹妹老大私聊和大群 11～12 天就满，老的（带当时心里话）被挤掉。
+  // 改成 2000：最忙的出处一天 25～27 个，能留两三个月。代价（11-06 量的）：一个 920 字节，文件满了约 1.8MB；进索引一块约 4KB，满了约 8MB；
+  // 全部出处都算上，比聊天原话涨得慢得多（原话一天约 1700 块，瞬间一天约 120 个），所以不是记忆服务内存的主要来源。
+  perKey: 2000,
   bytesEach: 2048,
   lines: 6,
   lineChars: 160,
@@ -67,17 +70,22 @@ export function detectCall(lines) {
   return '';
 }
 
+// 按 UTF-16 单元截断，但不切开代理对。花体字、emoji 占两个单元，切开了落盘就是半个字符（2026-11-07：记忆索引和记忆库因此反复失败）。
+function cutUnits(t, n) {
+  return t.slice(0, n).replace(/[\uD800-\uDBFF]$/, '');
+}
+
 // 7 位以上的数字串（QQ 号、消息 id、手机号）和 40 位以上的十六进制串（令牌）不进记录。
 // 实时抓取和离线抽取都经过 normalizeEpisode，所以在这里统一抹。
 function clip(s, n) {
   const t = String(s ?? '').replace(/\b[a-f0-9]{40,}\b/gi, '［令牌］').replace(/\d{7,}/g, '…').replace(/\s+/g, ' ').trim();
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+  return t.length > n ? `${cutUnits(t, n - 1)}…` : t;
 }
 
 /** 只裁长度不抹数字：给 sid 这种本身就是 UUID 的字段用（"2285500d" 里的 7 位数字不是 QQ 号）。 */
 function clipPlain(s, n) {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+  return t.length > n ? `${cutUnits(t, n - 1)}…` : t;
 }
 
 function clipLines(arr, limits = EPISODE_LIMITS) {
@@ -120,7 +128,7 @@ export function normalizeEpisode(raw, limits = EPISODE_LIMITS) {
   return ep;
 }
 
-/** 记录"值多少"：留了感受的最贵，其次是亲历（live）、有心里话、心情波动大的。用于满 300 条时决定丢谁。 */
+/** 记录"值多少"：留了感受的最贵，其次是亲历（live）、有心里话、心情波动大的。用于满了时决定丢谁。 */
 export function episodeValue(ep) {
   return (ep.felt ? 4 : 0) + (ep.source === 'live' ? 2 : 0) + (ep.inner ? 1 : 0) + (isHeavySwing(ep.mood) ? 1 : 0);
 }
@@ -300,6 +308,40 @@ export function createEpisodeStore({ dir, skewMs = 0, ownerKey = '', labelFor, l
     writePressedFile(left, [...cur.released, String(id)]);
     return true;
   }
+  // ── 翻篇（2026-11-06 全身打通检查 记#17，信箱 M40）：她已经认过错、翻过去的事，心里不再反复翻。程序分不出哪件算翻篇，只有她自己标。
+  // 存 瞬间/翻篇.json，只影响心：心翻旧事时跳过（brain/recall.py 的 turned_pages）。平常的想起、压着都不变（她们原话只说不让心翻；11-06 老大同意改掉当初顺手放下压着）。
+  const turnedFile = path.join(dir, '翻篇.json');
+  function listTurned() {
+    try {
+      const j = JSON.parse(fs.readFileSync(turnedFile, 'utf8').replace(/^﻿/, ''));
+      return Array.isArray(j?.items) ? j.items : [];
+    } catch { return []; }
+  }
+  function writeTurned(items) {
+    ensureDir();
+    const tmp = `${turnedFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, items }, null, 2), 'utf8');
+    fs.renameSync(tmp, turnedFile);
+  }
+  /** 标一个瞬间翻篇：只记进 翻篇.json，压着不动。编号不存在就不标。 */
+  function turnPage(id) {
+    const want = String(id ?? '').trim();
+    if (!find(want)) return { ok: false, error: '没找到这个编号的瞬间（编号在 qq_recall 翻出来的【…·编号 xxx】里）' };
+    const items = listTurned();
+    const already = items.some((x) => x?.id === want);
+    if (!already) writeTurned([...items, { id: want, at: now() }]);
+    return { ok: true, id: want, already };
+  }
+  /** 撤销翻篇：从 翻篇.json 拿掉，心又能翻到。本来就没标时 was=false。 */
+  function undoTurnPage(id) {
+    const want = String(id ?? '').trim();
+    const items = listTurned();
+    const left = items.filter((x) => x?.id !== want);
+    if (left.length === items.length) return { ok: true, id: want, was: false };
+    writeTurned(left);
+    return { ok: true, id: want, was: true };
+  }
+
   /** 把所有出处里情绪起伏大的瞬间重新扫一遍，补记老的（放下过的不会回来）。返回现在有几条。 */
   function rebuildPressed() {
     if (!pressedFile) return 0;
@@ -461,5 +503,5 @@ export function createEpisodeStore({ dir, skewMs = 0, ownerKey = '', labelFor, l
     return out;
   }
 
-  return { dir, list, append, updateFelt, search, recall, handoffBlock, strongest, find, fromRecent, visibleFiles, counts, fileFor, listPressed, releasePressed, rebuildPressed, markPressed };
+  return { dir, list, append, updateFelt, search, recall, handoffBlock, strongest, find, fromRecent, visibleFiles, counts, fileFor, listPressed, releasePressed, rebuildPressed, markPressed, turnPage, undoTurnPage, listTurned };
 }

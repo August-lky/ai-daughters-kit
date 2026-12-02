@@ -13,6 +13,7 @@
 //
 // 配置（~/.dsh/bili-whale.config.json 的 notify 段）：
 //   { "type": "none|desktop|webhook|command", "url": "", "template": "text|markdown", "cmd": "" }
+import { bjFormat } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
@@ -28,7 +29,7 @@ const title = ti >= 0 ? (argv[ti + 1] ?? '通知') : '通知'
 
 let text
 if (TEST) {
-  text = `这是一条测试消息 ✓\n如果你看到它，说明「消息推送」配好了。\n（${new Date().toLocaleString('zh-CN', { hour12: false })}）`
+  text = `这是一条测试消息 ✓\n如果你看到它，说明「消息推送」配好了。\n（${bjFormat(Date.now(), 'YYYY/M/D HH:mm:ss')}）`
 } else {
   // 第一个不以 -- 开头、且不是 --title 的值的参数
   const skip = new Set()
@@ -79,9 +80,9 @@ async function sendWebhook(url, tpl) {
 function sendDesktop() {
   if (DRY) { console.log('[dry] 桌面通知：' + String(text).slice(0, 60)); return }
   if (process.platform !== 'win32') { console.log(`[通知] ${title}\n${text}`); return }
-  // 2026-10-18 修：原来在 群友47 里用 \" 转义拼 XML 字符串 —— PS 解析器不认这种转义
+  // 2026-10-18 修：原来在 PowerShell 里用 \" 转义拼 XML 字符串 —— PS 解析器不认这种转义
   //   （UnexpectedToken 'ToastGeneric'），桌面通知永远发不出去。改成由 Node 直接产出 XML ✓，
-  //   群友47 只负责"读文件 + Show"，不碰任何字符串拼接。
+  //   PowerShell 只负责"读文件 + Show"，不碰任何字符串拼接。
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
   const toastXml = `<?xml version="1.0" encoding="utf-8"?>`
     + `<toast><visual><binding template="ToastGeneric">`

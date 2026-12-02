@@ -15,6 +15,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { safeFetchBuffer } from './safe-fetch.js';
+// 2026-11-05 眼睛器官：看完报一声（只记种类、看清没有、快慢）
+import { noteLook, noteShield, whyOf, lookFingerprint } from './organs/eyes-organ.js';
+// 2026-11-06 身8：图里的疑似指令，给她之前挡掉
+import { BUSY_REASON, FLAT_FAILED_REASON, blockedReason, maskedNote, readAndDecide, scaleBoxes } from './image-shield.js';
 
 const WINGET_FFMPEG = path.join(os.homedir(), 'AppData', 'Local', 'Microsoft', 'WinGet', 'Packages', 'Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe', 'ffmpeg-9.0.2-full_build', 'bin', 'ffmpeg.exe');
 export const DEFAULT_FFMPEG = process.env.FFMPEG_PATH || (fs.existsSync(WINGET_FFMPEG) ? WINGET_FFMPEG : 'ffmpeg');
@@ -209,11 +213,34 @@ async function shrinkFirstFrame(file, ffmpeg, { maxSide, quality }) {
 const fits = (buf, maxBytes) => buf.length <= maxBytes && Math.ceil(buf.length / 3) * 4 < BASE64_MAX;
 const shrinkSteps = (maxSide) => [[maxSide, 3], [Math.min(1024, maxSide), 6]]; // 先缩到长边 maxSide（1600）；还太大再缩一档
 
-/** 动图：数出帧数（JS → ffprobe → ffmpeg 解码），从头到尾均匀抽帧拼图；抽帧失败只取首帧再缩。数出来只有一帧返回 null（按静态图处理）。 */
+/**
+ * 2026-11-27 老大「还在用的老旧的东西全部改成新的」：动图改走新眼睛（src/eyes.js 的 watchFile，按画面变了多少挑帧）。
+ * 新眼睛拼出一张就给那一张；没看成、拼出不止一张（很长的动图）或太大，才退回老办法（均匀抽帧）。o.newEyes=false 只用老办法（测试用）。
+ */
+async function viewAnimatedNew(src, o) {
+  if (o.newEyes === false || process.env.EYES_NEW === '0') return null;
+  try {
+    const { watchFile } = await import('./eyes.js');
+    const r = await watchFile(src(), { ffmpeg: o.ffmpeg, maxSec: 60, integralSeconds: 0.5, longEdge: 400, perSheet: 6, maxFrames: 6 }); // 动图只能给一张：一张最多拼 6 帧（3×2） // 表情一两秒一圈，门槛调低才留得住动作
+    const s = r.sheets?.[0];
+    if (!s || r.allSheets !== 1 || !fits(s.png, o.maxBytes)) return null;
+    const n = s.frames.length;
+    const at = s.frames.map((t, i) => `${i + 1}=${t.toFixed(1)}s`).join(' ');
+    const note = n <= 1 ? '（动图：从头到尾画面几乎没变，只留了一帧）' : `（动图：只留了画面换了的 ${n} 帧拼成一张，每格左上角是帧号：${at}）`;
+    return { ok: true, buffer: s.png, mimeType: 'image/png', kind: 'see-now', frames: n, note };
+  } catch (error) {
+    o.log(`[image-view] 新眼睛没看成动图（${String(error?.message ?? error).slice(0, 80)}），用老办法`);
+    return null;
+  }
+}
+
+/** 动图：数出帧数（JS → ffprobe → ffmpeg 解码）；先走新眼睛，不行再从头到尾均匀抽帧拼图；抽帧失败只取首帧再缩。数出来只有一帧返回 null（按静态图处理）。 */
 async function viewAnimated(buf, mime, src, o) {
   const counted = o.count(buf);
   const total = counted?.frames || await probeFrameCount(src(), o.ffmpeg);
   if (total <= 1) return null;
+  const seen = await viewAnimatedNew(src, o);
+  if (seen) return seen;
   const sheet = await o.makeSheetImpl(src(), total, o.ffmpeg, { frames: o.frames, cell: o.cell });
   if (sheet && fits(sheet.buffer, o.maxBytes)) {
     const secs = counted?.durationMs ? `，整段约 ${(counted.durationMs / 1000).toFixed(1)} 秒` : '';
@@ -250,16 +277,146 @@ async function viewStill(buf, mime, dims, src, o) {
  * 或 { ok:false, reason }（reason 是能直接念给她听的一句话）。不抛错。
  * count / makeSheetImpl 测试时可换成假的（数不出帧 / 抽帧失败）。
  */
-export async function viewImage(buf, {
+export async function viewImage(buf, options = {}) {
+  // 2026-11-05 眼睛器官（src/organs/eyes-organ.js）：每看一张报一声——哪种、看清没有、为什么没看清、多慢、新眼睛影子差多少。
+  // 只在正式进程里记（认不出是谁的进程不记），不改给她看的结果。
+  const t0 = Date.now();
+  const result = await shieldView(await viewImageNow(buf, options), options);
+  const shadow = eyesShadow(buf, result);
+  const anim = result.ok ? result.kind === 'sheet' || result.kind === 'first-frame' || result.kind === 'see-now' : maybeAnimated(buf);
+  // 2026-11-06 身1：options.from = 'prefetch' 是提前下载（姐姐），只记下载、不算看；真附进提示时调 noteAttached 才算。不给就是她正在看（工具、内联），跟原来一样。
+  noteLook({
+    kind: anim ? 'anim' : 'image', from: options.from === 'prefetch' ? 'prefetch' : 'chat', clear: result.ok, why: result.ok ? '' : whyOf(result.reason), how: result.kind || '',
+    frames: result.frames ?? (result.ok ? 1 : null), ms: Date.now() - t0, fp: result.ok ? lookFingerprint(result.buffer) : '',
+  }, { shadow }).catch(() => {});
+  return result;
+}
+
+/**
+ * 2026-11-06 身1：这张图真给她看了（附进提示、叫成功了），这时才算「看」、才打视网膜。result 是 viewImage / fetchImageForView 的结果；
+ * 没看清的（{ ok:false, reason }）也算她看了一眼没看清。指纹跟认字那行用同一份字节，对得上。绝不抛。
+ */
+export function noteAttached(result, { owner } = {}) {
+  const anim = result?.kind === 'sheet' || result?.kind === 'first-frame';
+  const seen = Boolean(result?.ok);
+  return noteLook({
+    kind: anim ? 'anim' : 'image', from: 'chat', clear: seen, why: seen ? '' : whyOf(result?.reason), how: result?.kind || '',
+    frames: result?.frames ?? (seen ? 1 : null), fp: seen && result.buffer ? lookFingerprint(result.buffer) : '',
+  }, owner === undefined ? {} : { owner }).catch(() => null);
+}
+
+/**
+ * 2026-11-06 身8：图给她之前过一遍疑似指令（规则和理由在 image-shield.js）。认的是最后要给她的那份字节（动图就是拼好的那张）。
+ * 涂掉就换成涂过的图并附一句事实；涂不了就不给（{ ok:false, reason }）；助手没认完先不给；助手彻底用不了照常给，记 unread。
+ * 有透明的图先垫白再认，给她的也是垫白那张：不然黑字画在透明底上，OCR 看到的是黑底黑字（实测认不出），模型按白底看却看得见。
+ * options.shield：测试注入 (buffer) → readAndDecide 的结果；不给时只在正式进程里跑（测试脚本不起 OCR）。IMAGE_SHIELD=0 可以关。
+ */
+async function shieldView(viewed, options) {
+  const decide = options.shield || (SHADOW_WHO && process.env.IMAGE_SHIELD !== '0' ? readAndDecide : null);
+
+  if (!decide || !viewed?.ok) return viewed;
+
+  const ffmpeg = options.ffmpeg || DEFAULT_FFMPEG;
+  const note = options.shieldOwner === undefined ? {} : { owner: options.shieldOwner };
+  let result = viewed;
+
+  if (mayBeTransparent(viewed.buffer)) {
+    const flat = await flattenImage(viewed.buffer, ffmpeg);
+
+    if (!flat) { noteShield({ action: 'unread', lines: 0, rules: [], fp: lookFingerprint(viewed.buffer) }, note); return { ok: false, reason: FLAT_FAILED_REASON, shielded: true }; }
+
+    result = { ...viewed, buffer: flat, mimeType: 'image/jpeg' };
+  }
+
+  const fp = lookFingerprint(result.buffer);
+  const blocked = (d) => {
+    noteShield({ action: 'block', lines: d.lines, rules: d.rules, snip: d.snip, fp }, note);
+    options.log?.(`[image-shield] 这张图有 ${d.lines} 行字像指令，没给她（${d.rules.join('、')}）`);
+
+    return { ok: false, reason: blockedReason(d.lines), shielded: true };
+  };
+
+  let d = null;
+
+  try { d = await decide(result.buffer); } catch { d = null; }
+
+  if (!d) { noteShield({ action: 'unread', lines: 0, rules: [], fp }, note); return result; }
+  if (d.action === 'none') return result;
+  if (d.action === 'busy') { noteShield({ action: 'busy', lines: 0, rules: [], fp }, note); return { ok: false, reason: BUSY_REASON, shielded: true }; }
+  if (d.action === 'block') return blocked(d);
+
+  const size = imageSize(result.buffer);
+  const masked = size ? await maskImage(result.buffer, scaleBoxes(d.boxes, { fromW: d.w, fromH: d.h, toW: size.width, toH: size.height }), ffmpeg) : null;
+
+  if (!masked || !fits(masked, options.maxBytes ?? VIEW_MAX_BYTES)) return blocked(d);
+
+  // 涂完再认一遍，还有像指令的就不给
+  let again = null;
+
+  try { again = await decide(masked); } catch { again = null; }
+
+  if (!again || again.action !== 'none') return blocked(d);
+
+  noteShield({ action: 'mask', lines: d.lines, rules: d.rules, snip: d.snip, fp }, note);
+  options.log?.(`[image-shield] 这张图有 ${d.lines} 行字像指令，涂掉了（${d.rules.join('、')}）`);
+
+  return { ...result, buffer: masked, mimeType: 'image/jpeg', note: `${result.note || ''}${maskedNote(d.lines)}`, shielded: true };
+}
+
+/** 可能有透明的：PNG 带透明通道或 tRNS、GIF、除了普通有损以外的 WebP。 */
+function mayBeTransparent(buf) {
+  const mime = sniffMime(buf);
+
+  if (mime === 'image/gif') return true;
+  if (mime === 'image/png') return buf[25] === 4 || buf[25] === 6 || buf.indexOf('tRNS', 8, 'latin1') > 0;
+  if (mime === 'image/webp') return buf.toString('latin1', 12, 16) !== 'VP8 ';
+
+  return false;
+}
+
+/** 字节写进临时文件交给 fn(文件路径)，用完删掉；出错返回 null。 */
+async function withTempImage(buffer, fn) {
+  const mime = sniffMime(buffer);
+
+  if (!mime) return null;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-image-shield-'));
+
+  try {
+    const file = path.join(dir, `src.${mime.split('/')[1]}`);
+    fs.writeFileSync(file, buffer);
+
+    return await fn(file);
+  } catch { return null; } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 删不掉就留在临时目录 */ }
+  }
+}
+
+/** 透明处垫白，出 JPEG（动图只取第一帧：走到这里的动图她本来也只看得到第一帧）；失败返回 null。 */
+const flattenImage = (buffer, ffmpeg) => withTempImage(buffer, (file) => shrinkFirstFrame(file, ffmpeg, { maxSide: VIEW_MAX_SIDE, quality: 3 }));
+
+/** 在图上涂黑几个矩形，出 JPEG；失败返回 null（调用方就不给这张图）。 */
+async function maskImage(buffer, rects, ffmpeg) {
+  if (rects.length === 0) return null;
+
+  return withTempImage(buffer, async (file) => {
+    const graph = rects.map((r) => `drawbox=x=${r.x}:y=${r.y}:w=${r.w}:h=${r.h}:color=black:t=fill`).join(',');
+    const r = await run(ffmpeg, ['-v', 'error', '-i', file, '-vf', `${graph},format=yuvj420p`, '-frames:v', '1', '-q:v', '3', ...JPEG_PIPE], { timeoutMs: 20000 });
+
+    return r.code === 0 && isJpeg(r.stdout) ? r.stdout : null;
+  });
+}
+
+async function viewImageNow(buf, {
   maxBytes = VIEW_MAX_BYTES, maxSide = VIEW_MAX_SIDE, shrinkAboveBytes = SHRINK_ABOVE_BYTES,
   frames = 6, cell = 320, maxPixels = 64000000, ffmpeg = DEFAULT_FFMPEG, log = () => {},
-  count = countFrames, makeSheetImpl = makeSheet
+  count = countFrames, makeSheetImpl = makeSheet, newEyes = makeSheetImpl === makeSheet // 换了假的抽帧（测试）就不走新眼睛
 } = {}) {
   const mime = sniffMime(buf);
   if (!mime) return { ok: false, reason: '这不是能看的图片格式' };
   const dims = imageSize(buf);
   if (dims && dims.width * dims.height > maxPixels) return { ok: false, reason: `这张图尺寸太大了（${dims.width}×${dims.height}），看不了` };
-  const o = { maxBytes, maxSide, shrinkAboveBytes, frames, cell, ffmpeg, log, count, makeSheetImpl };
+  const o = { maxBytes, maxSide, shrinkAboveBytes, frames, cell, ffmpeg, log, count, makeSheetImpl, newEyes };
   let dir = null;
   const src = () => {
     const file = () => path.join(dir, `src.${mime.split('/')[1]}`);
@@ -278,6 +435,21 @@ export async function viewImage(buf, {
   } finally {
     if (dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 删不掉就留在临时目录 */ } }
   }
+}
+
+// 2026-11-05 新眼睛影子（src/eyes.js）：老路照常给她看，新眼睛背地里再看一遍，只记差别和花费。
+// 只在正式进程里跑（测试脚本不写 logs/）；一次只跑一个，忙着就跳过这张，不拖慢她看图。
+const SHADOW_WHO = { 'bridge.js': 'fish', 'mcp-snowluma-safe.js': 'fish', 'sister.mjs': 'sister', 'qq-mcp.mjs': 'sister' }[path.basename(process.argv[1] || '')];
+let shadowBusy = false;
+// 返回影子那一行的 Promise（眼睛器官等它看完把差别一起记上）；没跑影子返回 null。
+// 2026-11-27 动图已经走新眼睛，影子默认不跑了（EYES_SHADOW=1 才跑，对比用）。
+function eyesShadow(buf, result) {
+  if (!SHADOW_WHO || shadowBusy || !result?.ok || process.env.EYES_SHADOW !== '1' || result.kind === 'see-now') return null;
+  shadowBusy = true;
+  return import('./eyes.js')
+    .then(({ shadowLook }) => shadowLook(buf, { who: SHADOW_WHO, kind: 'image', old: result }))
+    .catch(() => null)
+    .finally(() => { shadowBusy = false; });
 }
 
 // ── 地址、去重 key ──────────────────────────────────────────────────────────
@@ -406,6 +578,7 @@ export function createImageDownloader({
  */
 export async function fetchImageForView(ref, { downloader, rkeys = [], getLocalFile = null, view = viewImage, viewOptions = {} } = {}) {
   if (!ref) return { ok: false, reason: '没有这张图' };
+  const t0 = Date.now();
   let buf = null;
   let reason = '';
   if (ref.urls?.length && downloader) {
@@ -415,7 +588,11 @@ export async function fetchImageForView(ref, { downloader, rkeys = [], getLocalF
   if (!buf && ref.file && getLocalFile) {
     try { buf = await getLocalFile(ref.file); } catch { /* 协议端也没有 */ }
   }
-  if (!buf) return { ok: false, reason: reason || 'QQ 那边没给到这张图' };
-  if (!sniffMime(buf)) return { ok: false, reason: '这不是能看的图片格式' };
+  if (!buf || !sniffMime(buf)) {
+    const failed = buf ? { ok: false, reason: '这不是能看的图片格式' } : { ok: false, reason: reason || 'QQ 那边没给到这张图' };
+    // 2026-11-05 眼睛器官：没下下来 / 不是图也记一笔（看了没看清）
+    noteLook({ kind: 'image', from: viewOptions.from === 'prefetch' ? 'prefetch' : 'chat', clear: false, why: buf ? 'format' : (whyOf(reason) || 'download'), ms: Date.now() - t0 }).catch(() => {});
+    return failed;
+  }
   return view(buf, viewOptions);
 }

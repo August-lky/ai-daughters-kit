@@ -130,7 +130,9 @@ console.log('## qq-bridge 语音系统：路由与开关');
   // 操作者通道不应被 AI 开关挡住（否则默认关闭时你自己也发不了）
   const opSection = bridge.slice(bridge.indexOf("url.pathname === '/api/voice/send' || url.pathname === '/api/send/voice'"), bridge.indexOf("'/api/socialV2/send-voice'"));
   ok(!/if \(!voice\.enabled\)/.test(opSection), '操作者通道不被 voice.enabled 挡住（默认关闭时仍可手动试发）');
-  const agentSection = bridge.slice(bridge.indexOf("url.pathname === '/api/socialV2/send-voice'"), bridge.indexOf("'/api/socialV2/send-sticker'"));
+  // 2026-11-05：send-sticker 的路由后来挪到了 send-voice 前面，按「到 send-sticker 为止」切出来是空的；改成从 send-voice 起取一段
+  const agentStart = bridge.indexOf("url.pathname === '/api/socialV2/send-voice'");
+  const agentSection = agentStart < 0 ? '' : bridge.slice(agentStart, agentStart + 1500);
   ok(/if \(!voice\.enabled\)/.test(agentSection), 'AI 通道受 voice.enabled 挡住');
 }
 
@@ -169,9 +171,11 @@ console.log('## qq-bridge 语音系统：控制台与 preset');
   ok(html.includes('data-v2-tool="sendVoice"'), '控制台有 sendVoice 工具开关');
   ok(html.includes('id="voiceList"') && html.includes('id="voiceSendBtn"'), '控制台有语音库调试面板');
   ok(/api\/voice\/list/.test(html) && /api\/voice\/send/.test(html), '面板调用操作者端点');
-  const preset = read(path.join('dsh', 'agent-presets', 'qq-chat-v2', 'agent.cordis.yml'));
-  ok(preset.includes('qq_send_voice') && preset.includes('qq_list_voices'), 'qq-chat-v2 人设描述语音能力');
-  ok(/语音\*\*默认是关闭的\*\*/.test(preset), '人设说明默认关闭');
+  // 2026-11-05：10-24 人设瘦身后，语音怎么用由工具说明和工具集讲（人设不重复）；默认关闭看示例配置
+  const mcp = read(path.join('src', 'mcp-snowluma-safe.js'));
+  ok(mcp.includes("'qq_send_voice'") && mcp.includes("'qq_list_voices'") && read(path.join('workspace', '工具集.md')).includes('qq_send_voice'), '工具说明和工具集描述了语音能力');
+  const example = JSON.parse(read('config.example.json'));
+  ok(example.socialV2?.voice?.enabled === false, '示例配置里 AI 发语音默认关闭');
   // DSH 0.1.7 起守卫的权威实现只有一份，在 qq-agent-presets bundle 里
   // （dsh/agent-presets/<preset>/qq-tool-restrict.mjs 只是 re-export 壳）。
   ok(read(path.join('plugins', 'qq-agent-presets', 'qq-tool-restrict.mjs')).includes("'mcp__snowluma__'"),

@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { snapshotFromPrompt } from './wake-snapshot-lines.js';
 import {
   bjParts, chatLogFileName, chatLogHeader, chatLogLine, parseChatLogLine, sessionInfo, whoLabel,
 } from './chatlog.js';
@@ -119,8 +120,9 @@ export function extractSessionChat(lines, { sessionKey = '' } = {}) {
     const at = Number(j.time) || 0;
 
     if (j.type === 'user/message') {
-      const snap = /【本次消息快照】\n(\{.*\})/.exec(contentText(j.data?.content));
-      const packet = snap ? parseJson(snap[1]) : null;
+      const body = contentText(j.data?.content);
+      const snap = /【本次消息快照】\n(\{.*\})/.exec(body);
+      const packet = snap ? parseJson(snap[1]) : snapshotFromPrompt(body); // 2026-11-11 一句一行的快照也认（src/wake-snapshot-lines.js）
 
       if (packet) for (const m of [...(packet.messages || []), ...(packet.recent || [])]) addMsg(null, m, at);
 

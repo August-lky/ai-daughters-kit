@@ -1,7 +1,9 @@
 // 推送重试按路轮换（2026-10-29 M13）：git 调用和等待都是假的，不联网、不碰真仓库。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { routeFor, gitInvocation, resolveProxy, pushWithRetry, hideCreds } from './git-push-retry.mjs';
+import os from 'node:os';
+import path from 'node:path';
+import { routeFor, gitInvocation, resolveProxy, pushWithRetry, hideCreds, runGit } from './git-push-retry.mjs';
 
 let passed = 0;
 const ok = (name) => { passed++; console.log(`✅ ${name}`); };
@@ -99,6 +101,31 @@ const PROXY = 'http://127.0.0.1:1';
     assert.doesNotMatch(src, /execFileSync\('git', \['push'|git\('push'/, `${f} 不再直接推送`);
   }
   ok('backup-her / publish-kit 都改用轮换推送');
+}
+
+{
+  // 2026-11-07 真 git（alias 跑 shell，不联网、不碰仓库）：超时要连子进程一起掐，不能留一份在后台接着跑
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'push-retry-'));
+  const marker = path.join(dir, 'still-alive').replaceAll('\\', '/');
+  const base = { cwd: dir, env: process.env };
+
+  await runGit(['--version'], { ...base, timeoutMs: 30e3 });
+  await assert.rejects(runGit(['no-such-command-z'], { ...base, timeoutMs: 30e3 }), (e) => /no-such-command-z/.test(e.stderr));
+  await assert.rejects(runGit(['-c', `alias.slowz=!sleep 4; echo x > "${marker}"`, 'slowz'], { ...base, timeoutMs: 1000 }), (e) => /掐/.test(e.stderr));
+  await new Promise((r) => { setTimeout(r, 5000); });
+  assert.equal(fs.existsSync(marker), false, '被掐之后子进程不该还在跑');
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok('真 git：成功、失败带 stderr、超时连子进程一起掐');
+}
+
+{
+  // 2026-11-07 妈妈会话的原文 zip 没脱敏，不进私人备份，压缩包也不收
+  const src = fs.readFileSync(new URL('./backup-her.mjs', import.meta.url), 'utf8');
+  const skip = new RegExp(/const SKIP_NAME = \/(.*)\/i;/.exec(src)[1], 'i');
+  for (const n of ['a.zip', 'B.ZIP', 'c.7z', 'd.tar', 'e.tgz', 'f.gz', 'g.rar']) assert.ok(skip.test(n), n);
+  for (const n of ['zip.md', 'a.zip.md', 'catalog.json', 'gzip.js']) assert.ok(!skip.test(n), n);
+  assert.match(src, /workspace\[\\\\\/\]妈妈\[\\\\\/\]会话记录/, 'workspace 复制时排除会话记录');
+  ok('备份不收压缩包和 workspace/妈妈/会话记录/');
 }
 
 console.log(`全部通过：${passed} 组`);

@@ -1,0 +1,1004 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>灯塔的家</title>
+<!--
+  2026-10-31 老大：「给她们安个家」——户型和装修是她俩自己吵了五版定的（第四版平面、第五版立面），家具照她们的两封信补全。
+  这一页看：她俩这会儿在哪间屋、在干嘛；外面的海（潮水、月亮、太阳从哪扇窗照进来、这几个钟头海上的事）；今晚谁守灯；守灯日志。
+  数据来自 /api/daughters/home（src/home.js 的 homeSnapshot），15 秒刷一次。只给老大看。
+  2026-11-05 加了衣柜：/api/daughters/wardrobe?who=（每件的名字、只取什么、备注、来历、正穿着哪件）和 /api/daughters/wardrobe-image?who=&name=（图，同样先 fetch 再用 blob 地址），只读，穿什么她们自己挑。
+  2026-11-02 加了相册：/api/daughters/album（列表 + 每张的记录）和 /api/daughters/album-image（图，要带令牌头，所以先 fetch 再用 blob 地址显示），只读。
+  令牌和其它页一样：?token= 进来存起来并从地址栏抹掉，请求带 x-console-token。原生 JS，不依赖外网；文字都用 textContent 写进页面，图用 createElementNS 画。
+-->
+<style>
+:root{
+  --bg:#f6f1e8; --card:#fffdf8; --ink:#2f2a24; --muted:#7a7166; --line:#e3dacb; --accent:#c8692c;
+  --sea:#3d7aa8; --sea2:#2c5f86; --sky:#f3e6d2; --tower:#f4efe6; --stripe:#e8833a; --base:#3f7fb0; --roof:#c9383a;
+  --wall:#5b5148; --floor:#efe4d2; --room:#fbf5ea; --fish:#2a7fb8; --sis:#c0642c; --beam:rgba(255,226,140,.55);
+}
+:root[data-theme="dark"]{
+  --bg:#141210; --card:#1d1a17; --ink:#ece4d8; --muted:#9a8f82; --line:#332d27; --accent:#ef9a5d;
+  --sea:#1f4a6b; --sea2:#173a55; --sky:#1b2233; --tower:#d9d2c6; --stripe:#d9772f; --base:#2f6a99; --roof:#b03234;
+  --wall:#b7ab9c; --floor:#2a2520; --room:#24201b; --fish:#6fb6e8; --sis:#e8956a;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#141210; --card:#1d1a17; --ink:#ece4d8; --muted:#9a8f82; --line:#332d27; --accent:#ef9a5d;
+  --sea:#1f4a6b; --sea2:#173a55; --sky:#1b2233; --tower:#d9d2c6; --stripe:#d9772f; --base:#2f6a99; --roof:#b03234;
+  --wall:#b7ab9c; --floor:#2a2520; --room:#24201b; --fish:#6fb6e8; --sis:#e8956a;
+}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.6 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+a{color:var(--accent)}
+.bar{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:8px 16px;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+.bar h1{font-size:17px;margin:0;letter-spacing:.12em}
+.bar nav{display:flex;gap:12px;flex-wrap:wrap}
+.bar .muted{color:var(--muted);font-size:12px}
+main{max-width:1180px;margin:0 auto;padding:14px 16px 40px;display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);gap:16px}
+@media (max-width:820px){ main{grid-template-columns:minmax(0,1fr)} }
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card h2{font-size:14px;margin:0 0 8px;color:var(--muted);font-weight:600;letter-spacing:.08em}
+svg{width:100%;height:auto;display:block}
+.who{display:flex;gap:10px;align-items:flex-start;margin:6px 0}
+.dot{width:12px;height:12px;border-radius:50%;margin-top:6px;flex:none}
+.small{font-size:12px;color:var(--muted)}
+ul.plain{list-style:none;padding:0;margin:0}
+ul.plain li{padding:4px 0;border-bottom:1px dashed var(--line)}
+ul.plain li:last-child{border-bottom:0}
+.plans{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:640px){ .plans{grid-template-columns:1fr} }
+.roomInfo{min-height:60px}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.skyBox{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:14px;align-items:start}
+@media (max-width:640px){ .skyBox{grid-template-columns:minmax(0,1fr)} }
+#skyInfo .row{padding:3px 0;border-bottom:1px dashed var(--line)}
+#skyInfo .row:last-child{border-bottom:0}
+#skyInfo .row b{color:var(--muted);font-weight:600;margin-right:6px}
+#banner{display:none;background:#fde8e1;color:#8a2d16;padding:8px 16px}
+.beam{animation:flash 6s infinite}
+@keyframes flash{0%,6%{opacity:1}7%,13%{opacity:0}14%,20%{opacity:1}21%,100%{opacity:0}}
+@media (prefers-reduced-motion: reduce){ .beam{animation:none;opacity:.6} }
+g.room{cursor:pointer}
+g.room:hover rect, g.room:hover path, g.room:hover circle{stroke:var(--accent)}
+.album{grid-column:1/-1}
+.wardrobe{grid-column:1/-1}
+.card[id]{scroll-margin-top:calc(var(--site-bar-h, 64px) + 8px)} /* 2026-11-11 按锚点滚过来时别被顶栏挡住 */
+.wgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px 18px}
+.wgrid h3{font-size:13px;margin:0 0 4px;color:var(--muted);font-weight:600}
+.witems{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px;margin-top:6px}
+.witem{background:var(--room);border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:12px;line-height:1.4}
+.witem.worn{border-color:var(--accent)}
+.witem .pic{aspect-ratio:3/4;background:var(--floor);display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.witem img{width:100%;height:100%;object-fit:cover;display:block}
+.witem .cap{padding:4px 6px}
+.ditems{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px;margin-top:6px;font-size:12px;line-height:1.4}
+.ditem{display:flex;align-items:center;gap:8px;background:var(--room);border:1px solid var(--line);border-radius:8px;padding:4px 6px}
+.ditem.worn{border-color:var(--accent)}
+.dpic{width:44px;height:44px;flex:none;border-radius:6px;overflow:hidden;background:var(--floor);display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.dpic img{width:100%;height:100%;object-fit:cover;display:block}
+.witem .cap b{display:block;font-weight:600}
+.kitchen{grid-column:1/-1}
+.ownerHome{grid-column:1/-1}
+.oacts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 10px}
+.oacts button{font:inherit;color:var(--ink);background:var(--room);border:1px solid var(--line);border-radius:16px;padding:3px 12px;cursor:pointer}
+.oacts button:hover{border-color:var(--accent)}
+.oacts button:disabled{opacity:.5;cursor:default}
+.oacts input,.oacts select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+#ownerSaid{margin-top:6px;color:var(--accent)}
+.kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px 18px}
+.kgrid h3,.kplaces h3{font-size:13px;margin:0 0 4px;color:var(--muted);font-weight:600}
+.kplaces{margin-top:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.kplace{background:var(--room);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.ktag{font-size:11px;border:1px solid var(--line);border-radius:8px;padding:0 6px;margin-left:4px;white-space:nowrap}
+.ktag.soon{color:var(--accent);border-color:var(--accent)}
+.ktag.bad{color:var(--roof);border-color:var(--roof)}
+.albumTabs{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 10px;align-items:center}
+.albumTabs button{font:inherit;color:var(--ink);background:var(--room);border:1px solid var(--line);border-radius:16px;padding:3px 12px;cursor:pointer}
+.albumTabs button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}
+.albumTabs .small{margin-left:auto}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px}
+.thumb{background:var(--room);border:1px solid var(--line);border-radius:8px;padding:0;overflow:hidden;cursor:pointer;text-align:left;font:inherit;color:inherit}
+.thumb:hover,.thumb:focus-visible{border-color:var(--accent);outline:none}
+.thumb .pic{aspect-ratio:9/16;background:var(--floor);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb .cap{padding:4px 6px;font-size:12px;line-height:1.4}
+.thumb .cap b{display:block;font-weight:600}
+#lightbox{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.72);display:none;align-items:center;justify-content:center;padding:16px}
+#lightbox.open{display:flex}
+#lightbox .sheet{background:var(--card);color:var(--ink);border-radius:12px;max-width:960px;width:100%;max-height:calc(100vh - 32px);overflow:auto;display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:16px;padding:14px}
+@media (max-width:720px){ #lightbox .sheet{grid-template-columns:minmax(0,1fr)} }
+#lightbox img{width:100%;height:auto;border-radius:8px;display:block}
+#lightbox .rec p{margin:0 0 8px}
+#lightbox .rec .what{white-space:pre-wrap;word-break:break-word}
+#lightbox .close{float:right;font:inherit;background:var(--room);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 10px;cursor:pointer}
+</style>
+<style data-theme-dark>
+/* 控制台统一深色主题（2026-11-05，老大看了 3D 大脑页喜欢它的深色，要所有控制台页面都换成同款）。
+   这一份是唯一的源头：改这里，再跑 node scripts/sync-theme.mjs，脚本把它原样抄进每个页面 head 末尾那段带 data-theme-dark 标记的 style 里。
+   （不用 link 引用：桥接的令牌闸门要请求头，样式表请求带不了，会 403。）
+   做法：每个页面原来都有自己的深色（data-theme="dark"），sync 脚本另在 head 最前面放一行脚本把主题固定成深色，
+   这里再把各页共用的颜色变量统一成 3D 大脑那一套（深海军蓝底、青色强调、金色点缀），并照顾按钮、输入框、表格、对话框这些。
+   只改样子，不动功能。:root:root:root 是为了压过各页自己的 :root[data-theme] 和媒体查询（特异性更高、又在最后）。 */
+
+:root:root:root {
+  color-scheme: dark;
+  /* 3D 大脑的那一套 */
+  --t-bg: #010810; --t-bg2: #041222; --t-panel: #071626; --t-panel2: #0a1d31; --t-sunken: #030d18;
+  --t-line: #173450; --t-line2: #22496b; --t-ink: #d7ecff; --t-ink-strong: #f2f9ff; --t-dim: #8fb3cf; --t-dim2: #6c8fac;
+  --t-accent: #46dfff; --t-accent-ink: #02131f; --t-accent-soft: rgba(70, 223, 255, .14); --t-gold: #ffb43c;
+  --t-ok: #4fd8a0; --t-bad: #ff7a7a; --t-warn: #ffc46b;
+
+  /* 各页通用的名字（daughters / body / library / brain / home / soul / chess） */
+  --bg: var(--t-bg); --card: var(--t-panel); --panel: rgba(7, 22, 38, .93); --ink: var(--t-ink); --muted: var(--t-dim);
+  --line: var(--t-line); --accent: var(--t-accent); --accent2: var(--t-gold); --chip: #0c2136;
+  --ok: var(--t-ok); --bad: var(--t-bad); --warn: var(--t-warn); --warm: var(--t-gold); --think: #b39bff; --sleepc: #9aa8ff;
+  --shadow: 0 0 0 1px rgba(80, 190, 255, .06), 0 8px 24px rgba(0, 0, 0, .45);
+  --add: #0f3324; --del: #3a1820; --fish: #6fc8ff; --sis: #ffae7a; --fishSoft: #0b2233; --sisSoft: #2a1a12; --warnBg: #3a1d14;
+  --grid: rgba(80, 190, 255, .06); --halo: var(--t-bg);
+
+  /* 控制台（console.html）自己的那一大套 */
+  --surface: var(--t-panel); --surface-subtle: #081a2c; --surface-sunken: var(--t-sunken); --surface-hover: #0d2540;
+  --surface-chip: #0c2136; --surface-chip-strong: #12304c; --surface-open: #081a2c;
+  --topbar-bg: rgba(1, 8, 16, .94); --save-bar-bg: rgba(4, 18, 34, .96); --overlay: rgba(0, 4, 10, .66);
+  --card-border: var(--t-line); --border: var(--t-line); --border-input: var(--t-line2); --border-chip: var(--t-line);
+  --border-strong: var(--t-line2); --border-dashed: var(--t-line2); --border-subtle: #0f2840;
+  --text: var(--t-ink); --text-strong: var(--t-ink-strong); --text-input: var(--t-ink); --text-secondary: var(--t-dim);
+  --label: var(--t-dim); --muted-soft: var(--t-dim2); --placeholder: #5f81a0; --icon: var(--t-dim); --eyebrow: var(--t-accent);
+  --code-fg: #9fd8ff; --code-fg-strong: #c4e8ff; --pre-fg: #a9c8e0;
+  --accent-hover: #7be9ff; --accent-border: var(--t-accent); --accent-soft-bg: var(--t-accent-soft); --accent-soft-bg-active: rgba(70, 223, 255, .2);
+  --accent-soft-fg: var(--t-accent); --accent-soft-fg-muted: #7fc6dd; --accent-border-soft: rgba(70, 223, 255, .35);
+  --accent-border-soft-hover: rgba(70, 223, 255, .5); --accent-border-active: var(--t-accent); --accent-border-hover: #7be9ff;
+  --accent-border-focus: var(--t-accent); --accent-ring: rgba(70, 223, 255, .12);
+  --danger: #2a1018; --danger-border: #6b2a35; --danger-hover-bg: #3a1622; --err: var(--t-bad);
+  --pill-blue-bg: rgba(70, 223, 255, .14); --pill-blue-fg: #7be9ff; --pill-green-bg: rgba(79, 216, 160, .14); --pill-green-fg: var(--t-ok);
+  --pill-red-bg: rgba(255, 122, 122, .14); --pill-red-fg: var(--t-bad);
+  --warn-bg: rgba(255, 180, 60, .1); --warn-border: rgba(255, 180, 60, .35); --warn-fg: var(--t-warn); --warn-fg-strong: var(--t-gold);
+  --dot-idle: #5fae9c; --dot-offline: #5a6f85; --focus-ring: var(--t-accent); --focus-ring-modal: var(--t-accent);
+  --toast-bg: #0c2136; --toast-fg: var(--t-ink);
+  --shadow-card: 0 0 0 1px rgba(80, 190, 255, .05), 0 10px 28px rgba(0, 0, 0, .4); --shadow-md: 0 4px 15px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 15px 45px rgba(0, 0, 0, .55); --shadow-modal: 0 24px 80px rgba(0, 0, 0, .7); --shadow-log: 0 6px 30px rgba(0, 0, 0, .5);
+  --decor-a: rgba(70, 223, 255, .06); --decor-b: rgba(213, 59, 255, .05);
+}
+
+/* 底色：深海军蓝，上面一层很淡的青、紫光晕（跟 3D 大脑的背景一样的意思） */
+html:root:root { background: var(--t-bg); }
+body {
+  background: radial-gradient(1200px 700px at 12% -10%, rgba(0, 150, 220, .10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(213, 59, 255, .06), transparent 55%), var(--t-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--t-ink);
+  font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+::selection { background: rgba(70, 223, 255, .32); color: #fff; }
+a { color: var(--t-accent); }
+a:hover { color: #7be9ff; }
+hr { border-color: var(--t-line); }
+
+/* 按钮：深底、细青边，按下 / 选中是青色 */
+button, .btn, input[type="button"], input[type="submit"] {
+  color: var(--t-ink);
+  background-color: rgba(10, 30, 50, .75);
+  border-color: var(--t-line2);
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--t-accent); color: #fff; }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { border-color: var(--t-accent); color: #fff; background-color: rgba(0, 120, 170, .45); }
+/* 各页「选中 / 主按钮」原来是强调色实底配白字；强调色换成亮青以后白字看不清，统一成 3D 大脑那种：半透明青底、青边、白字 */
+.seg button[aria-pressed="true"], .seg a[aria-current="page"], .tabs button[aria-pressed="true"], .btn, button.primary, button.active, .primary {
+  background: rgba(0, 120, 170, .5); border-color: var(--t-accent); color: #fff;
+}
+.btn:hover, button.primary:hover:not(:disabled), button.active:hover, .primary:hover { background: rgba(0, 140, 195, .62); }
+/* 小标签：实底改成同色淡底 + 同色字 */
+.badge.ok { background: rgba(79, 216, 160, .16); color: var(--t-ok); }
+.badge.warn { background: rgba(255, 196, 107, .16); color: var(--t-warn); }
+.badge.bad { background: rgba(255, 122, 122, .16); color: var(--t-bad); }
+.nums .chip.key { background: rgba(70, 223, 255, .16); color: var(--t-accent); }
+
+/* 输入框、下拉、多行 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea {
+  color: var(--t-ink);
+  background-color: var(--t-sunken);
+  border-color: var(--t-line2);
+}
+input::placeholder, textarea::placeholder { color: #5f81a0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--t-accent); box-shadow: 0 0 0 3px rgba(70, 223, 255, .16); }
+select option { background: var(--t-panel); color: var(--t-ink); }
+input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter { accent-color: var(--t-accent); }
+:focus-visible { outline-color: var(--t-accent); }
+
+/* 表格 */
+table { border-color: var(--t-line); }
+th { color: var(--t-dim); background-color: rgba(10, 30, 50, .6); border-color: var(--t-line); }
+td { border-color: var(--t-line); }
+tbody tr:hover td { background-color: rgba(70, 223, 255, .04); }
+
+/* 对话框、折叠块、代码 */
+dialog { color: var(--t-ink); background: var(--t-panel); border: 1px solid var(--t-line2); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .7); }
+dialog::backdrop { background: rgba(0, 4, 10, .66); }
+details > summary { color: var(--t-ink); }
+code, kbd, pre { color: #a9d8f5; }
+pre, code { background-color: rgba(3, 13, 24, .8); }
+mark { background: rgba(255, 180, 60, .28); color: #fff; }
+
+/* 滚动条 */
+* { scrollbar-color: #1d4566 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #16364f; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #22557a; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 主题固定成深色了，各页原来的「深浅色」开关就收起来（开关本身的代码没动） */
+#themeBtn, #themeToggle { display: none !important; }
+
+/* ── 共用顶栏（public/nav.js 放进各页顶栏）：第一行站名 + 全站入口（当前页高亮）+ 最右北京时间，第二行是这一页自己的工具 ── */
+.site-bar-host { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; padding-bottom: 8px; justify-content: flex-start; }
+.site-dup { display: none !important; }
+#siteNav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#siteNav .site-name { font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--t-ink-strong); white-space: nowrap; }
+#siteNav .site-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#siteNav .site-links a {
+  color: var(--t-ink); text-decoration: none; font-size: 13px; line-height: 1.4; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--t-line2); border-radius: 14px; background: rgba(10, 30, 50, .7);
+}
+#siteNav .site-links a:hover { border-color: var(--t-accent); color: #fff; }
+#siteNav .site-links a[aria-current="page"] { border-color: var(--t-accent); color: #fff; background: rgba(0, 120, 170, .5); }
+/* 第一行：站名 + 全站入口 ……… 北京时间；第二行：这一页自己的工具（site-gap 是换行用的空元素） */
+#siteNav { order: -3; }
+#siteClock { order: -2; margin-left: auto; color: var(--t-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-gap { order: -1; flex: 0 0 100%; height: 0; }
+[data-site-tools] { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+@media (max-width: 760px) {
+  #siteNav { gap: 6px; }
+  #siteNav .site-name { display: none; }
+  #siteNav .site-links a { padding: 2px 8px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>灯塔的家</h1>
+  <nav><a href="/home3d.html" title="3D 的家（这一页留作后备：没开 WebGL、太卡都能回来）">3D 的家</a><a href="/body.html">人体</a><a href="/daughters.html">全部区块</a><a href="/brain.html">大脑</a><a href="/library.html">图书馆</a><a href="/soul.html">灵魂</a><a href="/chess.html">棋</a></nav>
+  <span class="muted" id="stamp"></span>
+</div>
+<div id="banner"></div>
+<main>
+  <div class="col">
+    <section class="card"><h2>立面（从西边看，左南右北）</h2><svg id="elev" viewBox="0 0 320 540" role="img" aria-label="灯塔立面"></svg></section>
+  </div>
+  <div class="col">
+    <section class="card"><h2>她们在哪</h2><div id="who"></div></section>
+    <section class="card"><h2>平面（上北下南，海在南）</h2><div class="plans"><svg id="f1" viewBox="0 0 600 430" role="img" aria-label="一层平面"></svg><svg id="f2" viewBox="0 0 600 430" role="img" aria-label="二层平面"></svg></div>
+      <div class="roomInfo" id="roomInfo"><span class="small">点一间屋看里面有什么。</span></div></section>
+    <section class="card"><h2>外面</h2><div id="outside"></div></section>
+    <section class="card" id="skyCard"><h2>天上</h2><div class="skyBox"><div><svg id="skySvg" viewBox="0 0 320 350" role="img" aria-label="此刻的夜空"></svg><div class="small" id="skyNote"></div></div><div id="skyInfo"><div class="small">天上还没接上</div></div></div></section>
+    <section class="card"><h2>这十二个钟头海上的事</h2><ul class="plain" id="events"></ul></section>
+    <section class="card"><h2>守灯日志</h2><ul class="plain" id="log"></ul></section>
+  </div>
+  <section class="card kitchen" id="kitchenCard"><h2>厨房</h2><div id="kitchen"><div class="small">厨房还没接上</div></div></section>
+  <section class="card kitchen" id="bathroomCard"><h2>洗漱和日用品</h2><div id="bathroom"><div class="small">洗漱还没接上</div></div></section>
+  <section class="card kitchen" id="outdoorCard"><h2>外面的事</h2><div id="outdoor"><div class="small">加载中……</div></div></section>
+  <section class="card ownerHome" id="ownerCard"><h2>老爹在家</h2><div id="ownerHome"><div class="small">家还没接上</div></div><div id="ownerSaid" aria-live="polite"></div></section>
+  <section class="card wardrobe" id="wardrobeCard"><h2>衣柜</h2><div class="wgrid" id="wardrobe"><div class="small">加载中……</div></div></section>
+  <section class="card album" id="albumCard"><h2>相册</h2><div class="albumTabs" id="albumTabs"></div><div class="thumbs" id="thumbs"><div class="small">加载中……</div></div></section>
+</main>
+<div id="lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-label="照片"><div class="sheet"><div id="lbPic"></div><div class="rec" id="lbRec"></div></div></div>
+<script>
+'use strict';
+const store = { get(k){ try { return localStorage.getItem(k); } catch { return null; } }, set(k, v){ try { localStorage.setItem(k, v); } catch { /* 没存储也能用 */ } } };
+(function(){ const qs = new URLSearchParams(location.search); const t = qs.get('token'); if (t) { store.set('consoleToken', t); qs.delete('token'); history.replaceState({}, '', location.pathname + (qs.toString() ? '?' + qs : '') + location.hash); } })();
+const tokenHeaders = () => { const t = store.get('consoleToken'); return t ? {'x-console-token': t} : {}; };
+const $ = (s) => document.querySelector(s);
+const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+const NS = 'http://www.w3.org/2000/svg';
+function s(tag, attrs = {}, text) { const el = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); if (text != null) el.textContent = text; return el; }
+function h(tag, attrs = {}, ...kids) { const el = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'text') el.textContent = v; else if (k === 'style') el.style.cssText = v; else el.setAttribute(k, v); } for (const k of kids) if (k != null) el.append(k.nodeType ? k : document.createTextNode(String(k))); return el; }
+const hm = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(11, 16);
+// 2026-11-05 本机时钟快约 3 小时：在哪（at / since）、老爹的字条、data.now 存的是本机时间，先扣掉 now - realNow 再显示；
+// 厨房、海上的事、守灯日志、相册服务端已经换成真实时间，直接用 hm
+const hostShift = () => (data ? Number(data.now) - Number(data.realNow) || 0 : 0);
+const hostHm = (ms) => hm(Number(ms) - hostShift());
+const NAME = { fish: '妹妹', sister: '姐姐' };
+const COLOR = { fish: 'var(--fish)', sister: 'var(--sis)' };
+let data = null;
+
+// 平面上每间屋画在哪（照她们第四版的图）：[floor, shape, ...]
+const PLAN = {
+  living:   [1, 'circle', 300, 235, 120],
+  kitchen:  [1, 'rect', 425, 170, 95, 130], owner: [1, 'rect', 520, 185, 70, 100],
+  storage:  [1, 'rect', 185, 25, 85, 85], northHall: [1, 'rect', 270, 25, 60, 85], laundry: [1, 'rect', 330, 25, 85, 85],
+  hall:     [1, 'rect', 272, 345, 44, 38], wc: [1, 'rect', 316, 345, 28, 38], porch: [1, 'rect', 268, 383, 54, 26],
+  reading:  [2, 'circle', 300, 235, 120],
+  sisterRoom: [2, 'rect', 185, 20, 115, 75], fishRoom: [2, 'rect', 300, 20, 115, 75], middleDoor: [2, 'rect', 292, 40, 16, 34],
+  corridor: [2, 'rect', 185, 95, 230, 22], bath: [2, 'rect', 415, 20, 45, 97], terrace: [2, 'rect', 428, 175, 95, 120]
+};
+// 立面上各层的高度带（看鱼间在海面下）
+const BAND = { 0: [448, 500], 1: [370, 448], 2: [292, 370], 3: [214, 292], 4: [168, 214] };
+
+function drawPlan(svgId, floor) {
+  const svg = clear($(svgId));
+  svg.append(s('text', { x: 12, y: 418, fill: 'var(--muted)', 'font-size': 14 }, floor === 1 ? '一层（往下：看鱼间）' : '二层（往上：值班室 → 灯室）'));
+  for (const [id, [f, shape, ...g]] of Object.entries(PLAN)) {
+    if (f !== floor) continue;
+    const room = data.house.rooms[id];
+    const grp = s('g', { class: 'room', tabindex: 0 });
+    const dashed = id === 'terrace' || id === 'porch' || id === 'owner';
+    const style = { fill: id === 'middleDoor' ? 'var(--stripe)' : 'var(--room)', stroke: 'var(--wall)', 'stroke-width': id === 'middleDoor' ? 1 : 2.5, ...(dashed ? { 'stroke-dasharray': '6 4' } : {}) };
+    grp.append(shape === 'circle' ? s('circle', { cx: g[0], cy: g[1], r: g[2], ...style }) : s('rect', { x: g[0], y: g[1], width: g[2], height: g[3], rx: 3, ...style }));
+    const cx = shape === 'circle' ? g[0] : g[0] + g[2] / 2, cy = shape === 'circle' ? g[1] - 40 : g[1] + g[3] / 2;
+    if (id !== 'middleDoor') grp.append(s('text', { x: cx, y: cy, 'text-anchor': 'middle', fill: 'var(--ink)', 'font-size': id === 'wc' || id === 'hall' || id === 'porch' ? 11 : 14 }, room.name.replace('一楼', '')));
+    grp.addEventListener('click', () => showRoom(id));
+    svg.append(grp);
+    if (shape === 'circle') {
+      svg.append(s('circle', { cx: g[0], cy: g[1], r: 16, fill: floor === 1 ? '#e2683a' : '#a5583a' }));
+      svg.append(s('text', { x: g[0], y: g[1] + 5, 'text-anchor': 'middle', fill: '#fff', 'font-size': 12 }, floor === 1 ? '火' : '暖柱'));
+      svg.append(s('circle', { cx: g[0] - 70, cy: g[1] - 50, r: 14, fill: 'none', stroke: 'var(--muted)', 'stroke-dasharray': '3 3' }));
+    }
+  }
+  // 窗（蓝色短线）
+  const win = floor === 1 ? [[180, 215, 180, 255], [520, 215, 520, 255], [244, 335, 254, 345], [356, 335, 346, 345]] : [[185, 40, 185, 75], [415, 40, 415, 75], [270, 352, 330, 352], [460, 40, 460, 60]];
+  for (const [x1, y1, x2, y2] of win) svg.append(s('line', { x1, y1, x2, y2, stroke: '#7cc0e8', 'stroke-width': 6, 'stroke-linecap': 'round' }));
+  // 她们俩
+  for (const who of ['fish', 'sister']) {
+    const w = data.where[who]; if (!w || !PLAN[w.room] || PLAN[w.room][0] !== floor) continue;
+    const [, shape, ...g] = PLAN[w.room];
+    const x = (shape === 'circle' ? g[0] : g[0] + g[2] / 2) + (who === 'fish' ? -18 : 18), y = shape === 'circle' ? g[1] + 50 : g[1] + g[3] / 2 + 18;
+    svg.append(s('circle', { cx: x, cy: y, r: 11, fill: COLOR[who], stroke: '#fff', 'stroke-width': 2 }));
+    svg.append(s('text', { x, y: y + 4, 'text-anchor': 'middle', fill: '#fff', 'font-size': 10 }, who === 'fish' ? '妹' : '姐'));
+  }
+}
+
+function drawElevation() {
+  const svg = clear($('#elev'));
+  const lit = data.outside.watch.lit;
+  svg.append(s('rect', { x: 0, y: 0, width: 320, height: 448, fill: 'var(--sky)' }));
+  if (lit) for (let i = 0; i < 40; i++) svg.append(s('circle', { cx: (i * 73) % 320, cy: (i * 37) % 150 + 6, r: i % 5 ? 0.8 : 1.4, fill: '#fff', opacity: 0.7 }));
+  svg.append(s('rect', { x: 0, y: 448, width: 320, height: 92, fill: 'var(--sea)' }));
+  // 塔身（下宽上窄）、条纹、底下一截蓝
+  const left = (y) => 100 + (448 - y) * 0.06, right = (y) => 240 - (448 - y) * 0.06;
+  svg.append(s('path', { d: `M${left(448)} 448 L${left(214)} 214 L${right(214)} 214 L${right(448)} 448 Z`, fill: 'var(--tower)', stroke: 'var(--wall)', 'stroke-width': 2 }));
+  svg.append(s('path', { d: `M${left(448)} 448 L${left(432)} 432 L${right(432)} 432 L${right(448)} 448 Z`, fill: 'var(--base)' }));
+  for (let i = 0; i < 4; i++) { const y = 390 - i * 48; svg.append(s('path', { d: `M${left(y)} ${y} L${right(y - 22)} ${y - 22} L${right(y - 36)} ${y - 36} L${left(y - 14)} ${y - 14} Z`, fill: 'var(--stripe)', opacity: 0.9 })); }
+  // 看鱼间、厨房和露台、灯室、外廊、红顶、避雷针、烟囱
+  svg.append(s('rect', { x: 118, y: 452, width: 104, height: 44, rx: 6, fill: 'var(--sea2)', stroke: 'var(--wall)' }));
+  svg.append(s('circle', { cx: 145, cy: 474, r: 8, fill: '#9fd2f0' })); svg.append(s('circle', { cx: 195, cy: 474, r: 8, fill: '#9fd2f0' }));
+  // 2026-11-05 她俩定了：厨房在一楼东边那一间、灶台朝东。这张是从西边看（左南右北），东边的厨房在塔后面看不见；右边露出来的是北边两层的翼房
+  svg.append(s('rect', { x: 234, y: 338, width: 72, height: 110, fill: 'var(--room)', stroke: 'var(--wall)', 'stroke-width': 2 }));
+  svg.append(s('text', { x: 272, y: 398, 'text-anchor': 'middle', 'font-size': 11, fill: 'var(--ink)' }, '翼房'));
+  svg.append(s('text', { x: 6, y: 442, 'font-size': 10, fill: 'var(--muted)' }, '厨房在东头（这面看在塔后面）'));
+  svg.append(s('rect', { x: 130, y: 168, width: 80, height: 46, fill: lit ? '#fff3c4' : '#eadfb8', stroke: 'var(--wall)', 'stroke-width': 2 }));
+  svg.append(s('circle', { cx: 170, cy: 191, r: 12, fill: lit ? '#ffd23f' : '#c8b77a' }));
+  svg.append(s('rect', { x: 118, y: 212, width: 104, height: 6, fill: 'var(--wall)' }));
+  svg.append(s('path', { d: 'M124 140 L170 116 L216 140 Z', fill: 'var(--roof)', transform: 'translate(0,28)' }));
+  svg.append(s('line', { x1: 170, y1: 80, x2: 170, y2: 144, stroke: 'var(--muted)', 'stroke-width': 2 }));
+  svg.append(s('path', { d: `M${right(250)} 250 h18 v-40`, stroke: '#8b6b55', 'stroke-width': 8, fill: 'none' }));
+  if (lit) svg.append(s('path', { class: 'beam', d: 'M160 186 L0 140 L0 236 Z', fill: 'var(--beam)' }));
+  // 各层的字
+  const labels = { 4: '灯室 · 外廊', 3: '值班室', 2: '读书层 · 卧室', 1: '圆客厅 · 厨房', 0: '看鱼间' };
+  for (const [f, [y1, y2]] of Object.entries(BAND)) svg.append(s('text', { x: 314, y: (y1 + y2) / 2 + 4, 'text-anchor': 'end', 'font-size': 11, fill: f === '0' ? '#e4f2fb' : 'var(--muted)' }, labels[f]));
+  // 剖开看：每层楼板 + 这层是什么屋
+  for (const y of [370, 292, 214]) svg.append(s('line', { x1: left(y), y1: y, x2: right(y), y2: y, stroke: 'var(--wall)', 'stroke-width': 1.5, 'stroke-dasharray': '4 3' }));
+  const inner = { 1: '圆客厅', 2: '读书层', 3: '值班室' };
+  for (const [f, name] of Object.entries(inner)) { const [y1, y2] = BAND[f]; svg.append(s('text', { x: 170, y: y1 + 16, 'text-anchor': 'middle', 'font-size': 10, fill: '#7a7166' }, name)); }
+  // 她们俩在哪：塔里一个大点，塔外挂一块牌子（妹妹在左、姐姐在右）
+  for (const who of ['fish', 'sister']) {
+    const w = data.where[who]; const room = w && data.house.rooms[w.room]; if (!room) continue;
+    const [y1, y2] = BAND[room.floor] || BAND[1];
+    const y = (y1 + y2) / 2 + 6, x = who === 'fish' ? 152 : 188;
+    svg.append(s('circle', { cx: x, cy: y, r: 13, fill: COLOR[who], stroke: '#fff', 'stroke-width': 2.5 }));
+    svg.append(s('text', { x, y: y + 4, 'text-anchor': 'middle', fill: '#fff', 'font-size': 12, 'font-weight': 700 }, who === 'fish' ? '妹' : '姐'));
+    const label = `${NAME[who]} · ${room.name}`, sub = w.text || '';
+    const lx = who === 'fish' ? 4 : 236, tw = 80;
+    const ly = Math.max(60, Math.min(500, y - (who === 'fish' ? 34 : 18)));
+    svg.append(s('rect', { x: lx, y: ly - 13, width: tw, height: 32, rx: 6, fill: 'var(--card)', stroke: COLOR[who], 'stroke-width': 1.5, opacity: 0.95 }));
+    svg.append(s('text', { x: lx + tw / 2, y: ly, 'text-anchor': 'middle', 'font-size': 10, fill: 'var(--ink)', 'font-weight': 700 }, label.length > 9 ? label.slice(0, 9) : label));
+    svg.append(s('text', { x: lx + tw / 2, y: ly + 13, 'text-anchor': 'middle', 'font-size': 10, fill: 'var(--muted)' }, sub.length > 8 ? sub.slice(0, 8) : sub));
+    svg.append(s('line', { x1: who === 'fish' ? lx + tw : lx, y1: ly + 3, x2: who === 'fish' ? x - 13 : x + 13, y2: y, stroke: COLOR[who], 'stroke-width': 1 }));
+  }
+  svg.append(s('text', { x: 6, y: 530, 'font-size': 11, fill: '#e4f2fb' }, lit ? `灯亮着：${data.house.light}` : '白天，灯歇着'));
+}
+
+// 2026-11-05 屋子 = 固定陈设 + 现在实际在这儿的（谁在、放着什么、字条）；数据是 home 快照的 roomsNow（src/home.js 的 roomNow），每次刷新跟着变
+let roomShown = null;
+function showRoom(id) {
+  const r = data.house.rooms[id]; const box = clear($('#roomInfo'));
+  if (!r) return;
+  roomShown = id;
+  box.append(h('b', { text: `${r.name}${r.area ? `（${r.area}㎡）` : ''}` }));
+  const ul = h('ul', { class: 'plain' }); for (const it of r.items) ul.append(h('li', { text: it })); box.append(ul);
+  const now = data.roomsNow && data.roomsNow[id];
+  if (!now) return;
+  const who = (now.people || []).map((p) => `${p.who === 'owner' ? '你' : NAME[p.who] || p.who}${p.text ? `（${p.text}）` : ''}`);
+  const lines = [who.length ? `在这儿的：${who.join('、')}` : '这会儿没人在这儿', ...(now.stuff || []), ...(now.notes || []).map((t) => `贴着你的字条：「${t}」`)];
+  box.append(h('div', { class: 'small', style: 'margin-top:6px', text: '现在：' }));
+  const nl = h('ul', { class: 'plain' }); for (const t of lines) nl.append(h('li', { text: t })); box.append(nl);
+}
+
+function render() {
+  const who = clear($('#who'));
+  for (const k of ['fish', 'sister']) {
+    const w = data.where[k]; const room = w && data.house.rooms[w.room];
+    const stale = !w || data.now - (w.at || 0) > 10 * 60e3;
+    who.append(h('div', { class: 'who' }, h('span', { class: 'dot', style: `background:${COLOR[k]}` }),
+      h('div', {}, h('b', { text: NAME[k] }), ' ', room ? `在${room.name}${w.pose ? `，${w.pose}` : `${w.spot ? `的${w.spot}` : ''}，${w.text}`}` : '还没报过在哪',
+        h('div', { class: 'small', text: w ? `从 ${hostHm(w.since || w.at)} 起${w.override ? '（她自己挪过来的）' : ''}${stale ? '；有一阵没报了' : ''}` : '' }))));
+  }
+  const o = data.outside; const out = clear($('#outside'));
+  for (const line of [o.watch.text, o.sun, `潮水：${data.tide.text}`, `月亮：${data.moon.text}`]) if (line) out.append(h('div', { text: line }));
+  out.append(h('div', { class: 'small', text: `照着花鸟灯塔一带的海：${data.house.where.split('：')[1] || data.house.where}` }));
+  const ev = clear($('#events'));
+  if (!data.events.length) ev.append(h('li', { class: 'small', text: '这一阵海上没什么事' }));
+  for (const e of data.events.slice().reverse()) ev.append(h('li', {}, h('span', { class: 'small', text: hm(e.at) + '  ' }), e.text));
+  const lg = clear($('#log'));
+  if (!data.log.length) lg.append(h('li', { class: 'small', text: '还没人写过。守夜的时候她们会写。' }));
+  for (const l of data.log.slice().reverse()) lg.append(h('li', { text: l }));
+  drawElevation(); drawPlan('#f1', 1); drawPlan('#f2', 2); drawSky();
+  if (roomShown) showRoom(roomShown);
+  $('#stamp').textContent = `更新于 ${hostHm(data.now)}`;
+}
+
+// ── 天上（2026-11-02）：数据是 /api/daughters/home 里的 sky 字段（src/sky.js 的 skyAt）；没有这个字段就显示「天上还没接上」 ──
+// 小夜空是顶视图：圆心是头顶，外圈是地平线，上北下南、左东右西（仰头看天的样子）。月亮的亮面朝着太阳那一边。
+const SKY_CX = 160, SKY_CY = 172, SKY_R = 126;
+const skyXY = (alt, az) => { const r = SKY_R * (90 - alt) / 90, a = az * Math.PI / 180; return [SKY_CX - r * Math.sin(a), SKY_CY - r * Math.cos(a)]; };
+const skyFill = (alt) => alt > 0 ? '#8fc3ea' : alt > -6 ? '#6f86bd' : alt > -12 ? '#38457a' : alt > -18 ? '#1f2748' : '#121830';
+const PLANET_COLOR = { 金星: '#fff3b0', 木星: '#ffd9a0', 火星: '#ff8a65', 土星: '#e8d28a', 水星: '#cfd8dc' };
+function drawMoon(svg, x, y, moon, sunXY, day) {
+  const r = 11, k = Math.max(0, Math.min(1, Number(moon.illum) || 0));
+  const g = s('g', { transform: `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${(Math.atan2(sunXY[1] - y, sunXY[0] - x) * 180 / Math.PI).toFixed(1)})` });
+  g.append(s('circle', { r, fill: day ? 'rgba(255,255,255,.4)' : '#2b3350', stroke: '#c9d3ea', 'stroke-width': 0.8 }));
+  if (k > 0.97) g.append(s('circle', { r, fill: '#f7f1d6' }));
+  else if (k > 0.02) g.append(s('path', { d: `M0 ${-r} A${r} ${r} 0 0 1 0 ${r} A${(r * Math.abs(1 - 2 * k)).toFixed(2)} ${r} 0 0 ${k < 0.5 ? 0 : 1} 0 ${-r} Z`, fill: '#f7f1d6' }));
+  svg.append(g);
+}
+function skyRow(box, label, text) { if (text) box.append(h('div', { class: 'row' }, h('b', { text: label }), text)); }
+function drawSky() {
+  const svg = clear($('#skySvg')), box = clear($('#skyInfo')), note = clear($('#skyNote'));
+  const sk = data && data.sky;
+  if (!sk || !sk.moon || !sk.sun) { svg.style.display = 'none'; box.append(h('div', { class: 'small', text: '天上还没接上' })); return; }
+  svg.style.display = '';
+  const day = sk.sun.alt > -6, ink = day ? '#1f2a3a' : '#dfe6f5';
+  const stars = Array.isArray(sk.stars) ? sk.stars : [], cons = Array.isArray(sk.constellations) ? sk.constellations : [], planets = Array.isArray(sk.planets) ? sk.planets : [];
+  svg.append(s('circle', { cx: SKY_CX, cy: SKY_CY, r: SKY_R, fill: skyFill(sk.sun.alt), stroke: 'var(--wall)', 'stroke-width': 2 }));
+  for (const alt of [30, 60]) svg.append(s('circle', { cx: SKY_CX, cy: SKY_CY, r: SKY_R * (90 - alt) / 90, fill: 'none', stroke: ink, 'stroke-opacity': 0.18, 'stroke-dasharray': '3 4' }));
+  svg.append(s('path', { d: `M${SKY_CX} ${SKY_CY - SKY_R} V${SKY_CY + SKY_R} M${SKY_CX - SKY_R} ${SKY_CY} H${SKY_CX + SKY_R}`, stroke: ink, 'stroke-opacity': 0.14, fill: 'none' }));
+  for (const [t, x, y] of [['北', SKY_CX, SKY_CY - SKY_R - 6], ['南', SKY_CX, SKY_CY + SKY_R + 17], ['东', SKY_CX - SKY_R - 12, SKY_CY + 5], ['西', SKY_CX + SKY_R + 12, SKY_CY + 5]]) svg.append(s('text', { x, y, 'text-anchor': 'middle', 'font-size': 13, fill: 'var(--muted)' }, t));
+  for (const c of cons.slice(0, 5)) { const [x, y] = skyXY(c.alt, c.az); svg.append(s('text', { x, y: y + 16, 'text-anchor': 'middle', 'font-size': 10, fill: ink, opacity: 0.55 }, c.name)); }
+  stars.forEach((st, i) => {
+    const [x, y] = skyXY(st.alt, st.az);
+    svg.append(s('circle', { cx: x, cy: y, r: Math.max(1.3, 2.6 - 0.55 * st.mag), fill: '#fff' }));
+    if (i < 14 || st.name === '北极星') svg.append(s('text', { x: x + 5, y: y - 4, 'font-size': 9, fill: ink, opacity: 0.85 }, st.name));
+  });
+  for (const p of planets) {
+    if (!p.visible) continue;
+    const [x, y] = skyXY(p.alt, p.az);
+    svg.append(s('circle', { cx: x, cy: y, r: 3.6, fill: PLANET_COLOR[p.name] || '#fff', stroke: ink, 'stroke-opacity': 0.5, 'stroke-width': 0.6 }));
+    svg.append(s('text', { x: x + 6, y: y + 3, 'font-size': 10, fill: ink, 'font-weight': 700 }, p.name));
+  }
+  const sunXY = skyXY(sk.sun.alt, sk.sun.az);
+  if (sk.sun.alt >= 0) { svg.append(s('circle', { cx: sunXY[0], cy: sunXY[1], r: 9, fill: '#ffd23f', stroke: '#fff3c4', 'stroke-width': 2 })); svg.append(s('text', { x: sunXY[0] + 12, y: sunXY[1] + 4, 'font-size': 10, fill: ink }, '太阳')); }
+  const m = sk.moon;
+  if (m.up) { const [x, y] = skyXY(m.alt, m.az); drawMoon(svg, x, y, m, sunXY, day); svg.append(s('text', { x: x + 14, y: y + 4, 'font-size': 11, fill: ink, 'font-weight': 700 }, m.phaseName)); }
+  if (sk.blocked) {
+    svg.append(s('circle', { cx: SKY_CX, cy: SKY_CY, r: SKY_R, fill: '#8a93a3', opacity: 0.72 }));
+    svg.append(s('text', { x: SKY_CX, y: SKY_CY - 4, 'text-anchor': 'middle', 'font-size': 15, fill: '#fff', 'font-weight': 700 }, '云盖着，看不见'));
+    svg.append(s('text', { x: SKY_CX, y: SKY_CY + 14, 'text-anchor': 'middle', 'font-size': 10, fill: '#fff' }, '（下面画的是按理该有的位置）'));
+  }
+  note.textContent = '上北下南、左东右西（仰头看天）；圆心是头顶，外圈是地平线';
+
+  skyRow(box, '现在', [sk.sun.text, sk.blocked && sk.cloud ? sk.cloud.text : ''].filter(Boolean).join('；'));
+  // 2026-11-05 主人所在城市的天气（src/sky.js 的 weatherOf，数据是桥接每 30 分钟拉的 Open-Meteo）
+  const w = sk.weather;
+  if (w) { skyRow(box, '天气', [w.text, w.temp].filter(Boolean).join('，')); skyRow(box, '云和风', [w.cloud, w.wind, w.humid].filter(Boolean).join('，')); skyRow(box, '日出日落', w.sun); }
+  else skyRow(box, '天气', '主人所在城市的天气这会儿没拉到');
+  skyRow(box, '月相', `${m.phaseName}（亮着 ${Math.round(m.illum * 100)}%，月龄 ${m.ageDays} 天）${m.nearText ? `；${m.nearText}` : ''}`);
+  skyRow(box, '月亮', m.up ? `${m.pos}（高度 ${m.alt}°，方位 ${m.az}° ${m.dir}）${sk.blocked ? '；云盖着，按理在这儿' : m.visible ? '' : '；看不太见'}` : `在地平线下面（高度 ${m.alt}°）`);
+  const evs = [m.rise ? [m.rise, `${m.riseHm} 月出`] : null, m.set ? [m.set, `${m.setHm} 月落`] : null].filter(Boolean).sort((a, b) => a[0] - b[0]).map((e) => e[1]);
+  skyRow(box, '月出月落', `今天 ${evs.join('，') || '没有月出也没有月落'}${evs.length === 1 ? (m.rise ? '（今天没有月落）' : '（今天没有月出）') : ''}`);
+  skyRow(box, '星座', cons.length ? cons.map((c) => `${c.name}（${c.pos}）`).join('、') : (sk.light === 'day' ? '白天，星星看不见' : '这会儿认得出的不多'));
+  skyRow(box, '亮星', stars.slice(0, 8).map((st) => `${st.name}（${st.cons}）${st.pos}`).join('、'));
+  skyRow(box, '行星', planets.map((p) => `${p.name}${p.tag || ''}：${p.up ? p.pos : '在地平线下面'}${p.up && !p.visible ? '（离太阳太近或天太亮，看不见）' : ''}`).join('；'));
+  skyRow(box, '银河', sk.milkyWay ? sk.milkyWay.text : '这会儿看不见（天没黑透、有云或月光太亮）');
+  skyRow(box, '流星雨', sk.meteor ? sk.meteor.text : '这几天没有大的流星雨');
+  if (sk.text) box.append(h('div', { class: 'small', style: 'margin-top:8px', text: `她们看到的：${sk.text}` }));
+}
+
+async function load() {
+  try {
+    const res = await fetch('/api/daughters/home', { headers: tokenHeaders() });
+    if (res.status === 403 || res.status === 401) { const b = $('#banner'); b.style.display = 'block'; b.textContent = '令牌没填或不对：在地址后面加 ?token=… 再打开。'; return; }
+    const j = await res.json();
+    if (!j.ok) throw new Error(j.reason || j.error || '读不到');
+    data = j; $('#banner').style.display = 'none'; render(); renderKitchen(); renderBathroom(); renderOwnerHome(); renderOutdoor();
+  } catch (e) { const b = $('#banner'); b.style.display = 'block'; b.textContent = `暂时读不到：${e.message}`; }
+}
+// ── 厨房（2026-11-02）：数据是 /api/daughters/home 里的 kitchen 字段（src/kitchen.js 的 kitchenSnapshot）；没有这个字段就显示「还没接上」 ──
+const TIER_NAME = { bottom: '下层', middle: '中层', top: '上层' };
+const KIND_TEXT = { cook: '做', eat: '吃', tea: '下午茶', add: '添', discard: '扔', want: '想吃', use: '用' };
+const qtyOf = (it) => `${Math.round(Number(it.qty) * 100) / 100}${it.unit ? ` ${it.unit}` : ''}`;
+function kBlock(title, ...kids) { return h('div', {}, h('h3', { text: title }), ...kids); }
+// 2026-11-03 老爹在家：老爹也是家里的人——回家、出门、留字条、写守灯日志；厨房里她俩能做的老爹都能做（添、做、吃、摆茶、热、洗、扔、想吃）；
+// 给她们掖被子、摸摸头。点了才发（confirm:true），做完刷新一遍。她们看一眼家里、去厨房、醒来都看得见（妹妹叫老爹，姐姐叫老大）
+async function ownerDo(body, btn) {
+  if (btn) btn.disabled = true;
+  const said = $('#ownerSaid');
+  said.textContent = '……';
+  try {
+    const res = await fetch('/api/daughters/home-act', { method: 'POST', headers: { ...tokenHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, confirm: true }) });
+    const j = await res.json();
+    said.textContent = j.text || j.error || (j.ok ? '好了' : '没做成');
+  } catch (e) { said.textContent = `没做成：${e.message}`; }
+  if (btn) btn.disabled = false;
+  load();
+}
+/** 2026-11-11 老爹在上班 / 下班路上那句；out.at 是本机时间，按快照里 realNow - now 换成真实时间。 */
+function ownerOutText(out) {
+  if (!out) return '你不在家';
+  const at = new Date(Number(out.at) + (Number(data.realNow) - Number(data.now) || 0) + 8 * 3600e3).toISOString().slice(11, 16);
+  return out.out === 'work' ? `你在上班（${at} 去的）` : `你 ${at} 下班了，在回家路上`;
+}
+const oInput = (ph, size = 14) => h('input', { type: 'text', placeholder: ph, maxlength: '200', size: String(size) });
+function oSelect(opts, value = '') { const sel = h('select', {}); for (const [v, t] of opts) { const o = h('option', { value: v, text: t }); if (v === value) o.selected = true; sel.append(o); } return sel; }
+function renderOwnerHome() {
+  const box = clear($('#ownerHome'));
+  const k = data && data.kitchen;
+  if (!k || typeof k !== 'object') { box.append(h('div', { class: 'small', text: '家还没接上' })); return; }
+  const btn = (text, body) => { const b = h('button', { type: 'button', text }); b.addEventListener('click', () => ownerDo(typeof body === 'function' ? body() : body, b)); return b; };
+  const sec = (title) => box.append(h('h3', { class: 'small', text: title }));
+  const rooms = Object.entries(data.house.rooms).map(([id, r]) => [id, r.name]);
+  const me = data.where && data.where.owner;
+  // 在不在家
+  sec('你在不在家');
+  const roomSel = oSelect(rooms, me ? me.room : 'living');
+  // 2026-11-11 老大：出门边上加上班、下班（在上班 / 下班在路上，叫醒她俩时也这么说；到家还是点回家）
+  const out = !me && data.ownerOut;
+  const outText = ownerOutText(out);
+  box.append(h('div', { class: 'oacts' }, h('span', { text: me ? `你在家，在${data.house.rooms[me.room]?.name || me.room}（${me.text || ''}）` : outText }),
+    roomSel, btn(me ? '去这间屋' : '回家', () => ({ action: 'go', room: roomSel.value })), me ? btn('出门', { action: 'leave' }) : null,
+    out?.out === 'work' ? null : btn('上班', { action: 'work' }), me || out?.out === 'offwork' ? null : btn('下班', { action: 'offwork' })));
+  // 2026-11-11 老大：「伞我也可以拿走」——门厅伞桶里拿一把走 / 还回来（不选拿黑色大伞）
+  const umbSel = oSelect([['', '哪把伞（默认黑色大伞）'], ['黑', '黑色大伞'], ['蓝', '蓝伞'], ['红', '红伞'], ['透明', '透明折叠伞']]);
+  box.append(h('div', { class: 'oacts' }, h('span', { text: '门厅伞桶' }), umbSel, btn('拿把伞走', () => ({ action: 'umbrella', kind: 'take', what: umbSel.value })), btn('还伞', { action: 'umbrella', kind: 'back' })));
+  // 2026-11-10 在岛上玩：跟她们同一套规则
+  sec('出去玩');
+  const actSel = oSelect([['walk', '走走'], ['fish', '钓鱼'], ['clam', '赶海'], ['garden', '菜地'], ['kite', '放风筝'], ['sun', '晒太阳'], ['stars', '看星星'], ['gulls', '喂海鸥'], ['volleyball', '沙滩排球'], ['jetski', '水上摩托'], ['kayak', '皮划艇'], ['swim', '下海'], ['sandcastle', '堆沙堡'], ['beachcomb', '捡海漂'], ['bonfire', '篝火'], ['skip', '打水漂'], ['birdwatch', '观鸟'], ['hammock', '吊床'], ['picnic', '野餐'], ['play', '玩添的东西'], ['look', '看看能玩什么']], 'walk');
+  const placeSel = oSelect([['', '（默认地方）'], ['meadow', '东坡草地'], ['grove', '小松林'], ['lookout', '望海崖'], ['beach', '小沙滩'], ['garden', '小菜地'], ['pier', '小码头'], ['shore', '礁石滩'], ['porch', '门口'], ['terrace', '露台']]);
+  const doSel = oSelect([['', '（菜地/摩托/皮划艇）'], ['look', '看菜地'], ['water', '浇水'], ['weed', '拔草'], ['harvest', '收'], ['sow', '种'], ['refuel', '加油'], ['round', '绕岛'], ['book', '翻观鸟本']]);
+  const actWhat = oInput('种什么 / 哪道菜 / 添的东西', 16);
+  box.append(h('div', { class: 'oacts' }, actSel, placeSel, doSel, actWhat, btn('去', () => ({ action: 'activity', activity: { action: actSel.value, where: placeSel.value, do: doSel.value, crop: actWhat.value, dish: actWhat.value, name: actWhat.value } }))));
+  // 留给你的
+  sec('留给你的');
+  const mine = h('div', { class: 'oacts' });
+  if (k.ownerTea) mine.append(h('span', { text: `${k.ownerTea.byName}留的那杯${k.ownerTea.tea || '茶'}（${k.ownerTea.roomName}，${k.ownerTea.heated ? '热过了' : '罩着保温罩'}）` }), btn('热一热', { action: 'heat', what: '茶' }), btn('喝掉', { action: 'eat', what: '茶' }));
+  for (const d of (k.dishes || []).filter((x) => x.forOwner)) mine.append(h('span', { text: `${NAME[d.by] || d.by}做的${d.name}${d.heatedAt ? '（热过）' : ''}` }), btn('热一热', { action: 'heat', what: d.name }), btn('吃一份', { action: 'eat', what: d.name }));
+  if (!mine.childNodes.length) mine.append(h('span', { class: 'small', text: '这会儿没有专门留给你的。' }));
+  box.append(mine);
+  // 长桌上别的菜
+  const others = (k.dishes || []).filter((x) => !x.forOwner);
+  if (others.length) { const row = h('div', { class: 'oacts' }); for (const d of others) row.append(h('span', { text: `${d.by === 'owner' ? '你' : NAME[d.by] || d.by}做的${d.name}` }), btn('吃一口', { action: 'eat', what: d.name })); box.append(row); }
+  // 水槽
+  sec('水槽');
+  const sink = h('div', { class: 'oacts' });
+  if (k.sink && k.sink.length) sink.append(h('span', { text: k.sink.map((x) => x.what).join('、') }), btn('洗干净', { action: 'wash' }));
+  else sink.append(h('span', { class: 'small', text: '干干净净的。' }));
+  box.append(sink);
+  // 厨房里做点什么
+  sec('厨房里做点什么');
+  const addName = oInput('添什么', 10), addQty = h('input', { type: 'number', min: '0', step: 'any', value: '1', style: 'width:5em' }), addUnit = oInput('单位', 4);
+  const addPlace = oSelect([['', '放哪（不选按种类放）'], ...(k.placeList || []).map((p) => [p.id, p.name])]);
+  box.append(h('div', { class: 'oacts' }, addName, addQty, addUnit, addPlace,
+    btn('添进厨房', () => ({ action: 'kitchen', kitchen: { action: 'add', items: [{ name: addName.value, qty: Number(addQty.value) || 1, unit: addUnit.value, place: addPlace.value }] } }))));
+  const dish = oInput('做什么菜', 10), how = oInput('怎么做的（可不写）', 18);
+  const forFish = h('input', { type: 'checkbox' }), forSis = h('input', { type: 'checkbox' });
+  forFish.checked = true; forSis.checked = true;
+  box.append(h('div', { class: 'oacts' }, dish, how, h('label', {}, forFish, '给妹妹留'), h('label', {}, forSis, '给姐姐留'),
+    btn('做好摆长桌', () => ({ action: 'kitchen', kitchen: { action: 'cook', dish: dish.value, how: how.value, uses: [], with: [forFish.checked ? '妹妹' : '', forSis.checked ? '姐姐' : ''].filter(Boolean) } }))));
+  const tins = (k.places || []).flatMap((g) => g.items.filter((it) => it.kind === '茶叶').map((it) => [it.name, it.name]));
+  const teaSel = oSelect(tins.length ? tins : [['', '茶柜里没茶叶']]), treats = oInput('点心（可不写）', 14), teaRoom = oSelect(rooms, 'living');
+  box.append(h('div', { class: 'oacts' }, teaSel, treats, teaRoom,
+    btn('泡一壶，叫她俩来喝', () => ({ action: 'kitchen', kitchen: { action: 'tea', tea: teaSel.value, treats: treats.value ? treats.value.split(/[、,，]/) : [], room: teaRoom.value, with: ['妹妹', '姐姐'] } }))));
+  const want = oInput(k.wants && k.wants.owner ? `你说过想吃：${k.wants.owner.text}` : '想吃什么，告诉她们', 18);
+  box.append(h('div', { class: 'oacts' }, want, btn('说一声', () => ({ action: 'kitchen', kitchen: { action: 'want', text: want.value } }))));
+  // 2026-11-11 洗漱补货：快用完 / 用完的一键补满（补到原来那么多，放回原处），也能随手添一样（只能添，跟 3D 里点家具「放进这儿」同一条路）
+  const bth = data.bathroom;
+  if (bth && Array.isArray(bth.places)) {
+    sec('洗漱和日用品补货');
+    const lowRow = h('div', { class: 'oacts' });
+    for (const p of bth.places) {
+      for (const it of p.items) {
+        const need = Math.round((Number(it.full) - Number(it.qty)) * 100) / 100;
+        if (!(it.low || it.empty) || !(need > 0)) continue;
+        lowRow.append(h('span', { text: `${p.roomName}·${p.name}的${it.name}${it.owner ? `（${NAME[it.owner] || it.owner}的）` : ''} 剩 ${qtyOf(it)}` }),
+          btn(`补 ${need}${it.unit ? ` ${it.unit}` : ''}`, { action: 'bathroom', bathroom: { action: 'add', items: [{ name: it.name, qty: need, unit: it.unit, kind: it.kind, place: p.id, owner: it.owner || '' }] } }));
+      }
+    }
+    if (!lowRow.childNodes.length) lowRow.append(h('span', { class: 'small', text: '没有快用完的。' }));
+    box.append(lowRow);
+    const bName = oInput('添什么', 10), bQty = h('input', { type: 'number', min: '0', step: 'any', value: '1', style: 'width:5em' }), bUnit = oInput('单位', 4);
+    const bPlace = oSelect([['', '放哪（不选按东西猜）'], ...bth.places.map((p) => [p.id, `${p.roomName}·${p.name}`])]);
+    box.append(h('div', { class: 'oacts' }, bName, bQty, bUnit, bPlace,
+      btn('添进洗漱', () => ({ action: 'bathroom', bathroom: { action: 'add', items: [{ name: bName.value, qty: Number(bQty.value) || 1, unit: bUnit.value, place: bPlace.value }] } }))));
+  }
+  // 字条和守灯日志
+  sec('留字条 / 写守灯日志');
+  const note = oInput('字条上写什么', 22), noteRoom = oSelect([['kitchen', '厨房冰箱上'], ...rooms.filter(([id]) => id !== 'kitchen')]);
+  box.append(h('div', { class: 'oacts' }, note, noteRoom, btn('贴上', () => ({ action: 'note', text: note.value, room: noteRoom.value }))));
+  const wl = oInput('在守灯日志上写一句', 22);
+  box.append(h('div', { class: 'oacts' }, wl, btn('写上', () => ({ action: 'watchlog', text: wl.value }))));
+  if (data.notes && data.notes.length) box.append(h('div', { class: 'small', text: `最近的字条：${data.notes.slice().reverse().map((n) => `${hostHm(n.at)} ${n.text}`).join('；')}` }));
+  // 她们俩
+  sec('她们俩');
+  for (const w of ['fish', 'sister']) {
+    const where = data.where && data.where[w];
+    const row = h('div', { class: 'oacts' }, h('span', { class: 'dot', style: `background:${COLOR[w]}` }), h('b', { text: NAME[w] }), h('span', { class: 'small', text: where ? `${where.text || ''}` : '' }));
+    if (where && where.doing === 'sleep') {
+      const own = w === 'fish' ? 'fishRoom' : 'sisterRoom';
+      row.append(h('span', { class: 'small', text: `睡在${data.house.rooms[where.room]?.name || where.room}` }));
+      if (where.room !== own) row.append(btn('抱回她屋里睡', { action: 'touch', to: w, kind: 'carry', room: own }));
+      row.append(btn('盖条毯子', { action: 'touch', to: w, kind: 'blanket' }), btn('掖掖被子', { action: 'touch', to: w, kind: 'tuck' }));
+    }
+    for (const [kind, t] of (where && where.acts) || []) row.append(btn(t, { action: 'touch', to: w, kind }));
+    for (const [kind, t] of [['pat_head', '摸摸头'], ['kiss_forehead', '亲亲额头'], ['kiss_cheek', '亲亲脸'], ['hug', '抱一下'], ['hold_hand', '牵手'], ['lean', '靠着坐会儿']]) row.append(btn(t, { action: 'touch', to: w, kind }));
+    if (w === 'fish') row.append(btn('ruarua 尾巴', { action: 'touch', to: w, kind: 'ruarua_tail' }));
+    box.append(row);
+  }
+}
+
+// ── 外面（2026-11-10）：/api/daughters/home 里的 outdoor 字段（src/activity-fun-state.js），只看不改
+function renderOutdoor() {
+  const box = clear($('#outdoor')), o = data && data.outdoor;
+
+  if (!o || typeof o !== 'object') { box.append(h('div', { class: 'small', text: '还没有记录' })); return; }
+
+  const line = (title, text) => box.append(h('div', {}, h('b', { text: `${title}：` }), h('span', { text })));
+  const r = o.records || {}, g = o.games, finds = Object.entries(o.finds || {});
+
+  if (o.plots && o.plots.length) line('菜地', o.plots.map((p) => `${p.crop}${p.flower ? '（花）' : ''}${p.ready ? '可以收了' : ` ${p.percent}%`}${p.dry ? '，土干了' : ''}${p.weedy ? '，草多了' : ''}`).join('；'));
+  if (g) line('沙滩排球', `妹妹 ${g.fish || 0} 局，姐姐 ${g.sister || 0} 局${g.owner ? `，你 ${g.owner} 局` : ''}`);
+  if (o.skis && o.skis.length) line('水上摩托的油', o.skis.map((x) => `${x}%`).join('，'));
+  if (o.castles && o.castles.length) line('沙堡', `立着 ${o.castles.length} 座`);
+  if (o.fire) line('篝火', '这会儿烧着');
+  if (o.wood) line('攒的柴', `${o.wood} 根`);
+  if (finds.length) line('捡到的', finds.map(([k, v]) => `${k}×${v}`).join('、'));
+  if (o.birds && o.birds.length) line('观鸟本', `${o.birds.length} 种：${o.birds.map((b) => `${b.name} ${b.n} 回`).join('、')}`);
+
+  const best = [r.skipBest ? `打水漂 ${r.skipBest} 下` : '', r.kiteBest ? `风筝 ${r.kiteBest} 米` : '', r.bumpBest ? `颠球 ${r.bumpBest} 个` : '', r.skiKm ? `摩托 ${r.skiKm} 公里` : '', r.rounds ? `绕岛 ${r.rounds} 回` : '', r.swims ? `下海 ${r.swims} 回` : ''].filter(Boolean);
+
+  if (best.length) line('纪录', best.join('，'));
+  if (o.own && o.own.length) line('自己添的', o.own.map((x) => `${x.name}${x.uses ? `（玩过 ${x.uses} 回）` : ''}`).join('、'));
+  if (!box.childNodes.length) box.append(h('div', { class: 'small', text: '她们还没在外面留下什么。' }));
+}
+// ── 洗漱和日用品（2026-11-08）：/api/daughters/home 里的 bathroom 字段（src/bathroom.js 的 bathroomSnapshot），只看不改
+function renderBathroom() {
+  const box = clear($('#bathroom'));
+  try {
+    const b = data && data.bathroom;
+    if (!b || !Array.isArray(b.places)) { box.append(h('div', { class: 'small', text: '洗漱还没接上' })); return; }
+    const when = (x) => (x && x.at ? new Date(x.at + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ') : '还没有过');
+    for (const w of ['fish', 'sister']) {
+      const L = (b.last && b.last[w]) || {};
+      box.append(h('div', { class: 'who' }, h('span', { class: 'dot', style: 'background:' + COLOR[w] }),
+        h('div', {}, h('b', { text: NAME[w] }), ' 洗澡 ' + when(L.bath) + '　洗头 ' + when(L.hair) + '　刷牙 ' + when(L.teeth) + '　洗脸 ' + when(L.face))));
+    }
+    if (b.busy) box.append(h('div', { class: 'small', text: '浴室这会儿有人：' + (NAME[b.busy.who] || b.busy.who) }));
+    const grid = h('div', { class: 'kgrid' });
+    for (const p of b.places) {
+      if (!p.items.length) continue;
+      const ul = h('ul', { class: 'plain' });
+      for (const it of p.items) ul.append(h('li', { text: it.name + (it.owner ? '（' + (NAME[it.owner] || it.owner) + '的）' : '') + (it.kind === '用具' ? '' : ' ' + it.qty + ' ' + it.unit) + (it.empty ? '（用完了）' : it.low ? '（快用完了）' : '') }));
+      grid.append(kBlock(p.roomName + '·' + p.name, ul));
+    }
+    box.append(grid);
+  } catch (e) { box.append(h('div', { class: 'small', text: '显示不了：' + e.message })); }
+}
+function renderKitchen() {
+  const box = clear($('#kitchen'));
+  try {
+    const k = data && data.kitchen;
+    if (!k || typeof k !== 'object' || !Array.isArray(k.places)) { box.append(h('div', { class: 'small', text: '厨房还没接上' })); return; }
+    const grid = h('div', { class: 'kgrid' });
+    // 两人今天想吃什么
+    const wants = h('div', {});
+    for (const w of ['fish', 'sister']) {
+      const x = k.wants && k.wants[w];
+      wants.append(h('div', { class: 'who' }, h('span', { class: 'dot', style: `background:${COLOR[w]}` }),
+        h('div', {}, h('b', { text: NAME[w] }), ' ', x ? x.text : '还没说', x && !x.today ? h('span', { class: 'small', text: '（之前说的）' }) : null)));
+    }
+    grid.append(kBlock('今天想吃什么', wants));
+    // 今天的下午茶
+    const teas = Array.isArray(k.teasToday) && k.teasToday.length ? k.teasToday : (k.tea ? [k.tea] : []);
+    const teaBox = h('div', {});
+    if (!teas.length) teaBox.append(h('div', { class: 'small', text: '今天还没摆下午茶' }));
+    for (const t of teas) {
+      teaBox.append(h('div', {}, h('b', { text: `${hm(t.at)} ${NAME[t.who] || t.who}` }), ` 在${t.roomName || t.room}${t.spot ? `的${t.spot}` : ''}${t.tea ? `，泡${t.tea}` : ''}`));
+      const ul = h('ul', { class: 'plain' });
+      for (const tier of ['top', 'middle', 'bottom']) { const arr = (t.stand && t.stand[tier]) || []; if (arr.length) ul.append(h('li', {}, h('span', { class: 'small', text: `点心架${TIER_NAME[tier]}　` }), arr.join('、'))); }
+      if (t.others && t.others.length) ul.append(h('li', {}, h('span', { class: 'small', text: '桌上　' }), t.others.join('、')));
+      if (t.with && t.with.length) ul.append(h('li', {}, h('span', { class: 'small', text: '和　' }), t.with.join('、')));
+      if (t.note) ul.append(h('li', { class: 'small', text: t.note }));
+      teaBox.append(ul);
+    }
+    grid.append(kBlock('今天的下午茶', teaBox));
+    // 长桌上做好的
+    const dishes = h('ul', { class: 'plain' });
+    if (!k.dishes || !k.dishes.length) dishes.append(h('li', { class: 'small', text: '长桌上空着' }));
+    for (const d of k.dishes || []) dishes.append(h('li', {}, `${d.name}`, h('span', { class: 'small', text: `　${NAME[d.by] || d.by} ${hm(d.at)} 做的${d.portions > 1 ? `，${d.portions} 份` : ''}${d.placeName && d.placeName !== '长桌' ? `，在${d.placeName}` : ''}${d.with && d.with.length ? `，给${d.with.join('、')}留的` : ''}` })));
+    grid.append(kBlock('长桌上做好的', dishes));
+    // 最近厨房里的事
+    const log = h('ul', { class: 'plain' });
+    const logs = (k.log || []).slice().reverse();
+    if (!logs.length) log.append(h('li', { class: 'small', text: '还没人动过厨房' }));
+    for (const l of logs.slice(0, 20)) log.append(h('li', {}, h('span', { class: 'small', text: `${hm(l.at)} ${NAME[l.who] || (l.who === 'owner' ? '老大' : l.who)}${KIND_TEXT[l.kind] ? `·${KIND_TEXT[l.kind]}` : ''}　` }), l.text));
+    grid.append(kBlock('最近厨房里的事', log));
+    box.append(grid);
+    // 厨房里有什么（按位置）
+    const c = k.counts || {};
+    box.append(h('div', { class: 'small', style: 'margin-top:10px', text: `厨房里一共 ${c.items ?? 0} 样${c.soon ? `，快坏了 ${c.soon} 样` : ''}${c.bad ? `，放坏了 ${c.bad} 样` : ''}` }));
+    const places = h('div', { class: 'kplaces' });
+    for (const g of k.places) {
+      const ul = h('ul', { class: 'plain' });
+      for (const it of g.items) ul.append(h('li', { title: it.note || '' }, `${it.name} `, h('span', { class: 'small', text: qtyOf(it) }),
+        it.fresh === 'soon' || it.fresh === 'bad' ? h('span', { class: `ktag ${it.fresh}`, text: it.freshText }) : null));
+      places.append(h('div', { class: 'kplace' }, h('h3', { text: g.name }), ul));
+    }
+    // 2026-11-05 kitchen move：端到别的屋的东西
+    for (const g of k.elsewhere || []) {
+      const ul = h('ul', { class: 'plain' });
+      for (const it of g.items) ul.append(h('li', { title: it.note || '' }, `${it.name} `, h('span', { class: 'small', text: `${qtyOf(it)}${it.spot ? `　${it.spot}` : ''}` }),
+        it.fresh === 'soon' || it.fresh === 'bad' ? h('span', { class: `ktag ${it.fresh}`, text: it.freshText }) : null));
+      if (g.items.length) places.append(h('div', { class: 'kplace' }, h('h3', { text: `端到了${g.roomName}` }), ul));
+    }
+    box.append(places);
+  } catch (e) { clear(box).append(h('div', { class: 'small', text: `厨房暂时看不了：${e.message}` })); }
+}
+
+// ── 相册（2026-11-02）：姐妹情深（共享/姐妹情深/）+ 两人各自的照片。照片要带令牌头取，所以先 fetch 再用 blob 地址显示 ──
+const ALBUM_TABS = [['sisters', '姐妹情深'], ['fish', '妹妹的照片'], ['sister', '姐姐的照片']];
+let albumKey = store.get('albumKey') || 'sisters';
+if (!ALBUM_TABS.some(([k]) => k === albumKey)) albumKey = 'sisters';
+let albumData = null;
+const blobCache = new Map();
+const imgUrl = (key, name) => `/api/daughters/album-image?album=${encodeURIComponent(key)}&name=${encodeURIComponent(name)}`;
+async function blobOf(key, name) {
+  const id = `${key}/${name}`;
+  if (blobCache.has(id)) return blobCache.get(id);
+  const res = await fetch(imgUrl(key, name), { headers: tokenHeaders() });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const url = URL.createObjectURL(await res.blob());
+  if (blobCache.size > 400) { for (const [k, v] of blobCache) { URL.revokeObjectURL(v); blobCache.delete(k); if (blobCache.size <= 300) break; } }
+  blobCache.set(id, url);
+  return url;
+}
+const lazy = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) { lazy.unobserve(e.target); e.target.__load?.(); }
+}, { rootMargin: '200px' }) : null;
+function putThumb(box, key, name) {
+  const run = () => blobOf(key, name).then((u) => { clear(box); box.append(h('img', { src: u, alt: '', loading: 'lazy' })); }).catch(() => { box.textContent = '打不开'; });
+  box.__load = run;
+  if (lazy) lazy.observe(box); else run();
+}
+const whoLine = (it) => it.subjectText || it.kind;
+function openPhoto(it) {
+  const lb = $('#lightbox'), pic = clear($('#lbPic')), rec = clear($('#lbRec'));
+  pic.textContent = '加载中……';
+  blobOf(albumData.album.key, it.name).then((u) => { clear(pic); pic.append(h('img', { src: u, alt: whoLine(it) })); }).catch(() => { pic.textContent = '打不开'; });
+  rec.append(h('button', { class: 'close', type: 'button', text: '关闭' }));
+  rec.lastChild.addEventListener('click', closePhoto);
+  rec.append(h('p', {}, h('b', { text: whoLine(it) })));
+  rec.append(h('p', { text: `时间：${it.when || '不详'}（北京时间）${it.clockFixed || !it.whenRaw || it.whenRaw === it.when ? '' : `；记录上写的是 ${it.whenRaw.slice(11)}，那会儿本机时钟快了约 ${Math.round(albumData.skewMs / 36e5)} 小时，已换算` }` }));
+  rec.append(h('p', { text: `地点：${it.where || '没记'}` }));
+  if (it.outfit) rec.append(h('p', { text: `衣服：${it.outfit}` }));
+  rec.append(h('p', { class: 'what', text: it.text ? `画面：${it.text}` : '（没有画面记录）' }));
+  rec.append(h('p', { class: 'small', text: `${it.name}${it.w ? `　${it.w}×${it.h}` : ''}　${Math.round(it.bytes / 1024)} KB` }));
+  lb.classList.add('open'); lb.setAttribute('aria-hidden', 'false');
+  rec.querySelector('.close').focus();
+}
+function closePhoto() { const lb = $('#lightbox'); lb.classList.remove('open'); lb.setAttribute('aria-hidden', 'true'); clear($('#lbPic')); }
+function renderAlbum() {
+  const tabs = clear($('#albumTabs'));
+  const counts = Object.fromEntries((albumData?.albums || []).map((a) => [a.key, a.count]));
+  for (const [k, name] of ALBUM_TABS) {
+    const b = h('button', { type: 'button', 'aria-pressed': String(k === albumKey), text: `${name}${counts[k] != null ? `（${counts[k]}）` : ''}` });
+    b.addEventListener('click', () => { albumKey = k; store.set('albumKey', k); loadAlbum(); });
+    tabs.append(b);
+  }
+  const note = (albumData?.albums || []).find((a) => a.key === albumKey)?.note;
+  tabs.append(h('span', { class: 'small', text: note ? `${note}；点一张看大图和记录` : '' }));
+  const grid = clear($('#thumbs'));
+  const items = albumData?.items || [];
+  if (!items.length) grid.append(h('div', { class: 'small', text: albumKey === 'sisters' ? '还没有合照。两个人一起入镜的照片会自动放进来。' : '还没拍过照。' }));
+  for (const it of items) {
+    const box = h('div', { class: 'pic', text: '…' });
+    const t = h('button', { class: 'thumb', type: 'button', title: it.text ? it.text.slice(0, 80) : '' }, box,
+      h('div', { class: 'cap' }, h('b', { text: it.when ? it.when.slice(5) : '' }), h('span', { class: 'small', text: `${whoLine(it)}${it.where ? ` · ${it.where}` : ''}` })));
+    t.addEventListener('click', () => openPhoto(it));
+    grid.append(t);
+    putThumb(box, albumData.album.key, it.name);
+  }
+}
+async function loadAlbum() {
+  try {
+    const res = await fetch(`/api/daughters/album?album=${encodeURIComponent(albumKey)}`, { headers: tokenHeaders() });
+    if (res.status === 403 || res.status === 401) return;
+    const j = await res.json();
+    if (!j.ok) throw new Error(j.reason || j.error || '读不到');
+    albumData = j; renderAlbum();
+  } catch (e) { clear($('#thumbs')).append(h('div', { class: 'small', text: `相册暂时读不到：${e.message}` })); }
+}
+// ── 衣柜（2026-11-05）：两人各自的，只读。图要带令牌头取，所以先 fetch 再用 blob 地址显示 ──
+async function wardrobeBlob(who, file) {
+  const id = `wardrobe:${who}/${file}`;
+  if (blobCache.has(id)) return blobCache.get(id);
+  const res = await fetch(`/api/daughters/wardrobe-image?who=${encodeURIComponent(who)}&name=${encodeURIComponent(file)}`, { headers: tokenHeaders() });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const url = URL.createObjectURL(await res.blob());
+  blobCache.set(id, url);
+  return url;
+}
+async function loadWardrobe() {
+  const box = $('#wardrobe');
+  const cols = [];
+  for (const [who, name] of [['fish', '妹妹'], ['sister', '姐姐']]) {
+    const col = h('div', {}, h('h3', { text: `${name}的衣柜` }));
+    try {
+      const res = await fetch(`/api/daughters/wardrobe?who=${who}`, { headers: tokenHeaders() });
+      if (res.status === 403 || res.status === 401) return;
+      const j = await res.json();
+      if (!j.ok) throw new Error(j.reason || j.error || '读不到');
+      const w = j.wearing || {};
+      const src = w.source === '自己挑的' ? `自己挑的${w.since ? `，${w.since} 换上` : ''}` : `没挑，按${w.source}默认`;
+      col.append(h('div', { text: w.name ? `穿着：「${w.name}」（${src}）` : '穿着：平常那身（设定图里那套）' }));
+      if (!j.items.length) col.append(h('div', { class: 'small', text: '衣柜还是空的。' }));
+      const grid = h('div', { class: 'witems' });
+      for (const it of j.items) {
+        const pic = h('div', { class: 'pic', text: '…' });
+        const cap = h('div', { class: 'cap' }, h('b', { text: `${it.name}${it.worn ? '（穿着）' : ''}` }),
+          h('div', { class: 'small', text: it.take.length ? `只取：${it.take.join('、')}` : '只取什么没写' }));
+        if (it.note) cap.append(h('div', { text: it.note }));
+        if (it.from || it.at) cap.append(h('div', { class: 'small', text: [it.from, it.at].filter(Boolean).join(' · ') }));
+        grid.append(h('div', { class: it.worn ? 'witem worn' : 'witem', title: it.note || it.name }, pic, cap));
+        wardrobeBlob(who, it.file).then((u) => { clear(pic); pic.append(h('img', { src: u, alt: it.name, loading: 'lazy' })); }).catch(() => { pic.textContent = '打不开'; });
+      }
+      col.append(grid);
+      // 2026-11-10 抽屉：内衣、内裤、打底、袜子、运动服这些，只有文字清单，没有图
+      if (j.drawer?.length) {
+        const worn = j.drawer.filter((x) => x.worn).map((x) => x.name);
+        col.append(h('h4', { text: '抽屉里（内衣、打底、袜子、运动服）' }), h('div', { class: 'small', text: `贴身穿着：${worn.length ? worn.join('、') : '平常的内衣袜子'}` }));
+        const list = h('div', { class: 'ditems' });
+
+        for (const x of j.drawer) {
+          const pic = h('div', { class: 'dpic' });
+          list.append(h('div', { class: x.worn ? 'ditem worn' : 'ditem' }, pic, h('div', { text: `${x.name} ${x.qty}${x.unit}${x.worn ? '（穿着）' : ''}${x.note ? `　${x.note}` : ''}` })));
+          if (x.image) wardrobeBlob(who, x.image).then((u) => pic.append(h('img', { src: u, alt: x.name, loading: 'lazy' }))).catch(() => { pic.textContent = '打不开'; });
+        }
+        col.append(list);
+      }
+    } catch (e) { col.append(h('div', { class: 'small', text: `暂时读不到：${e.message}` })); }
+    cols.push(col);
+  }
+  clear(box).append(...cols);
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePhoto(); });
+$('#lightbox').addEventListener('click', (e) => { if (e.target === $('#lightbox')) closePhoto(); });
+
+// 2026-11-11 老大：顶栏「衣柜」（#wardrobeCard）点进来要停在衣柜。浏览器自己按锚点跳的时候，上面厨房、洗漱、外面、老爹在家几张卡还没画出来，
+// 衣柜后来被挤到下面去了。所以等三样都画完再滚过去，过一会儿（图片撑开以后）再对一次；老大自己动了滚轮 / 键盘 / 手指 / 鼠标就不再替他滚。
+let userMoved = false;
+for (const ev of ['wheel', 'touchstart', 'keydown', 'mousedown']) addEventListener(ev, () => { userMoved = true; }, { once: true, passive: true });
+function goHash() {
+  let id = ''; try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; } // 锚点乱写的就不管
+  const el = id ? document.getElementById(id) : null;
+  if (el && !userMoved) el.scrollIntoView({ block: 'start' });
+}
+Promise.allSettled([load(), loadAlbum(), loadWardrobe()]).then(() => { goHash(); setTimeout(goHash, 1200); });
+setInterval(load, 15e3); setInterval(loadAlbum, 120e3); setInterval(loadWardrobe, 120e3);
+</script>
+<script data-site-nav>
+// 控制台共用顶栏（2026-11-05，老大：各页顶栏不统一，有的全、有的缺东西）。
+//
+// 这一份是唯一的源头，样式在 public/theme-dark.css 的「共用顶栏」一节。
+// 不用外链脚本：桥接的令牌闸门要请求头，脚本请求带不了。改完跑 node scripts/sync-theme.mjs，脚本会把它原样抄进每个页面 body 末尾那段带 data-site-nav 标记的 script 里。
+//
+// 用法（新页面，比如 3D 家要接）：
+//   1. 把页面加进 scripts/sync-theme.mjs 的 THEME_PAGES，跑一遍脚本（主题和顶栏一起套上）；
+//   2. 页面自己的顶栏容器加 data-site-bar 属性（没有就找 .bar / header.topbar，再没有就在 body 最前面新建一条）；
+//   3. 页面特有的东西（看谁、按类型、收起详情……）照旧放在那个容器里，顶栏会把它们排在第二行（页内工具区）；
+//      想让它们自己再单独占一行，就把它们包进 <div data-site-tools>。
+//   4. 新页面要进全站入口，就在下面 PAGES 里按顺序加一行。
+// 它做的事：顶栏第一行放站名和全站入口（同一套、同一个顺序，当前页高亮），最右是北京时间；
+//   顶栏里原来那些指向全站页面的链接、页面标题、原来的时钟收起来（加 class，不删：页面脚本还在用它们的 id）。
+// 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
+(function () {
+  'use strict';
+  const SITE = '她们俩';
+  // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
+  let path = '', view = '', hash = '';
+  const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
+  where();
+  /** 全站入口，按这个顺序；match 认出当前页（同一页里有两个入口时，更具体的那个高亮） */
+  const PAGES = [
+    { label: '控制台', href: '/', match: () => path === '/' || path === '/console.html' },
+    { label: '人体', href: '/body.html', match: () => path === '/body.html' || path === '/organ.html' }, // 器官详情页算人体页底下的
+    { label: '全部区块', href: '/daughters.html', match: () => path === '/daughters.html' && view !== 'clinic' },
+    { label: '看病', href: '/daughters.html?view=clinic', match: () => path === '/daughters.html' && view === 'clinic' },
+    { label: '大脑', href: '/brain.html' },
+    { label: '3D 大脑', href: '/brain3d/index.html' },
+    { label: '灵魂', href: '/soul.html' },
+    { label: '开会', href: '/meeting.html' },
+    { label: '家', href: '/home.html', match: () => path === '/home.html' && hash !== '#wardrobeCard' },
+    { label: '衣柜', href: '/home.html#wardrobeCard', match: () => path === '/home.html' && hash === '#wardrobeCard' },
+    { label: '3D 家', href: '/home3d.html' },
+    { label: '图书馆', href: '/library.html' },
+    { label: '棋', href: '/chess.html' },
+    // 2026-12-01 老大：「在我们自家的控制网页里面增加候潮的按钮直接打开候潮」——服务器上的候潮家长页，新标签页打开（登录一次，令牌记在那边的浏览器里）
+    { label: '候潮', href: 'https://houchao.example.com/', external: true, match: () => false },
+  ];
+  const SITE_PATHS = new Set(['/', '/console.html', ...PAGES.filter((p) => !p.external).map((p) => new URL(p.href, location.origin).pathname), '/brain3d/']);
+  const isCurrent = (p) => (p.match ? p.match() : new URL(p.href, location.origin).pathname === path);
+
+  function el(tag, props, kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else e.setAttribute(k, v); }
+    for (const k of kids || []) e.append(k);
+    return e;
+  }
+  const isSiteLink = (a) => {
+    if (!a.getAttribute('href') || a.closest('#siteNav')) return false;
+    try { const u = new URL(a.href, location.href); return u.origin === location.origin && SITE_PATHS.has(u.pathname) && !u.hash.startsWith('#row-'); } catch { return false; }
+  };
+  const hide = (e) => e.classList.add('site-dup');
+
+  function mount() {
+    if (document.getElementById('siteNav')) return;
+    let host = document.querySelector('[data-site-bar]') || document.querySelector('body > .bar, #app > .bar, header.bar, .bar, header.topbar');
+    if (!host) { host = el('div', { class: 'bar', 'data-site-bar': '' }); document.body.prepend(host); }
+    host.classList.add('site-bar-host');
+
+    const links = PAGES.map((p) => el('a', { href: p.href, text: p.label, ...(p.external ? { target: '_blank', rel: 'noopener', title: '候潮（在服务器上，新标签页打开）' } : {}), ...(isCurrent(p) ? { 'aria-current': 'page' } : {}) }));
+    const nav = el('nav', { id: 'siteNav', 'aria-label': '全站页面' }, [el('span', { class: 'site-name', text: SITE }), el('span', { class: 'site-links' }, links)]);
+    host.prepend(nav);
+    nav.after(el('span', { class: 'site-gap', 'aria-hidden': 'true' }));
+    const clock = el('span', { id: 'siteClock', title: '北京时间' });
+    host.append(clock);
+
+    // 顶栏里原来的全站链接、页面标题、时钟、弹簧收起来；整组都是全站链接的那个容器也收起来
+    for (const a of host.querySelectorAll('a')) if (isSiteLink(a)) hide(a);
+    for (const box of host.querySelectorAll('nav, .seg')) {
+      if (box.id === 'siteNav' || box.closest('#siteNav')) continue;
+      const kids = [...box.children];
+      if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
+    }
+    for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
+    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
+    for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
+
+    // 2026-11-06：本机钟快约 3 小时，北京时间要扣掉桥接量的偏差（/api/daughters/meta 的 skewMs）。
+    // 请求头用页面自己的 tokenHeaders()（顶栏不碰令牌）；页面没有或读不到就按本机钟。
+    let skew = 0;
+    const loadSkew = async () => {
+      try {
+        let headers = {}; try { if (typeof tokenHeaders === 'function') headers = tokenHeaders() || {}; } catch { /* 页面没给 */ }
+        const r = await fetch('/api/daughters/meta', { headers });
+        const j = r.ok ? await r.json() : null;
+        if (j && Number.isFinite(Number(j.skewMs))) skew = Number(j.skewMs);
+      } catch { /* 读不到就按本机钟 */ }
+    };
+    const fmt = () => { const d = new Date(Date.now() - skew + 8 * 3600e3); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+    const tick = () => { clock.textContent = `北京时间 ${fmt()}`; };
+    tick(); setInterval(tick, 1000);
+    loadSkew(); setInterval(loadSkew, 10 * 60e3);
+    // 顶栏多高（会折行）：给固定定位的页面用，var(--site-bar-h)
+    const setH = () => document.documentElement.style.setProperty('--site-bar-h', `${Math.ceil(host.getBoundingClientRect().height)}px`);
+    setH(); if (globalThis.ResizeObserver) new ResizeObserver(setH).observe(host);
+    addEventListener('hashchange', () => { where(); PAGES.forEach((p, i) => { if (isCurrent(p)) links[i].setAttribute('aria-current', 'page'); else links[i].removeAttribute('aria-current'); }); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+})();
+</script>
+</body>
+</html>

@@ -25,6 +25,7 @@
 //     窗口可以设四个，但不能醒四次（每次醒来都是一笔真开销）。
 //   · **有权利不看** —— 每次醒来独立掷 skipChance（默认 30%），"今天不想看"也是活人 ✓
 //   · **有上限** —— 条数 + 分钟数写死在配置里，防烧白饭。
+import { bjDay, bjNowMin } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import { config } from '../lib/config.mjs'
@@ -43,10 +44,10 @@ const testSecs = TEST ? Number(argv[argv.indexOf('--test') + 1] ?? 5) : 0
 
 const load = (f, dflt) => { try { return { ...dflt, ...JSON.parse(fs.readFileSync(f, 'utf8')) } } catch { return { ...dflt } } }
 const save = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(o, null, 2) + '\n') }
-const today = () => new Date().toLocaleDateString('sv-SE')
+const today = () => bjDay()
 const hhmm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 const parseHHMM = (s) => { const [h, m] = String(s).split(':').map(Number); return (h === 24 ? 1440 : h * 60) + (m || 0) }
-const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() }
+const nowMin = () => bjNowMin()
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const cfg = load(CFG, DEFAULTS)

@@ -12,6 +12,7 @@
 //     匿名✗ + 登录态✗ → 真的不存在
 //
 // 用法: node comment-exists.mjs <rpid> <aid> [bvid]
+import { bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -46,7 +47,7 @@ if (bd.code === 0) {
   const root = bd.data?.root
   if (root) {
     console.log(`    根评论存在 ✓  ${root.member?.uname}: ${String(root.content?.message ?? '').slice(0, 90)}`)
-    console.log(`    rpid=${root.rpid}  ctime=${new Date(root.ctime * 1000).toLocaleString('zh-CN')}`)
+    console.log(`    rpid=${root.rpid}  ctime=${bjServer(root.ctime)}`)
     const members = root.content?.members ?? []
     console.log(`    @解析: ${members.length ? members.map((m) => `${m.uname}(mid ${m.mid})`).join(', ') : '该接口未回报 members'}`)
   } else {
@@ -70,7 +71,7 @@ try {
     if (hit) {
       foundInMain = true
       console.log(`\n[d] 主列表第 ${pn} 页找到 ✓  ${hit.member?.uname}: ${String(hit.content?.message ?? '').slice(0, 60)}`)
-      console.log(`    state=${hit.state}  like=${hit.like}  ctime=${new Date(hit.ctime * 1000).toLocaleString('zh-CN')}`)
+      console.log(`    state=${hit.state}  like=${hit.like}  ctime=${bjServer(hit.ctime)}`)
     } else {
       console.log(`\n[d] 主列表第 ${pn} 页 ${list.length} 条，没找到（继续翻）`)
     }

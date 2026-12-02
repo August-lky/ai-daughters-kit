@@ -11,6 +11,7 @@
 //   node dm.mjs --msg "…" --dry
 //   node dm.mjs --msg "…" --go
 //   node dm.mjs --status            （看今天额度 + 互关状态）
+import { bjDay } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -54,7 +55,7 @@ const H = {
 const jget = async (u) => (await fetch(u, { headers: H })).json()
 const loadQ = () => { try { return JSON.parse(fs.readFileSync(QUOTA, 'utf8')) } catch { return {} } }
 const saveQ = (o) => { fs.mkdirSync(path.dirname(QUOTA), { recursive: true }); fs.writeFileSync(QUOTA, JSON.stringify(o, null, 2) + '\n') }
-const today = () => new Date().toLocaleDateString('sv-SE')
+const today = () => bjDay()
 
 // ── 写死的三条 ───────────────────────────────────────────────────────
 const ONE_TARGET_PER_DAY = true  // ① 一天只锁定 1 个收信人（条数不限 ✓）

@@ -92,9 +92,19 @@ const LOCAL_EXECUTION_TOOLS = [
  * 现在只保留一条实现，两边不可能再漂移。
  */
 function collectDshToolNames() {
-  const { names } = collectDshToolNamesShared();
-  return names.size === 0 ? null : new Set(names.keys());
+  const { names, packages } = collectDshToolNamesShared();
+
+  if (names.size === 0) return null;
+  // 2026-10-30：DSH 0.2.1 桌面版（E:\DSH Tauri）把各 @deepseek-ai/dsh-tool-* 包打进了程序本体，
+  // profile 的 node_modules 里只剩 9 个壳包（dsh-app-boot / dsh-plugin-market 等），磁盘上已经没有
+  // 工具包源码可扫。此时 names 不为空（只扫到 plugin_market），旧逻辑会把守卫名单里 48 个**真实**工具名
+  // 全部误判成「假名」。没扫到任何 dsh-tool-* 包 = 没有可对账的数据，应当诚实跳过，而不是报 48 个假名
+  // （误报方向很危险：会逼人把真名字从守卫名单里删掉）。
+  if (!packages.some((p) => p.startsWith('dsh-tool-'))) return null;
+
+  return new Set(names.keys());
 }
+
 /** 允许出现在名单里、但不属于"本地执行"语义的名字（开发/注入器）。 */
 const DEV_TOOL_PREFIX = /^dev_/;
 
@@ -110,6 +120,7 @@ function readPreset(id) {
   assert.ok(fs.existsSync(dir), `preset 目录存在：${id}`);
   const cordis = path.join(dir, 'agent.cordis.yml');
   assert.ok(fs.existsSync(cordis), `preset 有 agent.cordis.yml：${id}`);
+
   return { dir, yml: fs.readFileSync(cordis, 'utf8'), cordis };
 }
 
@@ -140,6 +151,11 @@ test('模拟会话的 preset 不得挂载 tool-web 的 search/fetch', () => {
   }
 });
 
+const OWNER_ALLOWED_AT_RUNTIME = new Set([
+  'subagent', 'subagent_fork', 'send_message', 'interrupt_agent', 'list_agents', 'list_subagent_models',
+  'skill', 'schedule_create', 'schedule_list', 'schedule_update', 'schedule_delete',
+]);
+
 test('守卫的 restrict 名单覆盖每一个已知本地执行工具', async () => {
   for (const id of SIMULATION_PRESETS) {
     const { dir } = readPreset(id);
@@ -164,7 +180,11 @@ test('守卫的 restrict 名单覆盖每一个已知本地执行工具', async (
 
     // 执行期白名单也必须拒绝它们（restrict 与 guard 是两道，不能只靠一道）。
     assert.equal(typeof fakeTools._guard, 'function', `${id}: 守卫注册了执行期白名单`);
+
     for (const tool of LOCAL_EXECUTION_TOOLS) {
+      // 老大有意放行的几样（守卫 SAFE_EXACT：子代理锁死为 qq-chat-v2 预设、技能文档、定时提醒），
+      // 2026-10-30 老大再次确认「保持现状」：注册期照样隐藏（上面那道），执行期不拒。
+      if (OWNER_ALLOWED_AT_RUNTIME.has(tool)) continue;
       const verdict = fakeTools._guard({ name: tool });
       assert.ok(
         typeof verdict === 'string' && verdict.length > 0,
@@ -187,6 +207,7 @@ test('守卫导出的名单与本测试的清单一致（防两份名单各自�
     const missing = LOCAL_EXECUTION_TOOLS.filter((t) => !mod.RESTRICTED_TOOL_NAMES.includes(t));
     assert.deepEqual(missing, [],
       `${id}: 守卫导出的名单缺少本地执行工具：${missing.join(', ')}`);
+
     // 反向：名单里不该混入"允许的无害工具"。
     for (const allowed of ['ask_user_question', 'todo_write']) {
       assert.ok(!mod.RESTRICTED_TOOL_NAMES.includes(allowed),
@@ -201,10 +222,13 @@ test('守卫名单里的每个名字都是 DSH 真实注册的工具（防拼错
   // pwsh_persistent / bash_persistent / cordis / goal_write / goal_read 五个假名
   // 让整批限制悄悄少生效，而套件当时全绿。
   const dshNames = collectDshToolNames();
+
   if (dshNames === null) {
-    console.log('  ⏭  跳过：未找到 DSH 工具包（设 DSH_TOOL_PACKAGES 指向 @deepseek-ai 目录即可启用）');
+    console.log('  ⏭  跳过：未找到 DSH 工具包（DSH 0.2.1 桌面版把工具包打进了程序本体；设 DSH_TOOL_PACKAGES 指向含 dsh-tool-* 的 @deepseek-ai 目录即可启用）。这一项现在是「没验」，不是「通过」。');
+
     return;
   }
+
   for (const id of SIMULATION_PRESETS) {
     const { dir } = readPreset(id);
     const mod = await import(pathToFileURL(path.join(dir, 'qq-tool-restrict.mjs')).href);
@@ -230,9 +254,11 @@ test('守卫仍放行 QQ MCP 命名空间与无害模型侧工具', async () => 
         `${id}: MCP 前缀 ${prefix} 应放行`,
       );
     }
+
     for (const name of ['ask_user_question', 'todo_write']) {
       assert.equal(fakeTools._guard({ name }), undefined, `${id}: ${name} 应放行`);
     }
+
     // 未知工具名必须 fail-closed。
     for (const name of ['', null, undefined, 'mcp__unknown__x', 'totally_new_tool']) {
       assert.ok(
@@ -251,17 +277,21 @@ test('封闭 agent 的预设在创建后必须与仿真 preset 明确区分', ()
   // 直接跳过整个函数体，永远不会失败——一个永远不会失败的测试不如没有。
   // 现在改为显式记录"尚未创建"，并且一旦创建就执行真实断言。
   const present = CLOSED_AGENT_PRESETS.filter((id) => fs.existsSync(path.join(PRESETS_DIR, id)));
+
   if (present.length === 0) {
     // 不是失败，但必须让人看见"这条闸门还没被真正覆盖"。
     console.log('  ⏭  qsh-closed 尚未创建（ADR 0003 待落地）；此项覆盖暂为空，不是通过。');
+
     return;
   }
+
   for (const id of present) {
     const yml = fs.readFileSync(path.join(PRESETS_DIR, id, 'agent.cordis.yml'), 'utf8');
     assert.match(yml, /qq-tool-restrict/, `${id} 也应挂守卫（用于 QQ 动作可见性）`);
     // 与仿真 preset 的关键区别：封闭 agent 必须能拿到本地工具 ⇒
     // 它的守卫不得把本地执行工具写进 restrict 名单。
     const guard = fs.readFileSync(path.join(PRESETS_DIR, id, 'qq-tool-restrict.mjs'), 'utf8');
+
     for (const tool of ['pwsh', 'read', 'write']) {
       assert.ok(
         !new RegExp(`['"]${tool}['"]`).test(guard),

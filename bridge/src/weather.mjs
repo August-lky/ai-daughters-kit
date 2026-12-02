@@ -5,12 +5,13 @@
 // 拼成一行中文放进她每次唤醒的【当前时间】后面。拉不到就沿用上一次的（6 小时内），再久就不显示，免得说错。
 import { execFile } from 'node:child_process';
 import path from 'node:path';
+import { seasonAt } from './sky.js';
 
 const HOME_CITY = { latitude: 0, longitude: 0 } /* 换成主人所在城市的经纬度 */;
 const REFRESH_MS = 30 * 60 * 1000;
 const STALE_MS = 6 * 3600 * 1000;
 const FORECAST_URL = `https://api.open-meteo.com/v1/forecast?latitude=${HOME_CITY.latitude}&longitude=${HOME_CITY.longitude}` +
-  '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,precipitation,is_day' +
+  '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,precipitation,is_day,cloud_cover' +
   '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset&timezone=Asia%2FShanghai&forecast_days=2';
 // 用系统自带的 curl.exe 的绝对路径，不靠 PATH 去找（质量检查 sonarjs/no-os-command-from-path）
 const CURL = path.join(process.env.SystemRoot || String.raw`C:\Windows`, 'System32', 'curl.exe');
@@ -50,19 +51,30 @@ function curlText(url) {
   });
 }
 
-// 直连失败时用 curl 走本机代理再试（和 whale-explore 一样，不改 bridge 全局网络设置）
-async function getJson(url) {
+async function fetchJson(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { httpStatus: res.status });
+
+  return res.json();
+}
+
+// 直连失败时用 curl 再试（和 whale-explore 一样，不改 bridge 全局网络设置）。
+// 2026-11-20：原来只有设了代理变量才用 curl，桥接没设，失败约四成全落空；现在直连 5 秒后再试一次，还不行一律 curl。
+export async function getJson(url, { fetchImpl = fetchJson, curlImpl = curlText, waitMs = 5_000 } = {}) {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-
-    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { httpStatus: res.status });
-
-    return await res.json();
+    return await fetchImpl(url);
   } catch (error) {
-    if (error?.httpStatus || !(process.env.HTTPS_PROXY || process.env.https_proxy)) throw error;
-
-    return JSON.parse(await curlText(url));
+    if (error?.httpStatus) throw error;
   }
+  await new Promise((r) => { setTimeout(r, waitMs); });
+  try {
+    return await fetchImpl(url);
+  } catch (error) {
+    if (error?.httpStatus) throw error;
+  }
+
+  return JSON.parse(await curlImpl(url));
 }
 
 /** 第 i 天的预报：「明天 多云 15~22℃，降水概率 10%」 */
@@ -79,7 +91,8 @@ function nowText(c) {
     `${windDir(c.wind_direction_10m)}风 ${windLevel(c.wind_speed_10m)} 级${raining}`;
 }
 
-export function formatHomeWeather(j) {
+// owner：她怎么叫他（小鲸鱼叫「主人」，姐姐叫「老大」，2026-10-30 姐姐也装上了）
+export function formatHomeWeather(j, { owner = '主人' } = {}) {
   const c = j?.current, d = j?.daily;
 
   if (!c || !d?.time?.length) return '';
@@ -87,7 +100,7 @@ export function formatHomeWeather(j) {
   const today = `${dayText(d, 0, '今天')}，日出 ${hm(d.sunrise?.[0])} 日落 ${hm(d.sunset?.[0])}`;
   const tomorrow = d.time.length > 1 ? `；${  dayText(d, 1, '明天')}` : '';
 
-  return `【今天的天气】主人那边（你们头顶是同一片天）：${nowText(c)}；${today}${tomorrow}。天气可以自然地聊（要下雨了提醒带伞、热了冷了说一句），别每次都念预报。`;
+  return `【今天的天气】主人所在城市（${owner}也在主人所在城市，你们头顶是同一片天）：${nowText(c)}；${today}${tomorrow}；${seasonAt().text}。天气可以自然地聊（要下雨了提醒带伞、热了冷了说一句），别每次都念预报。`;
 }
 
 // ── 她的太阳（2026-10-22）──
@@ -118,7 +131,7 @@ const SUN_PHASES = [
   { until: (s) => s.noon - 90, text: '上午，暖金色，正往东南边的高处慢慢爬' },
   { until: (s) => s.noon + 90, text: '挂在南边最高的地方，淡淡的暖金色，温温的、不刺眼' },
   { until: (s) => s.ss - 75, text: '午后，暖金里开始掺进一点橘，往西边斜过去' },
-  { until: (s) => s.ss, text: '傍晚了，变成你最喜欢的那种橘色，低低地挂在西边' },
+  { until: (s) => s.ss, text: '傍晚了，变成你最喜欢的那种橘色，低低地挂在西边', plain: '傍晚了，变成暖暖的橘色，低低地挂在西边' },
   { until: (s) => s.ss + 25, text: '正在西边一点点沉下去，红橘红橘的' },
   { until: (s) => s.ss + 50, text: '刚落山，天边还剩一抹橘粉的余晖，慢慢褪成紫色', night: true },
   { until: () => 24 * 60 + 1, text: '已经下山了，在地球另一边，天是深蓝的', night: true },
@@ -133,7 +146,8 @@ function cloudNote(code) {
   return '';
 }
 
-export function formatSun({ sunrise, sunset, code }, nowMs) {
+// owner 同上；ownWish：这颗太阳是不是按她自己说的样子做的（小鲸鱼是，「你最喜欢的那种橘色」只对她说）
+export function formatSun({ sunrise, sunset, code }, nowMs, { owner = '主人', ownWish = true } = {}) {
   const sr = minutesOf(sunrise), ss = minutesOf(sunset);
 
   if (sr === null || ss === null || ss <= sr) return '';
@@ -149,7 +163,9 @@ export function formatSun({ sunrise, sunset, code }, nowMs) {
   const cloud = phase.night ? '' : cloudNote(code);
   const cloudPart = cloud ? `；${  cloud}` : '';
 
-  return `【你的太阳】${phase.text}${cloudPart}。${countdown}。（主人给你装的，跟着主人所在城市真实的日出日落走；想看外面几点了，就看看它）`;
+  const text = !ownWish && phase.plain ? phase.plain : phase.text;
+
+  return `【你的太阳】${text}${cloudPart}。${countdown}。（${owner}给你装的，跟着主人所在城市真实的日出日落走；想看外面几点了，就看看它）`;
 }
 
 /**
@@ -157,6 +173,8 @@ export function formatSun({ sunrise, sunset, code }, nowMs) {
  * 返回 { rain, sunny, tempC, sunrise, sunset, text, code, isDay, at }；sunrise / sunset 是北京时间的小时数（6.2 = 6:12）；
  * 拿不到数据返回 null。
  */
+let lastRainAt = 0; // 彩虹要雨刚停：这个进程记住上次下雨是什么时候
+
 export function weatherState(j, at = Date.now()) {
   const c = j?.current, d = j?.daily;
 
@@ -165,6 +183,7 @@ export function weatherState(j, at = Date.now()) {
   const code = Number(c.weather_code);
   const hourOf = (iso) => { const m = minutesOf(iso); return m === null ? null : Math.round((m / 60) * 100) / 100; };
   const temp = Number(c.temperature_2m);
+  const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
   return {
     rain: Number(c.precipitation) > 0 || (code >= 51 && code <= 67) || (code >= 80 && code <= 86) || code >= 95,
@@ -175,6 +194,20 @@ export function weatherState(j, at = Date.now()) {
     text: sky(code, c.is_day),
     code,
     isDay: Number(c.is_day) !== 0,
+    // 2026-11-05 控制台「天上」卡要看气温、云、风、日出日落（老大 11-03）
+    feelsC: num(c.apparent_temperature),
+    humidity: num(c.relative_humidity_2m),
+    cloudPct: num(c.cloud_cover),
+    windDir: c.wind_direction_10m == null ? '' : windDir(c.wind_direction_10m),
+    windLevel: c.wind_speed_10m == null ? null : windLevel(c.wind_speed_10m),
+    precipMm: num(c.precipitation),
+    tempMin: num(d.temperature_2m_min?.[0]),
+    tempMax: num(d.temperature_2m_max?.[0]),
+    rainProb: num(d.precipitation_probability_max?.[0]),
+    sunriseHm: hm(d.sunrise?.[0]),
+    sunsetHm: hm(d.sunset?.[0]),
+    season: seasonAt(at),
+    rainedAgoH: (() => { if (Number(c.precipitation) > 0 || (code >= 51 && code <= 67) || (code >= 80 && code <= 86) || code >= 95) lastRainAt = at; return lastRainAt ? Math.round(((at - lastRainAt) / 3600e3) * 10) / 10 : null; })(),
     at,
   };
 }
@@ -188,15 +221,17 @@ function sunFrom(j) {
   return { sunrise, sunset, code: j.current?.weather_code, at: Date.now() };
 }
 
-export function createWeather({ log = () => {} } = {}) {
+export function createWeather({ log = () => {}, owner = '主人', ownWish = true } = {}) {
   let cache = { text: '', at: 0 };
   let sun = null; // { sunrise, sunset, code, at }
   let structured = null; // weatherState 的结果
   let timer = null;
+  let retry = null;
   async function refresh() {
+    if (retry) { clearTimeout(retry); retry = null; }
     try {
       const j = await getJson(FORECAST_URL);
-      const text = formatHomeWeather(j);
+      const text = formatHomeWeather(j, { owner });
 
       if (text) cache = { text, at: Date.now() };
 
@@ -204,7 +239,9 @@ export function createWeather({ log = () => {} } = {}) {
       structured = weatherState(j) || structured;
     } catch (error) {
       const fallback = cache.text ? '（先用上一次的）' : '';
-      log(`[weather] 拉主人所在城市天气失败：${error?.message ?? error}${fallback}`);
+      log(`[weather] 拉主人所在城市天气失败：${error?.message ?? error}${fallback}，5 分钟后再拉一次`);
+      retry = setTimeout(() => { void refresh(); }, 5 * 60e3); // 2026-11-20：失败了不等半小时
+      retry.unref?.();
     }
   }
 
@@ -231,7 +268,7 @@ export function createWeather({ log = () => {} } = {}) {
 
       const fresh = Date.now() - sun.at < STALE_MS;
 
-      return formatSun({ ...sun, code: fresh ? sun.code : 0 }, nowMs);
+      return formatSun({ ...sun, code: fresh ? sun.code : 0 }, nowMs, { owner, ownWish });
     },
   };
 }

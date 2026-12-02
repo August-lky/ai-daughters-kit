@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Q 版样图</title>
+<!-- 2026-11-05 3D 家的 Q 版小人样图：正面、侧面、背面并排（给老大看）。?who=fish|sister，?spin=1 慢慢转。 -->
+<style>
+html,body{margin:0;background:#eef1f5;font:14px "Microsoft YaHei",system-ui,sans-serif}
+canvas{display:block;width:100vw;height:auto}
+#tip{position:fixed;left:8px;bottom:6px;color:#667}
+</style>
+</head>
+<body>
+<div id="tip"></div>
+<script>
+'use strict';
+// 模块脚本带不了令牌头：令牌从地址栏或本地存储拿，拼进 importmap 里每个模块的地址（只在本机控制台用）
+(function () {
+  const qs = new URLSearchParams(location.search);
+  let t = qs.get('token');
+  try { if (t) localStorage.setItem('consoleToken', t); else t = localStorage.getItem('consoleToken'); } catch { /* 没存储也能用 */ }
+  const q = t ? `?token=${encodeURIComponent(t)}` : '';
+  const files = ['chibi.js', 'build.js', 'lineup.js'];
+  const imports = { three: `/vendor/three/three.module.min.js${q}`, 'three/addons/utils/BufferGeometryUtils.js': `/vendor/three/addons/utils/BufferGeometryUtils.js${q}`, 'three/addons/controls/OrbitControls.js': `/vendor/three/addons/controls/OrbitControls.js${q}` };
+  for (const f of files) imports[`/home3d/${f}`] = `/home3d/${f}${q}`;
+  const map = document.createElement('script');
+  map.type = 'importmap';
+  map.textContent = JSON.stringify({ imports });
+  document.head.appendChild(map);
+  const main = document.createElement('script');
+  main.type = 'module';
+  main.textContent = "import '/home3d/lineup.js';";
+  document.body.appendChild(main);
+})();
+</script>
+</body>
+</html>

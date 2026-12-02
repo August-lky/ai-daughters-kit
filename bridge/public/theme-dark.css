@@ -1,0 +1,140 @@
+/* 控制台统一深色主题（2026-11-05，老大看了 3D 大脑页喜欢它的深色，要所有控制台页面都换成同款）。
+   这一份是唯一的源头：改这里，再跑 node scripts/sync-theme.mjs，脚本把它原样抄进每个页面 head 末尾那段带 data-theme-dark 标记的 style 里。
+   （不用 link 引用：桥接的令牌闸门要请求头，样式表请求带不了，会 403。）
+   做法：每个页面原来都有自己的深色（data-theme="dark"），sync 脚本另在 head 最前面放一行脚本把主题固定成深色，
+   这里再把各页共用的颜色变量统一成 3D 大脑那一套（深海军蓝底、青色强调、金色点缀），并照顾按钮、输入框、表格、对话框这些。
+   只改样子，不动功能。:root:root:root 是为了压过各页自己的 :root[data-theme] 和媒体查询（特异性更高、又在最后）。 */
+
+:root:root:root {
+  color-scheme: dark;
+  /* 3D 大脑的那一套 */
+  --t-bg: #010810; --t-bg2: #041222; --t-panel: #071626; --t-panel2: #0a1d31; --t-sunken: #030d18;
+  --t-line: #173450; --t-line2: #22496b; --t-ink: #d7ecff; --t-ink-strong: #f2f9ff; --t-dim: #8fb3cf; --t-dim2: #6c8fac;
+  --t-accent: #46dfff; --t-accent-ink: #02131f; --t-accent-soft: rgba(70, 223, 255, .14); --t-gold: #ffb43c;
+  --t-ok: #4fd8a0; --t-bad: #ff7a7a; --t-warn: #ffc46b;
+
+  /* 各页通用的名字（daughters / body / library / brain / home / soul / chess） */
+  --bg: var(--t-bg); --card: var(--t-panel); --panel: rgba(7, 22, 38, .93); --ink: var(--t-ink); --muted: var(--t-dim);
+  --line: var(--t-line); --accent: var(--t-accent); --accent2: var(--t-gold); --chip: #0c2136;
+  --ok: var(--t-ok); --bad: var(--t-bad); --warn: var(--t-warn); --warm: var(--t-gold); --think: #b39bff; --sleepc: #9aa8ff;
+  --shadow: 0 0 0 1px rgba(80, 190, 255, .06), 0 8px 24px rgba(0, 0, 0, .45);
+  --add: #0f3324; --del: #3a1820; --fish: #6fc8ff; --sis: #ffae7a; --fishSoft: #0b2233; --sisSoft: #2a1a12; --warnBg: #3a1d14;
+  --grid: rgba(80, 190, 255, .06); --halo: var(--t-bg);
+
+  /* 控制台（console.html）自己的那一大套 */
+  --surface: var(--t-panel); --surface-subtle: #081a2c; --surface-sunken: var(--t-sunken); --surface-hover: #0d2540;
+  --surface-chip: #0c2136; --surface-chip-strong: #12304c; --surface-open: #081a2c;
+  --topbar-bg: rgba(1, 8, 16, .94); --save-bar-bg: rgba(4, 18, 34, .96); --overlay: rgba(0, 4, 10, .66);
+  --card-border: var(--t-line); --border: var(--t-line); --border-input: var(--t-line2); --border-chip: var(--t-line);
+  --border-strong: var(--t-line2); --border-dashed: var(--t-line2); --border-subtle: #0f2840;
+  --text: var(--t-ink); --text-strong: var(--t-ink-strong); --text-input: var(--t-ink); --text-secondary: var(--t-dim);
+  --label: var(--t-dim); --muted-soft: var(--t-dim2); --placeholder: #5f81a0; --icon: var(--t-dim); --eyebrow: var(--t-accent);
+  --code-fg: #9fd8ff; --code-fg-strong: #c4e8ff; --pre-fg: #a9c8e0;
+  --accent-hover: #7be9ff; --accent-border: var(--t-accent); --accent-soft-bg: var(--t-accent-soft); --accent-soft-bg-active: rgba(70, 223, 255, .2);
+  --accent-soft-fg: var(--t-accent); --accent-soft-fg-muted: #7fc6dd; --accent-border-soft: rgba(70, 223, 255, .35);
+  --accent-border-soft-hover: rgba(70, 223, 255, .5); --accent-border-active: var(--t-accent); --accent-border-hover: #7be9ff;
+  --accent-border-focus: var(--t-accent); --accent-ring: rgba(70, 223, 255, .12);
+  --danger: #2a1018; --danger-border: #6b2a35; --danger-hover-bg: #3a1622; --err: var(--t-bad);
+  --pill-blue-bg: rgba(70, 223, 255, .14); --pill-blue-fg: #7be9ff; --pill-green-bg: rgba(79, 216, 160, .14); --pill-green-fg: var(--t-ok);
+  --pill-red-bg: rgba(255, 122, 122, .14); --pill-red-fg: var(--t-bad);
+  --warn-bg: rgba(255, 180, 60, .1); --warn-border: rgba(255, 180, 60, .35); --warn-fg: var(--t-warn); --warn-fg-strong: var(--t-gold);
+  --dot-idle: #5fae9c; --dot-offline: #5a6f85; --focus-ring: var(--t-accent); --focus-ring-modal: var(--t-accent);
+  --toast-bg: #0c2136; --toast-fg: var(--t-ink);
+  --shadow-card: 0 0 0 1px rgba(80, 190, 255, .05), 0 10px 28px rgba(0, 0, 0, .4); --shadow-md: 0 4px 15px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 15px 45px rgba(0, 0, 0, .55); --shadow-modal: 0 24px 80px rgba(0, 0, 0, .7); --shadow-log: 0 6px 30px rgba(0, 0, 0, .5);
+  --decor-a: rgba(70, 223, 255, .06); --decor-b: rgba(213, 59, 255, .05);
+}
+
+/* 底色：深海军蓝，上面一层很淡的青、紫光晕（跟 3D 大脑的背景一样的意思） */
+html:root:root { background: var(--t-bg); }
+body {
+  background: radial-gradient(1200px 700px at 12% -10%, rgba(0, 150, 220, .10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(213, 59, 255, .06), transparent 55%), var(--t-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--t-ink);
+  font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+::selection { background: rgba(70, 223, 255, .32); color: #fff; }
+a { color: var(--t-accent); }
+a:hover { color: #7be9ff; }
+hr { border-color: var(--t-line); }
+
+/* 按钮：深底、细青边，按下 / 选中是青色 */
+button, .btn, input[type="button"], input[type="submit"] {
+  color: var(--t-ink);
+  background-color: rgba(10, 30, 50, .75);
+  border-color: var(--t-line2);
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--t-accent); color: #fff; }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { border-color: var(--t-accent); color: #fff; background-color: rgba(0, 120, 170, .45); }
+/* 各页「选中 / 主按钮」原来是强调色实底配白字；强调色换成亮青以后白字看不清，统一成 3D 大脑那种：半透明青底、青边、白字 */
+.seg button[aria-pressed="true"], .seg a[aria-current="page"], .tabs button[aria-pressed="true"], .btn, button.primary, button.active, .primary {
+  background: rgba(0, 120, 170, .5); border-color: var(--t-accent); color: #fff;
+}
+.btn:hover, button.primary:hover:not(:disabled), button.active:hover, .primary:hover { background: rgba(0, 140, 195, .62); }
+/* 小标签：实底改成同色淡底 + 同色字 */
+.badge.ok { background: rgba(79, 216, 160, .16); color: var(--t-ok); }
+.badge.warn { background: rgba(255, 196, 107, .16); color: var(--t-warn); }
+.badge.bad { background: rgba(255, 122, 122, .16); color: var(--t-bad); }
+.nums .chip.key { background: rgba(70, 223, 255, .16); color: var(--t-accent); }
+
+/* 输入框、下拉、多行 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea {
+  color: var(--t-ink);
+  background-color: var(--t-sunken);
+  border-color: var(--t-line2);
+}
+input::placeholder, textarea::placeholder { color: #5f81a0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--t-accent); box-shadow: 0 0 0 3px rgba(70, 223, 255, .16); }
+select option { background: var(--t-panel); color: var(--t-ink); }
+input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter { accent-color: var(--t-accent); }
+:focus-visible { outline-color: var(--t-accent); }
+
+/* 表格 */
+table { border-color: var(--t-line); }
+th { color: var(--t-dim); background-color: rgba(10, 30, 50, .6); border-color: var(--t-line); }
+td { border-color: var(--t-line); }
+tbody tr:hover td { background-color: rgba(70, 223, 255, .04); }
+
+/* 对话框、折叠块、代码 */
+dialog { color: var(--t-ink); background: var(--t-panel); border: 1px solid var(--t-line2); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .7); }
+dialog::backdrop { background: rgba(0, 4, 10, .66); }
+details > summary { color: var(--t-ink); }
+code, kbd, pre { color: #a9d8f5; }
+pre, code { background-color: rgba(3, 13, 24, .8); }
+mark { background: rgba(255, 180, 60, .28); color: #fff; }
+
+/* 滚动条 */
+* { scrollbar-color: #1d4566 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #16364f; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #22557a; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 主题固定成深色了，各页原来的「深浅色」开关就收起来（开关本身的代码没动） */
+#themeBtn, #themeToggle { display: none !important; }
+
+/* ── 共用顶栏（public/nav.js 放进各页顶栏）：第一行站名 + 全站入口（当前页高亮）+ 最右北京时间，第二行是这一页自己的工具 ── */
+.site-bar-host { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; padding-bottom: 8px; justify-content: flex-start; }
+.site-dup { display: none !important; }
+#siteNav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#siteNav .site-name { font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--t-ink-strong); white-space: nowrap; }
+#siteNav .site-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#siteNav .site-links a {
+  color: var(--t-ink); text-decoration: none; font-size: 13px; line-height: 1.4; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--t-line2); border-radius: 14px; background: rgba(10, 30, 50, .7);
+}
+#siteNav .site-links a:hover { border-color: var(--t-accent); color: #fff; }
+#siteNav .site-links a[aria-current="page"] { border-color: var(--t-accent); color: #fff; background: rgba(0, 120, 170, .5); }
+/* 第一行：站名 + 全站入口 ……… 北京时间；第二行：这一页自己的工具（site-gap 是换行用的空元素） */
+#siteNav { order: -3; }
+#siteClock { order: -2; margin-left: auto; color: var(--t-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-gap { order: -1; flex: 0 0 100%; height: 0; }
+[data-site-tools] { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+@media (max-width: 760px) {
+  #siteNav { gap: 6px; }
+  #siteNav .site-name { display: none; }
+  #siteNav .site-links a { padding: 2px 8px; font-size: 12px; }
+}

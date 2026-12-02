@@ -34,6 +34,10 @@
 | 写书本子（设定集、写之前 / 写之后的指导） | `bridge/src/novel.js`、`novel-tools.js`；书本身存在 `共享/合写/`，不在仓库里 |
 | 激素（驱力）、影子观察、喂事件 | `bridge/src/hormones.js`、`hormone-shadow.js`、`hormone-feed.js`（目前只记录，不推着她做事） |
 | 心情（一人一份）、self_view、自然醒 | `bridge/src/mood.js`、`self-view.js`；自然醒在 `bridge.js` 的 `enterSleep` / `maybeSleepEndV2` 和 `sister.mjs` |
+| 身体（困、饿、疼、缺觉、营养、手上的事和出岔子）、器官 | `bridge/src/physio/`（`core.js` 收口）、`bridge/src/organs/`；身上那句话是 `body-felt.js`。身体相关的读数一律走身体核心，别另算 |
+| 家（走动、厨房、衣柜洗衣、卫生间、雨具……）、3D 家 | `bridge/src/home.js` 和 `kitchen.js`、`clothes.js`、`bathroom.js` 等；3D 在 `bridge/public/home3d/`，户型先改图纸 `plan.js` |
+| 经历库、灵魂几层、此刻的我、心 | `bridge/src/experience*.js`、`soul-*.js`、`self-now.js`、`heart.js`；内容是她们自己写的，在脑子里，不在仓库里 |
+| 会话互通（把别处的事递给正在说话的她） | `bridge/plugins/dsh-session-link/`、`bridge/src/session-link.js` |
 | 此刻在别处、实时区缓冲、聊天记录索引、看图缓存 | `bridge/src/elsewhere.js`、`live-buffer.js`、`chatlog.js`、`image-view.js` |
 | **给主人看的网页**（控制台、大脑页面）和它们的后端 | `bridge/public/daughters.html`、`brain.html`、`vendor/`；`bridge/src/daughters-console.js`、`daughters-data.js` |
 | B 站插件（第三方 MIT） | `bridge/plugins-ext/dsh-bili-whale/` |
@@ -134,6 +138,6 @@
 - QQ 号、群号换成了代号（`QQ#12`、`群#3`、`QQ主人`、`QQ小鲸鱼`、`QQ姐姐`）；
 - 群友昵称和群名换成了 `群友A`、`群A`；
 - 代码里的号码换成了假数字（10001 起）；
-- 脑子目录、聊天记录、形象图、索引、合写的书、状态目录一律不导出；`bridge/brain/` 只有程序和只含相对路径的 `brains.json`。
+- 脑子目录、聊天记录、形象图（含 3D 家的立牌、人体页剪影）、姐姐卡上原来的性格底子、索引、合写的书、状态目录一律不导出；服务器地址换成 `houchao.example.com`；`bridge/brain/` 只有程序和只含相对路径的 `brains.json`。
 
 所以测试里的号码不对应任何真人。不要试图还原它们。

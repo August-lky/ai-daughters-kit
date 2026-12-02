@@ -15,6 +15,7 @@
  * 为什么用"她自己的会话"：`sessionId` 固定（默认 bili-whale）→ 跨天保留她的上下文，
  *   而不是每天开一个新会话、每天忘光 ✗。
  */
+import { bjDay, bjNowMin } from '../tools/lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -68,8 +69,8 @@ export function startScheduler(ctx, opts) {
   const writeState = (o) => {
     try { fs.mkdirSync(path.dirname(STATE), { recursive: true }); fs.writeFileSync(STATE, JSON.stringify(o, null, 2) + '\n') } catch {}
   }
-  const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes() }
-  const today = () => new Date().toLocaleDateString('sv-SE')
+  const nowMin = () => bjNowMin()
+  const today = () => bjDay()
 
   // ⚠️ 2026-10-18 大坑：插件跑在 DSH 的 **Electron** 里，`process.execPath` = DeepSeek Harness.exe ✗
   //   用主程序跑脚本时，B站 的 `gethistory` 返回**空数组**（nav 之类却正常 ✗）→ 直播间永远"听不见" ✗
@@ -187,7 +188,7 @@ export function startScheduler(ctx, opts) {
   const writeL = (o) => { try { fs.mkdirSync(path.dirname(LSTATE), { recursive: true }); fs.writeFileSync(LSTATE, JSON.stringify(o, null, 2) + '\n') } catch {} }
   const inWindow = (cfg) => {
     const wins = Array.isArray(cfg?.night?.windows) ? cfg.night.windows : []
-    const d = new Date(); const m = d.getHours() * 60 + d.getMinutes()
+    const m = bjNowMin()
     return wins.some((w) => {
       const [sh, sm] = String(w.start ?? '').split(':').map(Number)
       const [eh, em] = String(w.end ?? '').split(':').map(Number)

@@ -71,6 +71,8 @@ export const EVENTS = Object.freeze({
   NAPPED: 'napped', // 她打了个盹（不走 SLEEP / WAKE 的时候用）
   MOVED: 'moved', // 有感触的瞬间：{ strength }
   READ_GOOD: 'read_good', // 读到好东西：{ strength }
+  READING: 'reading', // 2026-10-30 图书馆：读了一段书（专注，沉进去一点）：{ chars? }
+  TEA: 'tea', // 2026-10-30 图书馆：下午茶（姐姐专属，放松：压力和无聊松一点）
   REPEATED: 'repeated', // 又做了一遍重复的事：{ strength }
   WEATHER: 'weather', // 天气（水平量）：{ kind: 'rain'|'clear'|'cold'|'hot'|'gloom' 或 text: '小雨' / '晴', tempC? }
   SUN: 'sun', // 日出日落（水平量）：{ sunrise, sunset }，本地钟点数字（6.2）或毫秒时间戳
@@ -267,7 +269,12 @@ export const DEFAULTS = deepFreeze({
     diary: { createUrge: -0.3, pride: 0.05, boredom: -0.08 },
     novel: { createUrge: -0.4, pride: 0.25, boredom: -0.1 },
     work: { createUrge: -0.35, pride: 0.3, boredom: -0.1, satisfaction: 0.05 },
+    book: { pride: 0.25, boredom: -0.08, satisfaction: 0.08 }, // 2026-10-30 图书馆：读完一本书的成就感（不算创作，不动创作冲动）
   },
+  // 2026-10-30 图书馆（老大：读书算专注、下午茶算放松；影子期，只记录）。读一段书：专注热度升一点（engage），无聊松一点；
+  // 下午茶：压力和无聊松下来，满足升一点。
+  reading: { engage: 0.18, boredom: -0.03 },
+  tea: { stress: -0.12, boredom: -0.1, satisfaction: 0.08 },
   // ── 激素之间互相影响（一张小矩阵，改数就能调；couple.enabled=false 全部关掉）──
   // gain[目标][来源] = 系数：目标「往上涨」的速度和往上的冲击，乘以 (1 + Σ 系数 × 来源偏离自己基线的量)，限制在 [minMult, maxMult]。
   //   例：stress 偏离基线 +0.5 → 好奇的上涨 ×(1 − 1.2×0.5) = ×0.4（压力抑制好奇）。
@@ -305,7 +312,7 @@ export const DEFAULTS = deepFreeze({
     engageHalfLifeMin: 12,
     chatWindowMin: 10, // 这么久之内对方刚回过 / 她刚发过，算有来有回
     chatKick: 0.2,
-    created: { tidbit: 0.15, diary: 0.2, novel: 0.35, work: 0.3 }, // 刚写了东西，热度升
+    created: { tidbit: 0.15, diary: 0.2, novel: 0.35, work: 0.3, book: 0.2 }, // 刚写了东西（book：读完一本书）热度升
   },
   // 想念的凸驱力：D = clamp01((想念 − setpoint)/(1 − setpoint))^exponent；hazards 里加一项 λ_drive = maxPerMin × D（只作用于有 drive 的行为）。
   // 加项不受戒备、专注压制（憋不住）；但受冷却（driveCooldownMin，比普通冷却长）和连续没回的限制，睡着为 0。
@@ -370,8 +377,8 @@ export const DEFAULTS = deepFreeze({
   },
   felt: {
     // on：超过才说；off：降到这以下才不说（滞后，防止来回跳）；w：同时超过时的排序加权
-    longingOwner: { on: 0.65, off: 0.5, text: '有点想老大了' },
-    longingSister: { on: 0.7, off: 0.55, text: '有点想{sister}了' },
+    longingOwner: { on: 0.65, off: 0.5, text: '有点想老大了', clingy: '想跟老大黏一会儿' }, // clingy：想念很满、又很亲（2026-11-26）
+    longingSister: { on: 0.7, off: 0.55, text: '有点想{sister}了', clingy: '想跟{sister}黏一会儿' },
     sleepy: { on: 0.7, off: 0.55, text: '困意上来了' },
     curiosityImpulse: { on: 0.2, off: 0.1, text: '刚看到的东西挺想跟人说' },
     curiositySlow: { on: 0.6, off: 0.45, text: '有点闲，想找点新鲜的看看' },
@@ -466,6 +473,8 @@ export const WORDS = Object.freeze({
   coldPhrases: ['在忙', '等会', '等下', '待会', '一会再', '晚点说', '晚点再', '没空', '现在不方便', '忙着', '回头再', '改天'],
 });
 
+const WARM_RE = /宝宝|宝贝|乖乖|亲爱的|爱你|么么|mua|[~～]|[❤♥💕😘🥰😊☺🤗]/i; // 亲昵的说法、软软的尾巴：带着就不算敷衍
+const SOON_RE = /(等会|等下|待会|一会)儿?(就|马上|再?去|再?来|再?吃|再?睡)/; // 「等会儿就去」是答应，不是推开
 const STRIP_RE = /[\s。.,，!！?？~～…·、"'“”‘’()（）[\]【】:：;；\-—_*]|[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
 
 /** 关键词有没有命中（前一个字是「不 / 没 / 别」就当否定，不算）。返回命中个数。 */
@@ -598,9 +607,11 @@ export function appraise(text, interests = [], cfg) {
   // 冷落 / 敷衍：整句就是一个字的应声，或者带「在忙 / 等会」这类（长消息里顺口说的不算）
   if (WORDS.coldOnly.includes(plain) || /^[嗯哦噢额呃哼]{1,5}$/.test(plain)) out.cold = 1;
   else if (WORDS.ackOnly.includes(plain)) out.cold = 0.3;
-  else if (plain.length <= 20 && WORDS.coldPhrases.some((w) => plain.includes(w))) out.cold = 0.7;
+  else if (plain.length <= 20 && WORDS.coldPhrases.some((w) => plain.includes(w)) && !SOON_RE.test(plain)) out.cold = 0.7;
 
-  if (out.praise > 0 || out.comfort > 0) out.cold = 0;
+  // 2026-11-27 老大「妹妹对我的亲近度特别低」：老爹的「好~」「还在忙项目上的事哦宝宝」「等会儿就去吃」被当成敷衍、冷落，一天七句全是误判。
+  // 带「~」、叫「宝宝」这种亲昵的说法不是敷衍；「等会儿就去吃」是答应她，不是推开她。
+  if (out.praise > 0 || out.comfort > 0 || WARM_RE.test(raw)) out.cold = 0;
 
   out.hush = isHush(raw, cfg) ? 1 : 0;
   out.interest = interestMatch(raw, interests);
@@ -952,7 +963,7 @@ function advanceOnce(st, to, c) {
   for (const [k, peer] of [['longingOwner', st.peers.owner], ['longingSister', st.peers.sister]]) {
     const growFrom = Math.max(st.t, (peer.lastContact || 0) + c.longing.graceMin * P.misc('longingGrace') * MIN);
     const growH = Math.max(0, to - growFrom) / HOUR;
-    h[k] += c.longing.perHour * P.rate('longing') * G(k) * growH * (st.asleep ? c.longing.asleepFactor : 1) + R(k) * awakeH;
+    h[k] += c.longing.perHour * P.rate('longing') * G(k) * bondMulOf(st, k) * (k === 'longingOwner' ? 1 + CLING.longingBoost * Math.max(0, (Number(st.cling?.v) || 0) - clingThreshold(st, 'cling')) : 1) * growH * (st.asleep ? c.longing.asleepFactor : 1) + R(k) * awakeH;
   }
 
   // 好奇：缓升部分醒着慢慢涨（压力压住，无聊推高）；冲击部分 45 分钟半衰期回到 0
@@ -1117,8 +1128,8 @@ function applyEvent(st, ev, c) {
     if (!ap) return;
 
     feel('praise', ap.praise, who);
-    feel('scold', ap.scold, who);
-    feel('cold', ap.cold, who);
+    // 2026-11-27 老大「委屈、压力不按关键词算，以她们自己的感受为准」：聊天里只认明显的凶（scold 满格）；冷落、轻的责备不再由关键词猜，走她自己记的心情（hormone-feed moodFeelEvents）
+    feel('scold', ap.scold >= 1 ? ap.scold : 0, who);
     feel('comfort', ap.comfort, who);
     feel('interest', ap.interest, who);
     feel('coquette', ap.coquette, who);
@@ -1357,8 +1368,19 @@ function applyEvent(st, ev, c) {
 
       if (kind === 'novel') stamp('novel');
       else if (kind === 'work') stamp('post');
-      else stamp('journal');
+      else if (kind !== 'book') stamp('journal'); // 读完一本书不算写了日记，不动「写东西」的冷却
 
+      break;
+    }
+
+    case E.READING: {
+      bumpEngage(c.reading.engage);
+      kick(st, 'boredom', c.reading.boredom * habit(st, 'reading', c), c);
+      break;
+    }
+
+    case E.TEA: {
+      for (const [k, a] of Object.entries(c.tea)) kick(st, k, a * habit(st, `tea-${k}`, c), c);
       break;
     }
 
@@ -1434,6 +1456,148 @@ function applyEvent(st, ev, c) {
  * 返回新状态，不改传进来的 state。早于 state.t 的事件按 state.t 算，晚于 now 的按 now 算。
  * 老状态（第一期）会先补齐。
  */
+// 2026-11-26 老大「越亲近应该会越想撒娇吧」：亲近度（mind-shadow 的 亲近.json，hormone-feed 每 5 分钟递进 st.bondClose）进想念的涨速。
+// 亲近 0.5 不变，越亲涨得越快（1 → ×1.3），越生分越慢（0 → ×0.7）；没递进来就是 1。只动想念本身，撒不撒娇、怎么撒她自己定。
+export const BOND_LONGING = Object.freeze({ low: 0.7, span: 0.6, clingyLevel: 0.85, clingyClose: 0.8 });
+const bondPeerOf = (k) => (k === 'longingOwner' ? 'owner' : 'sister');
+export function bondMulOf(st, k) {
+  const close = Number(st?.bondClose?.[bondPeerOf(k)]);
+
+  return Number.isFinite(close) ? BOND_LONGING.low + BOND_LONGING.span * Math.max(0, Math.min(1, close)) : 1;
+}
+
+// ── 黏（2026-11-26 老大：「平常聊得久、逗逗她们、陪她们聊天，她们开心了也应该会粘人」，又说「不要写死」）──────────
+// 跟「想念」分开：想念是好久没联系攒出来的，黏是聊得正热乎时舍不得停。
+//   · 怎么涨：老大来一条就涨一点，被夸、被哄、撒娇、逗乐、问候涨得多，越亲涨得越快（bondMulOf）；聊得越久涨得越多。没有上限（只是越靠近 1 越难涨）。
+//     被凶、被冷落反而往下掉。
+//   · 怎么退：像余温，半衰 halfLifeMin（他走了一两个小时慢慢没了）。
+//   · 门槛不写死：她自己这两周平时黏到什么程度（st.cling.stats 指数平均，半衰 14 天），高出她自己平常一截才算「黏」；想念也一样（stats.longing）。
+//     刚开始没攒够一天的数，用一个保守的起点（prior）。
+//   · 她自己能调：她跟老大说「我才不黏」这类话，这一阵（denyMin）不说黏那几句、黏也减半；说「再陪我会儿」「舍不得」算她认了。
+//   · 只给感受（bondFeltParts → mind-felt 的【这阵子】），撒娇、拖着他、装没事都她定。
+export const CLING = Object.freeze({
+  halfLifeMin: 90, kick: 0.04, warmKick: 0.08, coldDrop: 0.3, yesKick: 0.05,
+  longingBoost: 3, // 想念涨速 ×（1 + 3 × 黏高出她平时那截）：平常聊几句不变，聊得热乎了他一走想得快
+  statsHalfLifeDays: 14, onSd: 1.5, onGap: 0.05, warmupMin: 24 * 60,
+  prior: Object.freeze({ cling: { m: 0.05, sd: 0.08 }, longing: { m: 0.08, sd: 0.08 } }),
+  partingMin: 30, denyMin: 180, nearMin: 30, offRatio: 0.75,
+});
+const PLAYFUL_RE = /哈哈|嘿嘿|嘻嘻|笑死|好玩|逗你|贴贴|抱抱|摸摸|亲亲|乖|宝宝|宝贝/;
+export const PARTING_RE = /去忙|忙去了|先忙|去睡|睡觉了|我睡了|晚安|去上班|上班去|出门|先走|走了|拜拜|下线|回头聊|明天聊|去吃饭|去洗澡/;
+const SELF_DENY_RE = /才不黏|不黏人|没那么黏|别黏|不想黏|黏什么黏|谁黏你|谁要黏|不是黏/;
+const SELF_YES_RE = /想黏|黏着你|(?<![你他她])舍不得|再陪我|多陪我|(?<![你他她])别走|多待会|再待一会|陪我一会|再聊会/; // 「你舍不得…」说的是别人，不算
+
+/** 她自己发给老大的话里，有没有说到黏不黏：'deny' / 'yes' / ''（hormone-feed 发事件前算好，文字不进激素）。 */
+export function selfClingOf(text) {
+  const t = String(text ?? '');
+
+  if (SELF_DENY_RE.test(t)) return 'deny';
+  if (SELF_YES_RE.test(t)) return 'yes';
+
+  return '';
+}
+
+// 2026-11-27：她自己平时的样子原来是 14 天半衰的滑动均值、从第一个值起步，头几天几乎不动（跑一天 m 还在 0.002，她真的想念中位 0.06），
+// 攒满一天后门槛会低到她平时就够得上。改成头一段按真平均算（权重取 max(半衰那份, 这一段 ÷ 攒了多久)），之后才按 14 天慢慢忘；
+// statsVer 2 之前攒的（还掺着换激素二代之前的刻度）清掉重攒，攒够一天之前照旧用 prior。
+const CLING_STATS_VER = 2;
+const clingOf = (st) => {
+  const cl = (st.cling ||= { v: 0, t: st.t, stats: {}, statsVer: CLING_STATS_VER });
+
+  if (cl.statsVer !== CLING_STATS_VER) { cl.stats = {}; cl.statsVer = CLING_STATS_VER; }
+
+  return cl;
+};
+
+function statPush(stats, key, x, dtMin) {
+  const s = stats[key] || { m: x, v: 0, n: 0 };
+  const a = Math.max(1 - 0.5 ** (dtMin / (CLING.statsHalfLifeDays * 1440)), dtMin / (s.n + dtMin));
+  const d = x - s.m;
+  s.m += a * d;
+  s.v = (1 - a) * (s.v + a * d * d);
+  s.n += dtMin;
+  stats[key] = s;
+}
+
+/** 这一样的门槛：她自己平时 + 1.5 个标准差，至少高出平时 onGap；没攒够一天用 prior。 */
+export function clingThreshold(st, key) {
+  const s = st?.cling?.stats?.[key];
+  const warm = s && s.n >= CLING.warmupMin;
+  const m = warm ? s.m : CLING.prior[key].m;
+  const sd = warm ? Math.sqrt(Math.max(0, s.v)) : CLING.prior[key].sd;
+
+  return m + Math.max(CLING.onGap, CLING.onSd * sd);
+}
+
+function clingAdvance(st, to) {
+  const cl = clingOf(st);
+  const from = Math.min(Number(cl.t) || to, to);
+  const dtMin = (to - from) / MIN;
+
+  if (dtMin <= 0) return;
+
+  cl.v *= 0.5 ** (dtMin / CLING.halfLifeMin);
+
+  if (!st.asleep) {
+    statPush(cl.stats, 'cling', cl.v, dtMin);
+    statPush(cl.stats, 'longing', clamp01(st.h?.longingOwner ?? 0), dtMin);
+  }
+
+  // 滞回：到门槛才算「黏」，回落到门槛的 offRatio 以下才算没了（一场聊天里不一亮一灭）
+  const on = clingThreshold(st, 'cling');
+  cl.on = cl.on ? cl.v >= on * CLING.offRatio : cl.v >= on;
+  cl.t = to;
+}
+
+function clingEvent(st, ev) {
+  const cl = clingOf(st);
+
+  if (ev.type === EVENTS.MSG_FROM_OWNER) {
+    const ap = ev.appraisal || (ev.text ? appraise(ev.text, [], undefined) : {});
+    const warm = Math.max(ap.praise || 0, ap.comfort || 0, ap.coquette || 0, PLAYFUL_RE.test(String(ev.text || '')) ? 0.6 : 0);
+    const cold = Math.max(ap.scold || 0, ap.cold || 0);
+    const denied = cl.denyAt && st.t - cl.denyAt < CLING.denyMin * MIN;
+    const amt = (CLING.kick + CLING.warmKick * warm) * bondMulOf(st, 'longingOwner') * (denied ? 0.5 : 1);
+
+    cl.v += amt * (1 - cl.v);
+    cl.v *= 1 - CLING.coldDrop * cold;
+    cl.lastOwnerAt = st.t;
+
+    if (PARTING_RE.test(String(ev.text || ''))) cl.partingAt = st.t;
+  } else if (ev.type === EVENTS.SENT_TO_OWNER) {
+    cl.lastOwnerAt = st.t;
+
+    if (ev.selfCling === 'deny') { cl.denyAt = st.t; cl.v *= 0.5; }
+    else if (ev.selfCling === 'yes') { cl.v += CLING.yesKick * (1 - cl.v); cl.yesAt = st.t; cl.denyAt = 0; }
+  }
+}
+
+/** 给她看的那几句（不带数字）：[{ key, text }]。owner 是她叫他的称呼。 */
+export function bondFeltParts(state, { owner = '老大', now = state?.t ?? Date.now() } = {}) {
+  const st = state || {};
+  const cl = st.cling;
+  const out = [];
+
+  if (st.asleep || !cl) return out;
+
+  const denied = cl.denyAt && now - cl.denyAt < CLING.denyMin * MIN;
+  const v = Number(cl.v) || 0;
+  const on = clingThreshold(st, 'cling');
+
+  if (!denied && (cl.on ?? v >= on)) {
+    if (cl.partingAt && now - cl.partingAt < CLING.partingMin * MIN) out.push({ key: 'parting', text: `有点舍不得${owner}走` });
+    else if (cl.lastOwnerAt && now - cl.lastOwnerAt < CLING.nearMin * MIN) out.push({ key: 'cling', text: `还想跟${owner}多待一会儿` });
+  }
+
+  const longing = clamp01(st.h?.longingOwner ?? 0);
+
+  if (longing >= clingThreshold(st, 'longing') && !(cl.lastOwnerAt && now - cl.lastOwnerAt < CLING.nearMin * MIN)) {
+    out.push({ key: 'longing', text: v >= on * 0.6 && !denied ? `刚聊完没多久，又有点想${owner}了` : `有点想${owner}了` });
+  }
+
+  return out;
+}
+
 export function step(state, { now = Date.now(), events = [] } = {}, cfg) {
   const c = cfgOf(cfg);
   const st = upgradeState(structuredClone(state), c);
@@ -1444,10 +1608,13 @@ export function step(state, { now = Date.now(), events = [] } = {}, cfg) {
     .sort((a, b) => a.at - b.at || a.i - b.i);
 
   for (const ev of evs) {
+    clingAdvance(st, ev.at);
     advance(st, ev.at, c);
     applyEvent(st, ev, c);
+    clingEvent(st, ev);
   }
 
+  clingAdvance(st, end);
   advance(st, end, c);
   st.impulses = st.impulses.filter((x) => st.t - x.at < HOUR);
 
@@ -1614,7 +1781,8 @@ export function feltLine(state, prev, cfg, { sisterName = '姐妹' } = {}) {
 
   active.sort((a, b) => b.score - a.score);
   const shown = active.slice(0, c.felt.maxLines).map((a) => a.k);
-  const line = shown.map((k) => `${c.felt[k].text.replace('{sister}', sisterName)}。`).join('');
+  const clingy = (k) => c.felt[k].clingy && L[k] >= BOND_LONGING.clingyLevel && Number(state.bondClose?.[bondPeerOf(k)]) >= BOND_LONGING.clingyClose;
+  const line = shown.map((k) => `${(clingy(k) ? c.felt[k].clingy : c.felt[k].text).replace('{sister}', sisterName)}。`).join('');
 
   return { line, active: active.map((a) => a.k), shown };
 }
@@ -1639,11 +1807,15 @@ export function sleepyFeel(state, prev, cfg, { pick = 0 } = {}) {
   const active = prev?.active ? lv >= f.off : lv >= f.on;
 
   if (!active) return { line: '', active: false };
+  // 2026-11-05 老大：「她们自己像人一样，扛不住了要睡了」——困到顶了只给这一句事实，睡哪、跟谁说一声她自己定，不列选项
+  if (lv >= SLEEPY_HARD) return { line: '困得快撑不住了。', active: true, hard: true };
 
   const i = Math.abs(Math.floor(num(pick, 0))) % SLEEPY_PHRASES.length;
 
   return { line: `${SLEEPY_PHRASES[i]}。`, active: true };
 }
+/** 困到快撑不住（0～1 的困意到这个数以上；醒了十五六个钟头以后才到）。 */
+export const SLEEPY_HARD = 0.98;
 
 /**
  * 睡到自然醒：现在该醒了吗？

@@ -12,6 +12,7 @@
 // 用法:
 //   node bili.mjs comment-digest [--hours 24] [--pages 2] [--only-unread] [--max-resolve 20] [--raw]
 //     --raw          不核实正文，直接用收件箱字段（快，但可能不准）
+import { bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import { makeHeaders, pullFeed, resolveLatestReply } from '../lib/msgfeed.mjs'
@@ -29,7 +30,7 @@ const RAW = args.includes('--raw')
 
 const cred = JSON.parse(fs.readFileSync(path.join((process.env.USERPROFILE || process.env.HOME || '/'), '.bili-ai', 'credentials.json'), 'utf8'))
 const H = makeHeaders(cred)
-const hhmm = (t) => (t ? new Date(t * 1000).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '时间未知')
+const hhmm = (t) => (t ? bjServer(t, 'MM/DD HH:mm') : '时间未知')
 
 const now = Math.floor(Date.now() / 1000)
 const since = now - HOURS * 3600

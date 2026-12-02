@@ -13,6 +13,7 @@
  * 所有路由都过一遍 connection.requestRejection 的信任栅栏：DSH 的 Web 端口是回环地址，
  * 但浏览器里任何一个网页都能向回环发请求 —— 不加栅栏等于把配置与账号凭据开放给任意页面。
  */
+import { bjDay } from '../tools/lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -355,8 +356,8 @@ function isLoopbackReq(req) {
       const localHome = os.homedir()
       const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')) } catch { return null } }
       const quota = readJson(path.join(localHome, '.bili-ai', 'quota.json')) ?? { log: [] }
-      const today = new Date().toLocaleDateString('sv-SE')
-      const todays = (quota.log ?? []).filter((x) => String(x.at).startsWith(today))
+      const today = bjDay()
+      const todays = (quota.log ?? []).filter((x) => bjDay(Date.parse(x.at)) === today) // at 是本机钟的 UTC ISO
       const night = readJson(path.join(DSH_HOME, 'whale-night.json'))
       const replied = readJson(path.join(localHome, '.bili-ai', 'replied.json'))
       json(res, 200, {

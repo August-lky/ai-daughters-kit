@@ -105,9 +105,12 @@ export function createTokenLedger({
   priceTable = DEFAULT_PRICE_TABLE,
   resolveKey,
   maxLines = 20000,
-  now = () => Date.now()
+  now = () => Date.now(),
+  skewMs = () => 0
 } = {}) {
   if (typeof file !== 'string' || !file) throw new Error('createTokenLedger: file is required');
+  // 2026-11-06：行里的 t 是本机钟（DSH 事件的 time），峰谷档位要按北京真实钟点判断——计价、判档一律先扣偏差。
+  const priceAt = (t) => (Number(t) || now()) - (Number(typeof skewMs === 'function' ? skewMs() : skewMs) || 0);
 
   /** sessionId -> 最新一条投影基线 */
   const baselines = new Map();
@@ -127,6 +130,8 @@ export function createTokenLedger({
   let lastIngestAt = 0;
   let lastCompactedAt = 0;
   let droppedLines = 0;
+  /** 快照整批回放中：maybeCompact 暂停，回放结束只压缩一次 */
+  let batching = false;
 
   function keyOf(sessionId) {
     let key;
@@ -319,7 +324,11 @@ export function createTokenLedger({
    * 把它归进「未逐轮归属」。这样即使某个会话还没有投影基线，总量也依然精确。
    */
   function evictOldestSamples() {
-    const overflow = samples.size - maxLines;
+    // 2026-11-01：以前只淘汰到正好 maxLines 条——文件里还有基线和淘汰桶，总行数始终超线，
+    // 结果之后每来一条都整文件重写（重连补快照时一分钟两百多次、每次 5.7MB），卡住事件循环，QQ 连接跟着超时断开。
+    // 现在一次压到九成（扣掉基线和淘汰桶占的行），留出一成空间，下一次压缩要再攒约 maxLines/10 条
+    const target = Math.max(0, Math.floor(maxLines * 0.9) - baselines.size - evicted.size);
+    const overflow = samples.size - target;
     if (overflow <= 0) return 0;
     const ordered = [...samples.entries()].sort((a, b) => a[1].t - b[1].t);
     for (let i = 0; i < overflow; i += 1) {
@@ -342,7 +351,7 @@ export function createTokenLedger({
       if (Number.isFinite(sampleSeq) && sampleSeq >= 0) {
         acc.maxSeq = Math.max(Number(acc.maxSeq) >= 0 ? Number(acc.maxSeq) : -1, sampleSeq);
       }
-      const p = priceUsage(sample.buckets, { model: sample.model, at: sample.t || now(), table: priceTable });
+      const p = priceUsage(sample.buckets, { model: sample.model, at: priceAt(sample.t), table: priceTable });
       acc.cost += p.cost.total;
       acc.byTier[p.rates.tier] += p.cost.total;
       acc.estimated ||= p.rates.estimated;
@@ -371,6 +380,7 @@ export function createTokenLedger({
   }
 
   function maybeCompact() {
+    if (batching) return; // 整批回放期间不逐条压缩，结束后统一压一次
     if (journalLines <= maxLines && samples.size <= maxLines && !evictedDirty) return;
     const dropped = evictOldestSamples();
     if (dropped > 0) log(`token 账本：逐轮明细超过 ${maxLines} 条，已淘汰最旧的 ${dropped} 条（累计总量不受影响）`);
@@ -426,6 +436,11 @@ export function createTokenLedger({
     const sk = sampleKeyOf(sessionId, turn, step, retry);
     const prev = samples.get(sk);
     if (prev && seq >= 0 && prev.seq >= seq) return false;
+    // 2026-11-02：已淘汰的旧回合在内存里没有 prev 了，重连回放快照时会被当成新回合再收进来、
+    // 又触发一次整文件压缩（明细满 2 万条后每条约 1 秒，桥接卡几分钟、QQ 心跳超时断开），
+    // 还会把这段花费重复记进淘汰桶。它的花费已在淘汰桶里，直接跳过。
+    const ev = evicted.get(sessionId);
+    if (!prev && seq >= 0 && ev && Number(ev.maxSeq) >= seq) return false;
 
     const record = {
       k: 'turn', t, sid: sessionId, key, seq,
@@ -485,11 +500,20 @@ export function createTokenLedger({
   function ingestSnapshotRecords({ sessionId, records, at } = {}) {
     if (!Array.isArray(records)) return 0;
     let n = 0;
-    for (const entry of records) {
-      const event = entry?.type === 'event' ? entry.event : entry;
-      if (!event || typeof event !== 'object') continue;
-      if (ingestEvent({ sessionId, event, origin: 'snapshot', at })) n += 1;
+    // 2026-11-02：整批回放时逐条压缩会把整文件重写几百次（每次约 1 秒），桥接冻住、QQ 掉线；
+    // 改成回放完只压一次。
+    const outer = batching;
+    batching = true;
+    try {
+      for (const entry of records) {
+        const event = entry?.type === 'event' ? entry.event : entry;
+        if (!event || typeof event !== 'object') continue;
+        if (ingestEvent({ sessionId, event, origin: 'snapshot', at })) n += 1;
+      }
+    } finally {
+      batching = outer;
     }
+    maybeCompact();
     return n;
   }
 
@@ -526,7 +550,7 @@ export function createTokenLedger({
       }
       const base = baselines.get(s.sessionId);
       const isLive = !base || s.seq > base.seq;
-      const p = priceUsage(s.buckets, { model: s.model, at: s.t || now(), table: priceTable });
+      const p = priceUsage(s.buckets, { model: s.model, at: priceAt(s.t), table: priceTable });
       entry.estimated ||= p.rates.estimated;
       entry.allCost += p.cost.total;
       entry.allByTier[p.rates.tier] += p.cost.total;
@@ -600,7 +624,7 @@ export function createTokenLedger({
       view.byTier.off += (entry?.liveByTier.off ?? 0) + (gone?.byTier.off ?? 0);
       view.estimated ||= (entry?.estimated ?? false) || (gone?.estimated ?? false);
       if (base) {
-        const p = priceUsage(base.buckets, { model: base.model, at: base.t || now(), table: priceTable });
+        const p = priceUsage(base.buckets, { model: base.model, at: priceAt(base.t), table: priceTable });
         cost += p.cost.total;
         view.byTier[p.rates.tier] += p.cost.total;
         view.estimated ||= p.rates.estimated;
@@ -690,7 +714,7 @@ export function createTokenLedger({
       priceVersion: priceTable.version,
       currency: priceTable.currency,
       symbol: priceTable.symbol,
-      nowTier: ratesAt(undefined, now(), priceTable),
+      nowTier: ratesAt(undefined, priceAt(0), priceTable),
       priceTable: {
         version: priceTable.version,
         currency: priceTable.currency,
@@ -797,12 +821,12 @@ export function createTokenLedger({
     }
     for (const base of baselines.values()) {
       // 与 sessionView() 同口径：基线没有逐时明细，按快照时刻（缺失时取当前）整体计价。
-      ledgerCost += priceUsage(base.buckets, { model: base.model, at: base.t || now(), table: priceTable }).cost.total;
+      ledgerCost += priceUsage(base.buckets, { model: base.model, at: priceAt(base.t), table: priceTable }).cost.total;
       ledgerBuckets = addBuckets(ledgerBuckets, base.buckets);
     }
     for (const s of samples.values()) {
       // 这条采样的计价只算一次：窗口内的桶与窗口外的"总额"共用同一个 p。
-      const p = priceUsage(s.buckets, { model: s.model, at: s.t || endAt, table: priceTable });
+      const p = priceUsage(s.buckets, { model: s.model, at: priceAt(s.t || endAt), table: priceTable });
       const tokens = totalTokensOf(s.buckets);
       const base = baselines.get(s.sessionId);
       if (!base || s.seq > base.seq) {
@@ -839,7 +863,7 @@ export function createTokenLedger({
     }
     for (const row of rows) {
       // 空桶也要有档位：用该时刻真实的峰谷归属，而不是留空。
-      if (row.tier === null) row.tier = isPeakAt(row.t, priceTable) ? 'peak' : 'off';
+      if (row.tier === null) row.tier = isPeakAt(priceAt(row.t), priceTable) ? 'peak' : 'off';
       row.keys = [...row.keys].filter(Boolean);
     }
 
@@ -880,7 +904,7 @@ export function createTokenLedger({
     const all = [...samples.values()].sort((a, b) => b.t - a.t);
     const out = [];
     for (const s of all.slice(0, n)) {
-      const p = priceUsage(s.buckets, { model: s.model, at: s.t || now(), table: priceTable });
+      const p = priceUsage(s.buckets, { model: s.model, at: priceAt(s.t), table: priceTable });
       out.push({
         time: s.t,
         key: keyOf(s.sessionId) ?? s.key ?? null,

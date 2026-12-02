@@ -41,12 +41,24 @@ ok('会话文件路径：工作目录的 : \\ / 换成 -');
 }
 
 {
+  // 2026-10-30 老大：聊太长换的也带交接和碎碎念（跟小鲸鱼一样），交接标上写的时间
+  const at = Date.UTC(2026, 9, 30, 2, 5);
+  const b = handoffBlock({ handoff: '第十节写到第二句', handoffAt: at, rambling: '——10月30日——\n雾很大', reason: 'size' });
+  assert.match(b, /聊得太长了/);
+  assert.match(b, /\[你给自己写的交接（脑子\/最近\/交接\.md，10月30日 周. 10:05 写的）\]\n第十节写到第二句/);
+  assert.match(b, /\[你最近的碎碎念\]\n——10月30日——\n雾很大/);
+  assert.doesNotMatch(b, /睡前/, '不是睡觉换的就不说睡前');
+  ok('聊太长换的：带交接（标时间）和碎碎念');
+}
+
+{
   const st = JSON.parse(fs.readFileSync(new URL('../sister/state/sister-state.json', import.meta.url), 'utf8'));
   const real = sessionFileOf(st.sessions.main, 'E:\\qq-bridge\\sister\\home');
   if (fs.existsSync(real)) {
     const s = lastCompactSummary(real);
-    assert.ok(s.length > 200, '她真实的会话文件里能取到摘要');
-    ok(`真实会话文件：取到 ${s.length} 字的摘要`);
+    // 2026-10-31：她刚换了新会话、还没压缩过时，真实文件里本来就没有摘要——这不是错，跳过；有摘要时才检查读得出来
+    if (s.length === 0) ok('真实会话文件：这段会话还没压缩过，没有摘要可取（跳过）');
+    else { assert.ok(s.length > 200, '她真实的会话文件里能取到摘要'); ok(`真实会话文件：取到 ${s.length} 字的摘要`); }
   }
 }
 console.log(`全部通过：${passed} 组`);

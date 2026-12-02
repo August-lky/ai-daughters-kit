@@ -12,6 +12,7 @@
 //   node quota.mjs allow "room:999999004"         往白名单加一项（也支持 --remove 删除）
 //
 // 约定：check 只挡"发言类"动作（comment / dynamic / danmaku）；读操作永远不受限。
+import { bjDay } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import { config } from '../lib/config.mjs'
@@ -56,11 +57,11 @@ function silence() {
   const penalty = baseCap - cap
   return { days, last: fb.last, penalty, cap }
 }
-const today = () => new Date().toLocaleDateString('sv-SE')           // YYYY-MM-DD（本地时区）
+const today = () => bjDay()           // YYYY-MM-DD（本地时区）
 // ⚠️ 2026-10-18 修：账本里的 at 是 **UTC** ISO 串，`startsWith(today())` 拿本地日期去比 →
 //   本地 00:00–08:00 发的全被算成"昨天"（生物钟凌晨窗口正好踩在这条洞里 → 额度会凭空回血 ✗）
 //   → 统一先把时间戳转成本地日期再比。
-const dayOf = (at) => new Date(at).toLocaleDateString('sv-SE')
+const dayOf = (at) => bjDay(Date.parse(at)) // at 是本机钟的 UTC ISO，按北京真实日子算
 const usedToday = (q) => q.log.filter((x) => dayOf(x.at) === today()).length
 
 const argv = process.argv.slice(2)

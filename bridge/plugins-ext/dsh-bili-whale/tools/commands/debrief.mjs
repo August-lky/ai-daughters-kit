@@ -11,6 +11,7 @@
 //     热评           → "看完的人怎么看"（长文本、质量高）
 //     画面抽帧       → "长什么样"（界面/动作/梗；由模型看图补语义）
 //   最后一步（读图 + 合成结论）**必须由模型完成**，本脚本只负责把素材备齐、对齐、标好采样率与噪声。
+import { bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -79,7 +80,7 @@ if (view.code !== 0) { console.error(`view 失败 code=${view.code} ${view.messa
 const d = view.data, cid = d.cid, aid = d.aid, dur = d.duration
 console.log('══════════ ① 元信息（它自称是什么）══════════')
 console.log(`标题: ${d.title}`)
-console.log(`UP: ${d.owner.name}   时长: ${fmt(dur)}   分区: ${d.tname || '-'}   发布: ${new Date(d.pubdate * 1000).toLocaleDateString('zh-CN')}`)
+console.log(`UP: ${d.owner.name}   时长: ${fmt(dur)}   分区: ${d.tname || '-'}   发布: ${bjServer(d.pubdate, 'YYYY/M/D')}`)
 console.log(`播放 ${d.stat.view}  点赞 ${d.stat.like}  收藏 ${d.stat.favorite}  投币 ${d.stat.coin}  弹幕 ${d.stat.danmaku}  评论 ${d.stat.reply}`)
 if (d.desc) console.log(`简介: ${d.desc.replace(/\n+/g, ' / ').slice(0, 300)}`)
 

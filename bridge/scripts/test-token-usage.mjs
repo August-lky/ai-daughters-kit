@@ -196,6 +196,38 @@ const reloaded = createTokenLedger({ file: ledgerFile, priceTable: DEFAULT_PRICE
 assert(reloaded.stats().samples === stats.samples, '淘汰后重新载入不丢采样');
 assert(near(reloaded.summary().totals.cost, afterEvict.cost, 1e-9), '淘汰结果的累计花费可跨重启复现');
 
+// ── 10a. 已淘汰的旧回合在快照回放时直接跳过（2026-11-02 桥接卡死事故） ──────────
+// 以前重连回放会把已淘汰回合当新回合收进来、每条都整文件重写，还把花费重复记进淘汰桶。
+const evictLogs = [];
+ledger = freshLedger({ resolveKey: () => 'group:100', maxLines: 2, log: (...a) => evictLogs.push(a.join(' ')) });
+const replayEvents = [1, 2, 3].map((i) => evMsg(500 + i, i, 1, usage(10, 1, 0)));
+for (const ev of replayEvents) ledger.ingestEvent({ sessionId: 's1', event: ev, at: mon('20:00') });
+assert(evictLogs.some((l) => l.includes('已淘汰')), '先收 3 条（maxLines=2）确实触发了淘汰');
+const beforeReplay = ledger.summary().totals;
+const linesBeforeReplay = ledger.stats().journalLines;
+evictLogs.length = 0;
+const replayed = ledger.ingestSnapshotRecords({ sessionId: 's1', records: replayEvents.map((event) => ({ type: 'event', event })), at: mon('20:00') });
+assert(replayed === 0, `快照回放已见过 / 已淘汰的回合不再收进来（实得 ${replayed}）`);
+assert(!evictLogs.some((l) => l.includes('已淘汰')), '快照回放不再打出淘汰日志');
+assert(ledger.stats().journalLines === linesBeforeReplay, '快照回放不追加磁盘行');
+const afterReplay = ledger.summary().totals;
+assert(afterReplay.buckets.cacheMiss === beforeReplay.buckets.cacheMiss && afterReplay.buckets.cacheMiss === 30,
+  `快照回放后累计不变、不重复计费（实得 ${afterReplay.buckets.cacheMiss}）`);
+assert(near(afterReplay.cost, beforeReplay.cost, 1e-12), '快照回放后累计花费不变');
+const reloadedReplay = createTokenLedger({ file: ledgerFile, priceTable: DEFAULT_PRICE_TABLE, resolveKey: () => 'group:100', maxLines: 2 });
+assert(reloadedReplay.ingestSnapshotRecords({ sessionId: 's1', records: replayEvents }) === 0, '重启后（maxSeq 从磁盘载入）回放同样跳过');
+assert(ledger.ingestEvent({ sessionId: 's1', event: evMsg(504, 4, 1, usage(10, 1, 0)), at: mon('20:00') }) === true, '更新的回合照常入账');
+
+// 整批回放全是新回合、超出上限：只在回放结束时压缩一次，不逐条重写整文件
+const batchLogs = [];
+ledger = freshLedger({ resolveKey: () => 'group:100', maxLines: 10, log: (...a) => batchLogs.push(a.join(' ')) });
+const batchEvents = Array.from({ length: 30 }, (_, i) => evMsg(600 + i, i + 1, 1, usage(10, 1, 0)));
+const batchIn = ledger.ingestSnapshotRecords({ sessionId: 's2', records: batchEvents.map((event) => ({ type: 'event', event })), at: mon('20:00') });
+assert(batchIn === 30, `整批回放的新回合全部入账（实得 ${batchIn}）`);
+assert(batchLogs.filter((l) => l.includes('已淘汰')).length === 1, `整批回放只压缩一次（实得 ${batchLogs.filter((l) => l.includes('已淘汰')).length} 次）`);
+assert(ledger.stats().journalLines <= 10, `回放结束后文件压回上限以内（实得 ${ledger.stats().journalLines}）`);
+assert(ledger.summary().totals.buckets.cacheMiss === 300, `整批回放压缩后累计不丢（实得 ${ledger.summary().totals.buckets.cacheMiss}）`);
+
 // ── 10b. 读取路径是单遍索引：总量不随采样数二次膨胀 ─────────────────────
 ledger = freshLedger({ resolveKey: () => 'group:100', maxLines: 5000 });
 for (let turn = 1; turn <= 40; turn += 1) {

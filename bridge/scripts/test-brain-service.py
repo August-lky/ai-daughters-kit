@@ -2,6 +2,7 @@
 临时监听 127.0.0.1 的随机端口，用完就关；只读已经建好的索引（先跑过 python brain/index.py build），不重建、不写任何东西。
 由 scripts/test-brain-unify.mjs 调用，也可以单独跑：python scripts/test-brain-service.py"""
 import json
+import os
 import sys
 import threading
 import urllib.error
@@ -11,6 +12,7 @@ from pathlib import Path
 
 BRAIN = Path(__file__).resolve().parent.parent / "brain"
 sys.path.insert(0, str(BRAIN))
+os.environ["MEMORY_STORE_SHADOW"] = "0"   # 2026-10-30：测试查的是真脑子，别把测试问句写进记忆库的影子对比记录
 import service  # noqa: E402
 
 try:

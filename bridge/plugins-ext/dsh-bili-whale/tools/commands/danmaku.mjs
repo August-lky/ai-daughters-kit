@@ -6,6 +6,7 @@
 //                            [--reply-mid <uid> --reply-name <昵称>] [--reply-dmid <弹幕id>]
 //   node danmaku.mjs history --room 999999004
 //   node danmaku.mjs live    --room 999999004 --seconds 60 [--grep 关键词]
+import { bjFormat } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
@@ -184,7 +185,7 @@ if (mode === 'live') {
     buf.set(body, 16)
     return buf
   }
-  const stamp = () => new Date().toLocaleTimeString('zh-CN')
+  const stamp = () => bjFormat(Date.now(), 'HH:mm:ss')
   let got = 0
   let frames = 0
   const handlePacket = (buf) => {

@@ -66,3 +66,6 @@ docs/guides/VOICE.md
 # 语音库（用户个人音频素材，config.json 的 socialV2.voice.dir 指向此处）
 audio/
 
+
+# 2026-11-05 3D 大脑的皮层网格（Anderson Winkler，CC BY-SA 3.0）只在本机用，不进任何仓库；来源见 third_party/dafeiyu-3d-brain/来源.md
+/third_party/dafeiyu-3d-brain/cortex/

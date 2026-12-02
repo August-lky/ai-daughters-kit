@@ -14,6 +14,7 @@
 //   node reply-draft.mjs list [--json]
 //   node reply-draft.mjs drop <id>
 //   node reply-draft.mjs take <id>        （插件审批时用：取出参数并从队列删掉）
+import { bjFormat } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -86,7 +87,7 @@ if (cmd === 'list') {
   console.log(`待审 ${db.items.length} 条：`)
   for (const x of db.items) {
     // 2026-10-18 修：原来直接切 ISO 串 = 显示的是 UTC ✗（本地 08:15 显示成 00:15 ✗）
-    const t = new Date(x.at).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    const t = bjFormat(Date.parse(x.at), 'MM/DD HH:mm')
     console.log(`  ${x.id}  ${t}  → ${x.who || '?'}  「${x.message.slice(0, 40)}${x.message.length > 40 ? '…' : ''}」`)
   }
   process.exit(0)

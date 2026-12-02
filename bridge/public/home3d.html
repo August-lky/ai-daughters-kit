@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>灯塔的家 · 3D</title>
+<script data-token-headers>/* 共用顶栏取北京时间偏差用（2026-11-06）：跟别的页一样的请求头 */function tokenHeaders(){try{var t=localStorage.getItem('consoleToken');return t?{'x-console-token':t}:{};}catch(e){return {};}}</script>
+<!--
+  2026-11-05 3D 的家（方案：workspace/妈妈/3D家与灵魂系统-方案-2026-11-03.md「一、3D 的家」）。第 1 阶段：外面 + 她们俩的 Q 版小人。
+  数据只走 /api/daughters/home（跟 2D 的家页同一份）：潮、天（真太阳、月亮、亮星行星的方位）、天气、海上的事、她们在哪。不编造数据里没有的画面。
+  Three.js 0.170.0 本地加载（public/vendor/three/，MIT，许可在 LICENSE）。代码按块在 public/home3d/。
+  模块脚本带不了令牌头，令牌拼进 importmap 里每个模块的地址（只在本机控制台用）；文字都用 textContent 写进页面。
+  2D 的家页（/home.html）留作后备：没开 WebGL、太卡都能切过去。
+-->
+<style>
+:root{ --bg:#0e1420; --card:rgba(255,253,248,.9); --ink:#2f2a24; --muted:#7a7166; --line:#e3dacb; --accent:#c8692c; --fish:#2a7fb8; --sis:#c0642c; }
+:root[data-theme="dark"]{ --card:rgba(29,26,23,.88); --ink:#ece4d8; --muted:#9a8f82; --line:#332d27; --accent:#ef9a5d; --fish:#6fb6e8; --sis:#e8956a; }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --card:rgba(29,26,23,.88); --ink:#ece4d8; --muted:#9a8f82; --line:#332d27; --accent:#ef9a5d; --fish:#6fb6e8; --sis:#e8956a; } }
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg)}
+body{font:14px/1.55 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:var(--ink)}
+#view{position:fixed;inset:0}
+#view canvas{display:block;width:100%;height:100%;touch-action:none}
+.bar{position:fixed;left:0;right:0;top:0;z-index:5;background:var(--topbar-bg,var(--card)) !important;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:8px 14px;background:var(--card);border-bottom:1px solid var(--line);backdrop-filter:blur(6px)}
+.bar h1{font-size:16px;margin:0;letter-spacing:.1em}
+.bar nav{display:flex;gap:12px;flex-wrap:wrap}
+a{color:var(--accent)}
+.bar .sp{flex:1}
+button,.seg button{font:inherit;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:6px;padding:2px 9px;cursor:pointer}
+button.on{background:rgba(0,120,170,.5);color:#fff;border-color:var(--accent)} /* 跟共用主题的「选中」一样：半透明青底、青边、白字 */
+.seg{display:inline-flex;gap:4px;align-items:center}
+.seg span{color:var(--muted);font-size:12px}
+#info{position:fixed;left:12px;bottom:12px;z-index:4;max-width:min(420px,calc(100vw - 24px));max-height:46vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+#info .row{margin:2px 0}
+#info.small .more{display:none}
+#infoToggle{position:absolute;right:8px;top:6px;font-size:12px;padding:0 6px}
+#info .k{color:var(--muted);margin-right:6px}
+#info ul{margin:2px 0 2px 18px;padding:0}
+#info details summary{cursor:pointer;color:var(--muted)}
+#roomCard{display:none;position:fixed;right:12px;top:calc(var(--site-bar-h,64px) + 8px);z-index:4;width:min(320px,calc(100vw - 24px));max-height:60vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+#panel{display:none;position:fixed;right:12px;top:calc(var(--site-bar-h,64px) + 8px);z-index:6;width:min(440px,calc(100vw - 24px));max-height:calc(100vh - var(--site-bar-h,64px) - 24px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;box-shadow:var(--shadow-card,0 8px 24px rgba(0,0,0,.4))}
+#panel .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:15px}
+#panel .k{color:var(--muted);margin-top:8px;font-weight:600}
+#panel ul{margin:2px 0 2px 18px;padding:0}
+#panel li{margin:3px 0}
+#panel .small{color:var(--muted);font-size:12px}
+#panel .oacts{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;margin:4px 0}
+#panel .said{margin-top:8px;color:var(--accent);min-height:1em}
+#panel input[type=text],#panel input[type=number],#panel select{font:inherit;padding:2px 6px;border-radius:6px;border:1px solid var(--line)}
+#panel .wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:6px}
+#panel .witem{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#panel .witem.worn{border-color:var(--accent)}
+#panel .witem .pic{aspect-ratio:3/4;display:flex;align-items:center;justify-content:center;color:var(--muted);background:var(--surface-sunken,#0003)}
+#panel .witem img{width:100%;height:100%;object-fit:cover;display:block}
+#panel .witem .cap{padding:4px 6px}
+#ownerBtn,#soundBtn{margin-left:4px}
+#roomCard .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+#roomCard .k{color:var(--muted);margin-top:6px}
+#roomCard ul{margin:2px 0 2px 18px;padding:0}
+.bar .hint{color:var(--muted);font-size:12px}
+.tag.room{background:var(--panel,var(--card));color:var(--ink);border-style:solid;font-weight:600;transform:translate(-50%,-50%)}
+#perf{position:fixed;right:12px;bottom:12px;z-index:4;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font:12px/1.4 ui-monospace,Consolas,monospace;color:var(--muted)}
+#tags{position:fixed;inset:0;pointer-events:none;z-index:3}
+.tag{position:absolute;transform:translate(-50%,-100%);white-space:nowrap;pointer-events:auto;cursor:pointer;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12px;box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.tag b{font-weight:600}
+.tag.fish b{color:var(--fish)} .tag.sister b{color:var(--sis)} .tag.owner b{color:var(--accent)}
+.tag.inside{border-style:dashed;opacity:.92}
+.tag .d{color:var(--muted)}
+#banner{display:none;position:fixed;top:calc(var(--site-bar-h,56px) + 8px);left:50%;transform:translateX(-50%);z-index:6;background:var(--warn-bg,#fff3e0);color:var(--warn-fg,#7a4a12);border:1px solid var(--warn-border,#f0c890);border-radius:8px;padding:8px 12px;max-width:calc(100vw - 32px)}
+#pop{display:none;position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.6);align-items:center;justify-content:center;padding:16px}
+#pop.open{display:flex}
+#pop .sheet{background:var(--card);border-radius:12px;max-width:min(1100px,100%);max-height:100%;overflow:auto;padding:12px}
+#pop .head{display:flex;gap:10px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+#pop .head h2{margin:0;font-size:17px}
+#pop .popActs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}
+#pop img{display:block;max-width:100%;max-height:78vh;margin:0 auto;border-radius:6px}
+#pop .where{color:var(--muted);font-size:13px}
+@media (max-width:640px){ #info{max-height:34vh;font-size:12px} .bar h1{font-size:14px} .bar .hint{display:none} }
+html,body{overscroll-behavior:none}
+/* 守灯视角下面那一条（watch.js）：灯归谁、此刻海上的事，点一件镜头转过去 */
+#watchBar{display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom));z-index:4;width:min(620px,calc(100vw - 24px));max-height:38vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px}
+#watchBar.open{display:block}
+#watchBar .wline{font-weight:600}
+#watchBar .wchips{display:flex;flex-wrap:wrap;gap:4px 6px;margin:6px 0}
+#watchBar .wnone{color:var(--muted)}
+#watchBar .wtools{display:flex;gap:6px}
+body.watching #info,body.watching #stick,body.watching .tag{display:none !important}
+body.watching #perf{bottom:auto;top:calc(var(--site-bar-h,64px) + 6px)}
+/* 手机的摇杆：只在触屏上出现，走路用；转和拉近还是手指直接在画面上拖、捏合 */
+#stick{display:none;position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:4;width:92px;height:92px;border-radius:50%;background:var(--card);border:1px solid var(--line);opacity:.82;touch-action:none}
+#stick i{position:absolute;left:30px;top:30px;width:32px;height:32px;border-radius:50%;background:var(--accent);opacity:.85}
+@media (pointer:coarse){
+  #stick{display:block}
+  button,.seg button{min-height:32px;padding:2px 10px}
+  .bar .hint{display:none}
+}
+/* 手机竖屏：顶栏全站入口一行横着滑，不占两三行；悬浮栏从底下升上来，不盖住顶栏；信息卡给摇杆让地方 */
+@media (max-width:760px){
+  .bar{padding:4px 8px;gap:4px 6px}
+  html body #siteNav{flex-wrap:nowrap;max-width:100%}
+  html body #siteNav .site-links{flex-wrap:nowrap;overflow-x:auto;max-width:calc(100vw - 16px);scrollbar-width:none}
+  html body #siteClock{display:none}
+  .seg{max-width:100%;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+  .seg button{font-size:12px;flex:none}
+  #info{left:8px;bottom:calc(8px + env(safe-area-inset-bottom));max-width:calc(100vw - 128px);max-height:30vh;padding:6px 10px}
+  #perf{right:6px;bottom:auto;top:calc(var(--site-bar-h,64px) + 6px);font-size:10px;padding:2px 6px}
+  #panel,#roomCard{left:0;right:0;top:auto;bottom:0;width:100%;max-height:62vh;max-height:62dvh;border-radius:14px 14px 0 0;padding-bottom:calc(10px + env(safe-area-inset-bottom));z-index:7}
+  .tag{font-size:11px;padding:0 7px;max-width:62vw;overflow:hidden;text-overflow:ellipsis}
+  #watchBar{bottom:calc(6px + env(safe-area-inset-bottom));width:calc(100vw - 12px);padding:6px 8px;font-size:12px}
+}
+</style>
+<style data-theme-dark>
+/* 控制台统一深色主题（2026-11-05，老大看了 3D 大脑页喜欢它的深色，要所有控制台页面都换成同款）。
+   这一份是唯一的源头：改这里，再跑 node scripts/sync-theme.mjs，脚本把它原样抄进每个页面 head 末尾那段带 data-theme-dark 标记的 style 里。
+   （不用 link 引用：桥接的令牌闸门要请求头，样式表请求带不了，会 403。）
+   做法：每个页面原来都有自己的深色（data-theme="dark"），sync 脚本另在 head 最前面放一行脚本把主题固定成深色，
+   这里再把各页共用的颜色变量统一成 3D 大脑那一套（深海军蓝底、青色强调、金色点缀），并照顾按钮、输入框、表格、对话框这些。
+   只改样子，不动功能。:root:root:root 是为了压过各页自己的 :root[data-theme] 和媒体查询（特异性更高、又在最后）。 */
+
+:root:root:root {
+  color-scheme: dark;
+  /* 3D 大脑的那一套 */
+  --t-bg: #010810; --t-bg2: #041222; --t-panel: #071626; --t-panel2: #0a1d31; --t-sunken: #030d18;
+  --t-line: #173450; --t-line2: #22496b; --t-ink: #d7ecff; --t-ink-strong: #f2f9ff; --t-dim: #8fb3cf; --t-dim2: #6c8fac;
+  --t-accent: #46dfff; --t-accent-ink: #02131f; --t-accent-soft: rgba(70, 223, 255, .14); --t-gold: #ffb43c;
+  --t-ok: #4fd8a0; --t-bad: #ff7a7a; --t-warn: #ffc46b;
+
+  /* 各页通用的名字（daughters / body / library / brain / home / soul / chess） */
+  --bg: var(--t-bg); --card: var(--t-panel); --panel: rgba(7, 22, 38, .93); --ink: var(--t-ink); --muted: var(--t-dim);
+  --line: var(--t-line); --accent: var(--t-accent); --accent2: var(--t-gold); --chip: #0c2136;
+  --ok: var(--t-ok); --bad: var(--t-bad); --warn: var(--t-warn); --warm: var(--t-gold); --think: #b39bff; --sleepc: #9aa8ff;
+  --shadow: 0 0 0 1px rgba(80, 190, 255, .06), 0 8px 24px rgba(0, 0, 0, .45);
+  --add: #0f3324; --del: #3a1820; --fish: #6fc8ff; --sis: #ffae7a; --fishSoft: #0b2233; --sisSoft: #2a1a12; --warnBg: #3a1d14;
+  --grid: rgba(80, 190, 255, .06); --halo: var(--t-bg);
+
+  /* 控制台（console.html）自己的那一大套 */
+  --surface: var(--t-panel); --surface-subtle: #081a2c; --surface-sunken: var(--t-sunken); --surface-hover: #0d2540;
+  --surface-chip: #0c2136; --surface-chip-strong: #12304c; --surface-open: #081a2c;
+  --topbar-bg: rgba(1, 8, 16, .94); --save-bar-bg: rgba(4, 18, 34, .96); --overlay: rgba(0, 4, 10, .66);
+  --card-border: var(--t-line); --border: var(--t-line); --border-input: var(--t-line2); --border-chip: var(--t-line);
+  --border-strong: var(--t-line2); --border-dashed: var(--t-line2); --border-subtle: #0f2840;
+  --text: var(--t-ink); --text-strong: var(--t-ink-strong); --text-input: var(--t-ink); --text-secondary: var(--t-dim);
+  --label: var(--t-dim); --muted-soft: var(--t-dim2); --placeholder: #5f81a0; --icon: var(--t-dim); --eyebrow: var(--t-accent);
+  --code-fg: #9fd8ff; --code-fg-strong: #c4e8ff; --pre-fg: #a9c8e0;
+  --accent-hover: #7be9ff; --accent-border: var(--t-accent); --accent-soft-bg: var(--t-accent-soft); --accent-soft-bg-active: rgba(70, 223, 255, .2);
+  --accent-soft-fg: var(--t-accent); --accent-soft-fg-muted: #7fc6dd; --accent-border-soft: rgba(70, 223, 255, .35);
+  --accent-border-soft-hover: rgba(70, 223, 255, .5); --accent-border-active: var(--t-accent); --accent-border-hover: #7be9ff;
+  --accent-border-focus: var(--t-accent); --accent-ring: rgba(70, 223, 255, .12);
+  --danger: #2a1018; --danger-border: #6b2a35; --danger-hover-bg: #3a1622; --err: var(--t-bad);
+  --pill-blue-bg: rgba(70, 223, 255, .14); --pill-blue-fg: #7be9ff; --pill-green-bg: rgba(79, 216, 160, .14); --pill-green-fg: var(--t-ok);
+  --pill-red-bg: rgba(255, 122, 122, .14); --pill-red-fg: var(--t-bad);
+  --warn-bg: rgba(255, 180, 60, .1); --warn-border: rgba(255, 180, 60, .35); --warn-fg: var(--t-warn); --warn-fg-strong: var(--t-gold);
+  --dot-idle: #5fae9c; --dot-offline: #5a6f85; --focus-ring: var(--t-accent); --focus-ring-modal: var(--t-accent);
+  --toast-bg: #0c2136; --toast-fg: var(--t-ink);
+  --shadow-card: 0 0 0 1px rgba(80, 190, 255, .05), 0 10px 28px rgba(0, 0, 0, .4); --shadow-md: 0 4px 15px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 15px 45px rgba(0, 0, 0, .55); --shadow-modal: 0 24px 80px rgba(0, 0, 0, .7); --shadow-log: 0 6px 30px rgba(0, 0, 0, .5);
+  --decor-a: rgba(70, 223, 255, .06); --decor-b: rgba(213, 59, 255, .05);
+}
+
+/* 底色：深海军蓝，上面一层很淡的青、紫光晕（跟 3D 大脑的背景一样的意思） */
+html:root:root { background: var(--t-bg); }
+body {
+  background: radial-gradient(1200px 700px at 12% -10%, rgba(0, 150, 220, .10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(213, 59, 255, .06), transparent 55%), var(--t-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--t-ink);
+  font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+::selection { background: rgba(70, 223, 255, .32); color: #fff; }
+a { color: var(--t-accent); }
+a:hover { color: #7be9ff; }
+hr { border-color: var(--t-line); }
+
+/* 按钮：深底、细青边，按下 / 选中是青色 */
+button, .btn, input[type="button"], input[type="submit"] {
+  color: var(--t-ink);
+  background-color: rgba(10, 30, 50, .75);
+  border-color: var(--t-line2);
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--t-accent); color: #fff; }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { border-color: var(--t-accent); color: #fff; background-color: rgba(0, 120, 170, .45); }
+/* 各页「选中 / 主按钮」原来是强调色实底配白字；强调色换成亮青以后白字看不清，统一成 3D 大脑那种：半透明青底、青边、白字 */
+.seg button[aria-pressed="true"], .seg a[aria-current="page"], .tabs button[aria-pressed="true"], .btn, button.primary, button.active, .primary {
+  background: rgba(0, 120, 170, .5); border-color: var(--t-accent); color: #fff;
+}
+.btn:hover, button.primary:hover:not(:disabled), button.active:hover, .primary:hover { background: rgba(0, 140, 195, .62); }
+/* 小标签：实底改成同色淡底 + 同色字 */
+.badge.ok { background: rgba(79, 216, 160, .16); color: var(--t-ok); }
+.badge.warn { background: rgba(255, 196, 107, .16); color: var(--t-warn); }
+.badge.bad { background: rgba(255, 122, 122, .16); color: var(--t-bad); }
+.nums .chip.key { background: rgba(70, 223, 255, .16); color: var(--t-accent); }
+
+/* 输入框、下拉、多行 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea {
+  color: var(--t-ink);
+  background-color: var(--t-sunken);
+  border-color: var(--t-line2);
+}
+input::placeholder, textarea::placeholder { color: #5f81a0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--t-accent); box-shadow: 0 0 0 3px rgba(70, 223, 255, .16); }
+select option { background: var(--t-panel); color: var(--t-ink); }
+input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter { accent-color: var(--t-accent); }
+:focus-visible { outline-color: var(--t-accent); }
+
+/* 表格 */
+table { border-color: var(--t-line); }
+th { color: var(--t-dim); background-color: rgba(10, 30, 50, .6); border-color: var(--t-line); }
+td { border-color: var(--t-line); }
+tbody tr:hover td { background-color: rgba(70, 223, 255, .04); }
+
+/* 对话框、折叠块、代码 */
+dialog { color: var(--t-ink); background: var(--t-panel); border: 1px solid var(--t-line2); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .7); }
+dialog::backdrop { background: rgba(0, 4, 10, .66); }
+details > summary { color: var(--t-ink); }
+code, kbd, pre { color: #a9d8f5; }
+pre, code { background-color: rgba(3, 13, 24, .8); }
+mark { background: rgba(255, 180, 60, .28); color: #fff; }
+
+/* 滚动条 */
+* { scrollbar-color: #1d4566 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #16364f; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #22557a; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 主题固定成深色了，各页原来的「深浅色」开关就收起来（开关本身的代码没动） */
+#themeBtn, #themeToggle { display: none !important; }
+
+/* ── 共用顶栏（public/nav.js 放进各页顶栏）：第一行站名 + 全站入口（当前页高亮）+ 最右北京时间，第二行是这一页自己的工具 ── */
+.site-bar-host { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; padding-bottom: 8px; justify-content: flex-start; }
+.site-dup { display: none !important; }
+#siteNav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#siteNav .site-name { font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--t-ink-strong); white-space: nowrap; }
+#siteNav .site-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#siteNav .site-links a {
+  color: var(--t-ink); text-decoration: none; font-size: 13px; line-height: 1.4; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--t-line2); border-radius: 14px; background: rgba(10, 30, 50, .7);
+}
+#siteNav .site-links a:hover { border-color: var(--t-accent); color: #fff; }
+#siteNav .site-links a[aria-current="page"] { border-color: var(--t-accent); color: #fff; background: rgba(0, 120, 170, .5); }
+/* 第一行：站名 + 全站入口 ……… 北京时间；第二行：这一页自己的工具（site-gap 是换行用的空元素） */
+#siteNav { order: -3; }
+#siteClock { order: -2; margin-left: auto; color: var(--t-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-gap { order: -1; flex: 0 0 100%; height: 0; }
+[data-site-tools] { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+@media (max-width: 760px) {
+  #siteNav { gap: 6px; }
+  #siteNav .site-name { display: none; }
+  #siteNav .site-links a { padding: 2px 8px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<div id="view"></div>
+<div id="tags"></div>
+<header class="bar" data-site-bar>
+  <h1>灯塔的家 · 3D</h1>
+  <nav><a href="/home.html">2D 的家</a><a href="/body.html">人体</a><a href="/daughters.html">全部区块</a><a href="/brain.html">大脑</a><a href="/library.html">图书馆</a><a href="/soul.html">灵魂</a><a href="/chess.html">棋</a></nav>
+  <span class="sp"></span>
+  <span class="seg" id="camSeg"><span>看</span></span>
+  <span class="seg" id="floorSeg" title="剖开看屋里：选一层，房子在这层往上揭顶；屋里的家具能点（厨房各处、书架、衣柜、守灯日志、床、矮桌）"><span>屋里</span></span>
+  <button type="button" id="ownerBtn" title="老爹在家：回家出门、厨房、字条、守灯日志、给她们掖被子摸摸头">老爹在家</button>
+  <button type="button" id="soundBtn" aria-pressed="false" title="家的声音：海浪、风、雨、海鸥、船笛、蝉，都跟着此刻的天气和海上的事走；老爹回家出门门响一声">声音：关</button>
+  <span class="hint" title="鼠标拖着转、滚轮远近；键盘 W/S 前后、A/D 左右、Q/E（或 Shift/空格）下上">WASD 走 · Q/E 上下</span>
+</header>
+<div id="banner"></div>
+<aside id="info" aria-live="polite"></aside>
+<aside id="roomCard" aria-live="polite"></aside>
+<aside id="panel" aria-live="polite"></aside>
+<div id="perf"></div>
+<aside id="watchBar" aria-live="polite"></aside>
+<div id="stick" aria-label="摇杆：推着走"><i></i></div>
+<div id="pop" role="dialog" aria-modal="true" aria-hidden="true"><div class="sheet"><div class="head"><h2 id="popName"></h2><span class="where" id="popWhere"></span><span class="sp" style="flex:1"></span><span class="seg" id="popSeg"></span><button id="popClose">关上</button></div><div id="popPic"></div></div></div>
+<script>
+'use strict';
+// 模块脚本带不了令牌头：令牌从地址栏或本地存储拿，拼进 importmap 里每个模块的地址（只在本机控制台用），然后从地址栏抹掉
+(function () {
+  const qs = new URLSearchParams(location.search);
+  let t = qs.get('token');
+  try { if (t) localStorage.setItem('consoleToken', t); else t = localStorage.getItem('consoleToken'); } catch { /* 没存储也能用 */ }
+  if (qs.has('token')) { qs.delete('token'); history.replaceState({}, '', location.pathname + (qs.toString() ? '?' + qs : '')); }
+  const gl = (() => { try { const c = document.createElement('canvas'); return Boolean(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } })();
+  if (!gl) {
+    const b = document.getElementById('banner'); b.style.display = 'block';
+    b.append('这台机器的浏览器没开 WebGL，3D 画不了。去 ');
+    const a = document.createElement('a'); a.href = '/home.html'; a.textContent = '2D 的家'; b.append(a, ' 看。');
+    return;
+  }
+  const q = t ? `?token=${encodeURIComponent(t)}` : '';
+  const files = ['main.js', 'life3d.js', 'life-data.js', 'logic.js', 'ambient.js', 'sound.js', 'chibi.js', 'build.js', 'scene-parts.js', 'sky3d.js', 'sea.js', 'marine.js', 'spot-free.js', 'lighthouse.js', 'land.js', 'sealife.js', 'people.js', 'ui.js', 'interior.js', 'plan.js', 'plan-design.js', 'terrain.js', 'park.js', 'rooms3d.js', 'keys.js', 'panels.js', 'walk.js', 'wander.js', 'watch.js', 'quality.js', 'fishwindow.js', 'photo-views.js', 'photo-refs.js', 'houchao.js', 'houchao-data.js', 'houchao-mesh.js'];
+  const imports = { three: `/vendor/three/three.module.min.js${q}`, 'three/addons/utils/BufferGeometryUtils.js': `/vendor/three/addons/utils/BufferGeometryUtils.js${q}`, 'three/addons/controls/OrbitControls.js': `/vendor/three/addons/controls/OrbitControls.js${q}` };
+  for (const f of files) imports[`/home3d/${f}`] = `/home3d/${f}${q}`; // 模块之间相对引用解析成 /home3d/x.js，也走这张表
+  const map = document.createElement('script');
+  map.type = 'importmap';
+  map.textContent = JSON.stringify({ imports });
+  document.head.appendChild(map);
+  const main = document.createElement('script');
+  main.type = 'module';
+  main.textContent = "import('/home3d/main.js').catch((e) => { const b = document.getElementById('banner'); b.style.display = 'block'; b.textContent = '3D 没加载上：' + (e && e.message || e) + '（令牌没填或不对的话，在地址后面加 ?token=… 再打开）'; });";
+  document.body.appendChild(main);
+})();
+</script>
+<script data-site-nav>
+// 控制台共用顶栏（2026-11-05，老大：各页顶栏不统一，有的全、有的缺东西）。
+//
+// 这一份是唯一的源头，样式在 public/theme-dark.css 的「共用顶栏」一节。
+// 不用外链脚本：桥接的令牌闸门要请求头，脚本请求带不了。改完跑 node scripts/sync-theme.mjs，脚本会把它原样抄进每个页面 body 末尾那段带 data-site-nav 标记的 script 里。
+//
+// 用法（新页面，比如 3D 家要接）：
+//   1. 把页面加进 scripts/sync-theme.mjs 的 THEME_PAGES，跑一遍脚本（主题和顶栏一起套上）；
+//   2. 页面自己的顶栏容器加 data-site-bar 属性（没有就找 .bar / header.topbar，再没有就在 body 最前面新建一条）；
+//   3. 页面特有的东西（看谁、按类型、收起详情……）照旧放在那个容器里，顶栏会把它们排在第二行（页内工具区）；
+//      想让它们自己再单独占一行，就把它们包进 <div data-site-tools>。
+//   4. 新页面要进全站入口，就在下面 PAGES 里按顺序加一行。
+// 它做的事：顶栏第一行放站名和全站入口（同一套、同一个顺序，当前页高亮），最右是北京时间；
+//   顶栏里原来那些指向全站页面的链接、页面标题、原来的时钟收起来（加 class，不删：页面脚本还在用它们的 id）。
+// 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
+(function () {
+  'use strict';
+  const SITE = '她们俩';
+  // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
+  let path = '', view = '', hash = '';
+  const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
+  where();
+  /** 全站入口，按这个顺序；match 认出当前页（同一页里有两个入口时，更具体的那个高亮） */
+  const PAGES = [
+    { label: '控制台', href: '/', match: () => path === '/' || path === '/console.html' },
+    { label: '人体', href: '/body.html', match: () => path === '/body.html' || path === '/organ.html' }, // 器官详情页算人体页底下的
+    { label: '全部区块', href: '/daughters.html', match: () => path === '/daughters.html' && view !== 'clinic' },
+    { label: '看病', href: '/daughters.html?view=clinic', match: () => path === '/daughters.html' && view === 'clinic' },
+    { label: '大脑', href: '/brain.html' },
+    { label: '3D 大脑', href: '/brain3d/index.html' },
+    { label: '灵魂', href: '/soul.html' },
+    { label: '开会', href: '/meeting.html' },
+    { label: '家', href: '/home.html', match: () => path === '/home.html' && hash !== '#wardrobeCard' },
+    { label: '衣柜', href: '/home.html#wardrobeCard', match: () => path === '/home.html' && hash === '#wardrobeCard' },
+    { label: '3D 家', href: '/home3d.html' },
+    { label: '图书馆', href: '/library.html' },
+    { label: '棋', href: '/chess.html' },
+    // 2026-12-01 老大：「在我们自家的控制网页里面增加候潮的按钮直接打开候潮」——服务器上的候潮家长页，新标签页打开（登录一次，令牌记在那边的浏览器里）
+    { label: '候潮', href: 'https://houchao.example.com/', external: true, match: () => false },
+  ];
+  const SITE_PATHS = new Set(['/', '/console.html', ...PAGES.filter((p) => !p.external).map((p) => new URL(p.href, location.origin).pathname), '/brain3d/']);
+  const isCurrent = (p) => (p.match ? p.match() : new URL(p.href, location.origin).pathname === path);
+
+  function el(tag, props, kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else e.setAttribute(k, v); }
+    for (const k of kids || []) e.append(k);
+    return e;
+  }
+  const isSiteLink = (a) => {
+    if (!a.getAttribute('href') || a.closest('#siteNav')) return false;
+    try { const u = new URL(a.href, location.href); return u.origin === location.origin && SITE_PATHS.has(u.pathname) && !u.hash.startsWith('#row-'); } catch { return false; }
+  };
+  const hide = (e) => e.classList.add('site-dup');
+
+  function mount() {
+    if (document.getElementById('siteNav')) return;
+    let host = document.querySelector('[data-site-bar]') || document.querySelector('body > .bar, #app > .bar, header.bar, .bar, header.topbar');
+    if (!host) { host = el('div', { class: 'bar', 'data-site-bar': '' }); document.body.prepend(host); }
+    host.classList.add('site-bar-host');
+
+    const links = PAGES.map((p) => el('a', { href: p.href, text: p.label, ...(p.external ? { target: '_blank', rel: 'noopener', title: '候潮（在服务器上，新标签页打开）' } : {}), ...(isCurrent(p) ? { 'aria-current': 'page' } : {}) }));
+    const nav = el('nav', { id: 'siteNav', 'aria-label': '全站页面' }, [el('span', { class: 'site-name', text: SITE }), el('span', { class: 'site-links' }, links)]);
+    host.prepend(nav);
+    nav.after(el('span', { class: 'site-gap', 'aria-hidden': 'true' }));
+    const clock = el('span', { id: 'siteClock', title: '北京时间' });
+    host.append(clock);
+
+    // 顶栏里原来的全站链接、页面标题、时钟、弹簧收起来；整组都是全站链接的那个容器也收起来
+    for (const a of host.querySelectorAll('a')) if (isSiteLink(a)) hide(a);
+    for (const box of host.querySelectorAll('nav, .seg')) {
+      if (box.id === 'siteNav' || box.closest('#siteNav')) continue;
+      const kids = [...box.children];
+      if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
+    }
+    for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
+    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
+    for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
+
+    // 2026-11-06：本机钟快约 3 小时，北京时间要扣掉桥接量的偏差（/api/daughters/meta 的 skewMs）。
+    // 请求头用页面自己的 tokenHeaders()（顶栏不碰令牌）；页面没有或读不到就按本机钟。
+    let skew = 0;
+    const loadSkew = async () => {
+      try {
+        let headers = {}; try { if (typeof tokenHeaders === 'function') headers = tokenHeaders() || {}; } catch { /* 页面没给 */ }
+        const r = await fetch('/api/daughters/meta', { headers });
+        const j = r.ok ? await r.json() : null;
+        if (j && Number.isFinite(Number(j.skewMs))) skew = Number(j.skewMs);
+      } catch { /* 读不到就按本机钟 */ }
+    };
+    const fmt = () => { const d = new Date(Date.now() - skew + 8 * 3600e3); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+    const tick = () => { clock.textContent = `北京时间 ${fmt()}`; };
+    tick(); setInterval(tick, 1000);
+    loadSkew(); setInterval(loadSkew, 10 * 60e3);
+    // 顶栏多高（会折行）：给固定定位的页面用，var(--site-bar-h)
+    const setH = () => document.documentElement.style.setProperty('--site-bar-h', `${Math.ceil(host.getBoundingClientRect().height)}px`);
+    setH(); if (globalThis.ResizeObserver) new ResizeObserver(setH).observe(host);
+    addEventListener('hashchange', () => { where(); PAGES.forEach((p, i) => { if (isCurrent(p)) links[i].setAttribute('aria-current', 'page'); else links[i].removeAttribute('aria-current'); }); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+})();
+</script>
+</body>
+</html>

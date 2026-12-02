@@ -77,7 +77,7 @@ const slice = (from, to) => { const a = src.indexOf(from); const b = src.indexOf
   assert.ok(!/await sendToQQ\(key, `⚠️ 消息未被接受/.test(src), '消息未被接受不发 QQ');
   assert.equal(JSON.parse(fs.readFileSync(new URL('../config.json', import.meta.url), 'utf8')).security?.interceptNotify, false);
   // 2026-10-29 老大（松绑）：从「卡住了也要说」改成「可以跟老大说，也可以写信给妈妈」，她自己定。
-  assert.match(src, /let watchFailLine = '【卡住了】[^']*可以跟老大说一声，用大白话[^']*也可以写信给妈妈（qq_mom_mailbox）[^']*怎么办你自己定/);
+  assert.match(src, /let watchFailLine = `【卡住了】[^`]*可以跟\$\{OWN\(\)\}说一声，用大白话[^`]*也可以写信给妈妈（qq_mom_mailbox）[^`]*怎么办你自己定/); // 2026-11-05 称呼跟着她定的叫法
   ok('报错只记日志不发 QQ；卡住了可以跟老大说大白话、也可以写给妈妈，她自己定');
 }
 

@@ -1,4 +1,5 @@
 // Dump the whole thread under our root comment: who said what, and how it nests.
+import { bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 const AID = process.argv[2]
 const BVID = process.argv[3]
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
@@ -31,7 +32,7 @@ console.log('')
 console.log(`=== 楼中楼（${(d.data?.replies ?? []).length} 条） ===`)
 for (const c of d.data?.replies ?? []) {
   const isMine = c.member.mid === root.member.mid
-  console.log(`  [${isMine ? '小号' : '主号'}] ${c.member.uname}  rpid=${c.rpid}  parent=${c.parent}  ${new Date(c.ctime * 1000).toLocaleTimeString('zh-CN')}`)
+  console.log(`  [${isMine ? '小号' : '主号'}] ${c.member.uname}  rpid=${c.rpid}  parent=${c.parent}  ${bjServer(c.ctime, 'HH:mm:ss')}`)
   console.log(`       ${c.content.message}`)
   const m2 = c.content?.members ?? []
   if (m2.length) console.log(`       @到: ${m2.map((x) => `${x.uname}(mid ${x.mid})`).join(', ')}`)

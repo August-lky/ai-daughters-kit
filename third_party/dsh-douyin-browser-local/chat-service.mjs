@@ -1,9 +1,42 @@
 // 本机补丁（2026-10-24，softpause）：读私信时和刷视频抢页面导致的暂时性错误
-const TRANSIENT_READ_ERROR = /消息窗口已经改变|会话身份发生变化|未成功打开|标题或头像回读|Timeout \d+ms exceeded|不是唯一匹配|没有唯一|位置改变|Target closed|Execution context was destroyed|画面已丢弃/;
+// 2026-10-31：「指定联系人已变化或属于群聊」也算——会话列表一时没加载全（刷视频切页面时），白名单里的人在列表里暂时找不到；
+//   这一步在发送之前就停了，重读不会发错人。10 分钟内连着 5 次找不到才真暂停（真换了人 / 真是群聊照样停）。
+const TRANSIENT_READ_ERROR = /指定联系人已变化或属于群聊|消息窗口已经改变|会话身份发生变化|未成功打开|标题或头像回读|Timeout \d+ms exceeded|不是唯一匹配|没有唯一|位置改变|Target closed|Execution context was destroyed|画面已丢弃/;
+// 她睡着没有（桥接的 sleep-state.json；读不到就当醒着，照常看私信）
+const SLEEP_STATE_FILE = 'E:/qq-bridge/state/sleep-state.json';
+function asleepNow() { try { return JSON.parse(fs.readFileSync(SLEEP_STATE_FILE, 'utf8'))?.sleeping === true; } catch { return false; } }
 /** 10 分钟内第几次；没到 5 次返回 true（这次先不暂停）。 */
 function softRetry(mark, now = Date.now()) {
   mark.transientFails = (mark.transientFails || []).filter((t) => now - t < 10 * 60 * 1000).concat(now);
   return mark.transientFails.length < 5;
+}
+// ⚠ 本机补丁（2026-11-05，imentry2，备份 chat-service.mjs.bak-imentry2-1105）：整个抖音页面的问题（消息入口出不来、
+// 页签离开抖音、专用 Edge 没起来 / 连不上）不是哪个人的会话坏了。原来按联系人算：第一个人撞上记一笔，第二个人
+// 「没有找到抖音消息入口」不在暂时性名单里当场暂停，下一轮第一个人也停——两个人一起停住，之后再也不回头看，
+// 只能重启 DSH（11-05 12:01 北京那次）。现在：
+//   · 页面级错误按「整页」计数（10 分钟内），一轮里撞上就不再挨个试别的联系人，等下一轮；
+//   · 攒够 PAGE_FAIL_LIMIT 次才把白名单里还在 ready 的人标成「因页面暂停」（pausedBy: 'page'），原因写清楚；
+//   · 因页面暂停的人，每 PAGE_PROBE_MS 打开一次私信面板试试，入口回来了就自动接上（水位不动，期间来的私信照常发现），
+//     记 contact.resumed + chat.recovered（桥接见到 chat.recovered 会撤掉「被暂停」的提醒）。
+// 2026-11-05 晚（chatpage）：「Target page, context or browser has been closed」也是整页的事（14:27 DSH 重启时 Edge 跟着关了，两个人一起停住），算进来，入口回来就自动接上
+const PAGE_LEVEL_ERROR = /没有找到抖音消息入口|专用标签页已离开抖音|专用浏览器启动|无法连接本工具的专用 Edge|调试连接等候|Target page, context or browser has been closed/;
+const PAGE_FAIL_LIMIT = 5, PAGE_FAIL_WINDOW_MS = 10 * 60 * 1000, PAGE_PROBE_MS = 60_000;
+/** 记一次页面级失败，返回 10 分钟内一共几次。 */
+function pageFail(state, now = Date.now()) {
+  state.pageFails = (state.pageFails || []).filter((t) => now - t < PAGE_FAIL_WINDOW_MS).concat(now);
+  return state.pageFails.length;
+}
+/** 这个人是不是因为整页的问题停的（新标记 pausedBy:'page'，或升级前留下的同类原因）。有待发回复的不算，那得人看。 */
+function pagePaused(mark) {
+  return mark?.status === 'paused' && !mark.pending && (mark.pausedBy === 'page' || PAGE_LEVEL_ERROR.test(String(mark.reason || '')));
+}
+// 本机补丁（2026-11-07，softresume，备份 chat-service.mjs.bak-softresume-1107）：11-07 08:12、08:19（UTC）两个人连着 5 次「未成功打开」被暂停，
+// 页面几分钟后就好了，人却一直停着，只能重启；重启又重建基线，把暂停期间的新私信当旧消息跳过。这类错误发生在读会话之前、没有待发回复，
+// 冷却后自动接上（水位不动，期间的私信照常发现）。身份类错误（换了人、不唯一）不在这里，照旧等人看。
+const SOFT_RESUMABLE_ERROR = /未成功打开|Timeout \d+ms exceeded/;
+const SOFT_RESUME_MS = 5 * 60 * 1000;
+function softPausedDue(mark, now = Date.now()) {
+  return mark?.status === 'paused' && !mark.pending && SOFT_RESUMABLE_ERROR.test(String(mark.reason || '')) && now - (mark.pausedAt || 0) >= SOFT_RESUME_MS;
 }
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,14 +44,18 @@ import { resolveRuntimePaths } from './runtime-paths.mjs';
 import { randomUUID } from 'node:crypto';
 import { ChatAgent } from './chat-agent.mjs?v=9';
 import { loadApiConfig, redact } from './api-agent.mjs';
-import { messageFingerprint } from './chat-message.mjs';
+import { messageFingerprint, messageWatermark, compareMessageWatermark } from './chat-message.mjs';
 import { OutboundCoordinator } from './outbound-send.mjs';
 import { bumpChatPriority } from './chat-priority.mjs';
+import { traceTool } from './tool-timing.mjs';
+// 2026-11-07 cardear：卡片视频最多听 12 秒，至少 8 秒才值得听；给读谱留 20 秒（快速模式十几秒的片段约 10 秒）
+const CARD_HEAR_SECONDS=12,CARD_HEAR_MIN_SECONDS=8,CARD_SCORE_RESERVE_MS=20000;
 
 const basePolicy = () => ({ version: 1, enabled: false, allowlist: [], dailyReplyLimit: 40 });
 const dayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const load = (file, fallback) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback;
 const alive = (pid) => { if (!Number.isSafeInteger(pid) || pid < 1) return false; try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+const STALE_HEARTBEAT_MS = 60_000; // 本机补丁 2026-10-31（stalechat）：锁 / guard 超过这么久没动就当死锁，见 worker()
 function save(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); const temporary = `${file}.${process.pid}.tmp`; fs.writeFileSync(temporary, JSON.stringify(value, null, 2), { mode: 0o600 }); fs.renameSync(temporary, file); }
 function initialize(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); let descriptor; try { descriptor = fs.openSync(file, 'wx', 0o600); } catch (error) { if (error.code === 'EEXIST') return; throw error; } try { fs.writeFileSync(descriptor, JSON.stringify(value, null, 2)); } finally { fs.closeSync(descriptor); } }
 function recentEvents(file) {
@@ -27,11 +64,22 @@ function recentEvents(file) {
   try { const size = fs.fstatSync(descriptor).size; const length = Math.min(size, 65_536); const buffer = Buffer.alloc(length); fs.readSync(descriptor, buffer, 0, length, size - length); const lines = buffer.toString('utf8').split('\n'); if (size > length) lines.shift(); return lines.filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).slice(-30); }
   finally { fs.closeSync(descriptor); }
 }
+// ⚠ 本机补丁（2026-11-05，mutual，备份 chat-service.mjs.bak-five-1105；插件更新会覆盖，要重打，见 E:\qq-bridge\workspace\问题清单.md）：
+// 老大定：陌生人不能私信，只有互相关注的才行。原来白名单只认 followed（我关注了对方），单向关注也能进。
+// 现在新进白名单的人必须带 mutual:true（configure 只在浏览器读到「相互关注」时才写）；老大（role: owner）和已在名单里的朋友（role: friend）照旧放行。
+const mutualOk = (item) => item.mutual === true || item.role === 'owner' || item.role === 'friend';
 function validatePolicy(policy) {
   if (!Number.isSafeInteger(policy.dailyReplyLimit) || policy.dailyReplyLimit < 1 || policy.dailyReplyLimit > 200) throw new Error('私信每日请求上限须在 1 至 200 之间。');
-  if (!Array.isArray(policy.allowlist) || policy.allowlist.length > 2 || new Set(policy.allowlist.map((item) => item.id)).size !== policy.allowlist.length) throw new Error('白名单最多两个不同联系人。');
+  // ⚠ 本机补丁（2026-11-05 晚，three，备份 chat-service.mjs.bak-three-1105）：老大「把克劳德（姐姐的抖音号）加进私信白名单」，上限 2 → 3；互相关注那条照旧
+  if (!Array.isArray(policy.allowlist) || policy.allowlist.length > 3 || new Set(policy.allowlist.map((item) => item.id)).size !== policy.allowlist.length) throw new Error('白名单最多三个不同联系人。');
   for (const item of policy.allowlist) if (typeof item.id !== 'string' || !item.id || item.id.length > 500 || item.followed !== true || item.isGroup !== false || !item.verifiedAt) throw new Error('白名单联系人必须已有关注关系与非群聊核对记录。');
+  if (!policy.allowlist.every(mutualOk)) throw new Error('白名单联系人必须是互相关注的（陌生人、单向关注不能私信）。');
   return policy;
+}
+// 本机补丁（2026-11-06，cardid）：一张卡片是什么（号变了也认得出）。有作者、标题、作品号就看这些，什么都没有才看封面。
+function cardKey(media) {
+  const meta=[media.videoId,media.url,media.title,media.author,media.label];
+  return JSON.stringify([media.type,...(meta.some(Boolean)?meta:(media.resources??[]).map(item=>item.resourceRef))]);
 }
 function messagesOf(snapshot) {
   if (snapshot?.loginRequired || snapshot?.verificationRequired || snapshot?.blocked) throw new Error('抖音私信需要手动登录、验证或解除页面限制。');
@@ -55,6 +103,7 @@ export class ChatService {
     this.watermarks = load(this.watermarkFile, { version: 1, contacts: {}, days: {} });
     this.running = false; this.busy = false; this.timer = null; this.abort = null; this.starting = null; this.runId = null; this.heartbeat = null; this.ownershipLost = false;
     this.events = [];
+    this.cardMemo = new Map(); // 读到过的表情和卡片：号 → { recipientId, key }（cardid）
     if (!fs.existsSync(this.watermarkFile)) initialize(this.watermarkFile, this.watermarks);
     if (!fs.existsSync(this.policyFile)) initialize(this.policyFile, this.policy);
   }
@@ -74,6 +123,44 @@ export class ChatService {
     if (this.pollIssue?.type === 'chat.needs_user') { try { this.log('chat.recovered', { message: '抖音私信后台恢复正常。' }); } catch { /* 下一轮再记 */ } }
     this.pollIssue = null;
   }
+  // 2026-11-05 imentry2：页面级失败（见文件头 PAGE_LEVEL_ERROR）。前几次只记一笔等下一轮；攒够了把还 ready 的人标成「因页面暂停」。
+  notePageError(error, now = Date.now()) {
+    const message = redact(String(error?.message || error || '未知错误').slice(0, 200), [this.config?.apiKey]);
+    const count = pageFail(this, now);
+    if (/登录|验证/.test(message)) this.notePollError(new Error(message)); // 要人处理的照旧叫 chat.needs_user，桥接会叫醒她
+    if (count < PAGE_FAIL_LIMIT) {
+      if (count === 1) this.log('chat.page_retry', { message: `${message} 先等下一轮再看（整页的问题，不算哪个人的）。` });
+      return { paused: false, count };
+    }
+    const reason = `${message} 10 分钟里连着 ${count} 次，是整个抖音页面的问题、不是这个人的会话；先停着，每分钟看一次，入口回来就自动接上。`;
+    for (const contact of this.policy.allowlist) {
+      const mark = this.watermarks.contacts[contact.id];
+      if (!mark || mark.status !== 'ready' || mark.pending) continue;
+      mark.status = 'paused'; mark.pausedBy = 'page'; mark.reason = reason;
+      this.log('contact.paused', { recipientId: contact.id, message: reason });
+    }
+    this.persist(); this.pageFails = []; this.pageProbeAt = now;
+    return { paused: true, count };
+  }
+  async probePagePaused(signal, now = Date.now()) {
+    const waiting = this.policy.allowlist.filter((contact) => pagePaused(this.watermarks.contacts[contact.id]) || softPausedDue(this.watermarks.contacts[contact.id], now));
+    if (!waiting.length || now - (this.pageProbeAt || 0) < PAGE_PROBE_MS) return { probed: false, resumed: 0 };
+    this.pageProbeAt = now;
+    let result;
+    try { result = await this.browser.listContacts({ signal, verifyFollowing: false }); }
+    catch (error) { if (!signal?.aborted) this.notePollError(error); return { probed: true, resumed: 0 }; }
+    if (result?.blocked) return { probed: true, resumed: 0 };
+    for (const contact of waiting) {
+      const mark = this.watermarks.contacts[contact.id];
+      const message = mark.pausedBy === 'page' ? '私信入口回来了，自动接上；停着这段时间的私信下一轮照常发现。' : '暂时打不开的会话过了冷却期，自动接上；停着这段时间的私信下一轮照常发现。';
+      mark.status = 'ready'; mark.reason = ''; delete mark.pausedBy; delete mark.pausedAt; delete mark.transientFails;
+      this.log('contact.resumed', { recipientId: contact.id, message });
+    }
+    this.persist(); this.pageFails = [];
+    this.log('chat.recovered', { message: '抖音私信入口恢复，暂停的联系人已自动接上。' });
+    this.pollIssue = null;
+    return { probed: true, resumed: waiting.length };
+  }
   log(type, value = {}) {
     const event = redact({ at: new Date().toISOString(), type, ...value }, [this.config?.apiKey]);
     fs.mkdirSync(this.stateDir, { recursive: true });
@@ -84,6 +171,9 @@ export class ChatService {
   control(action) {
     fs.mkdirSync(this.stateDir, { recursive: true });
     const token = randomUUID(); let descriptor;
+    // 本机补丁 2026-10-31（stalechat）：这个 guard 只在同步代码里拿一下就放（毫秒级），持有者崩了才会留下；
+    // 留下了心跳和开始都会一直「另一个入口正在更新回复锁」。超过 60 秒当死锁放掉。
+    try { if (Date.now() - fs.statSync(this.guardFile).mtimeMs > STALE_HEARTBEAT_MS) fs.unlinkSync(this.guardFile); } catch { /* 没有 guard 或已被释放 */ }
     try { descriptor = fs.openSync(this.guardFile, 'wx', 0o600); }
     catch (error) { if (error.code === 'EEXIST') throw Object.assign(new Error('另一个入口正在更新回复锁，或控制锁需要人工核对；未自动删除控制锁。'), { code: 'CHAT_CONTROL_BUSY' }); throw error; }
     try { fs.writeFileSync(descriptor, JSON.stringify({ pid: process.pid, token, createdAt: new Date().toISOString() })); }
@@ -100,15 +190,26 @@ export class ChatService {
     this.log('worker.ownership_lost', { message: '已停止旧入口，不改新入口的锁、配置或水位。' });
   }
   assertOwned() { const worker = this.worker(); if (!this.runId || worker?.owned !== true || worker.pid !== process.pid) { this.loseOwnership(); throw new Error('回复进程已失去 worker 锁，未继续操作。'); } return worker; }
+  // 本机补丁 2026-10-31（stalechat，备份 chat-service.mjs.bak-stalechat-1031）：进程号还在不等于回复进程还在——锁里记的是 DSH 主进程，
+  // 重启后这个进程号还活着（或被别的进程复用），心跳却早就停了，/chat/start 一直报「另一个入口已经运行」（10-31 锁停在 12:27:33，手动删锁才好）。
+  // 心跳每秒刷一次，超过 60 秒没动就当死锁：alive=false、stale=true，下次开始时清掉（跟 core.mjs / watch-mode.mjs 的死锁补丁同一个思路）。
   worker() {
-    try { const worker = load(this.lockFile, null); return worker ? { ...worker, alive: alive(worker.pid), heartbeatFresh: Date.now() - Date.parse(worker.heartbeatAt) < 10_000, owned: worker.runId === this.runId } : null; }
+    try {
+      const worker = load(this.lockFile, null); if (!worker) return null;
+      const beat = Date.parse(worker.heartbeatAt), age = Date.now() - (Number.isFinite(beat) ? beat : fs.statSync(this.lockFile).mtimeMs), pidAlive = alive(worker.pid);
+      return { ...worker, alive: pidAlive && age < STALE_HEARTBEAT_MS, pidAlive, stale: age >= STALE_HEARTBEAT_MS, heartbeatFresh: age < 10_000, owned: worker.runId === this.runId };
+    }
     catch { return fs.existsSync(this.lockFile) ? { alive: Date.now() - fs.statSync(this.lockFile).mtimeMs < 30_000, owned: false, status: 'starting', note: '锁文件尚未写完，暂不启动第二个回复进程。' } : null; }
   }
   acquire() {
     this.control(() => {
       const existing = this.worker();
       if (existing?.alive) throw new Error('另一个入口已经运行私信自动回复；请使用状态或停止工具。');
-      if (existing) fs.unlinkSync(this.lockFile);
+      if (existing) {
+        // 本机补丁 2026-10-31（stalechat）：清死锁时记一笔，事后查得到是谁留下的。
+        if (existing.stale) this.log('worker.stale_lock_cleared', { pid: existing.pid, runId: existing.runId, heartbeatAt: existing.heartbeatAt, message: '旧锁心跳超过 60 秒没动，当死锁清掉。' });
+        fs.unlinkSync(this.lockFile);
+      }
       const descriptor = fs.openSync(this.lockFile, 'wx', 0o600);
       this.runId = randomUUID(); this.ownershipLost = false;
       try { fs.writeFileSync(descriptor, JSON.stringify({ pid: process.pid, runId: this.runId, heartbeatAt: new Date().toISOString(), status: 'starting' })); }
@@ -142,51 +243,109 @@ export class ChatService {
   async readConversation(id, { signal } = {}) {
     const policy = validatePolicy(load(this.policyFile, this.policy));
     if (!policy.allowlist.some((item) => item.id === id)) throw new Error('联系人不在已核对白名单，未读取私信。');
-    return this.browser.readConversation(id, { allowed: true, signal });
+    const snapshot = await this.browser.readConversation(id, { allowed: true, signal });
+    for (const item of Array.isArray(snapshot?.messages) ? snapshot.messages : []) {
+      if (!item?.media || !item.id) continue;
+      this.cardMemo.delete(item.id);
+      this.cardMemo.set(item.id, { recipientId: id, key: cardKey(item.media) });
+    }
+    while (this.cardMemo.size > 500) this.cardMemo.delete(this.cardMemo.keys().next().value);
+    return snapshot;
   }
   async videoInspector() {
     this.inspectorPromise??=import('./core.mjs?v=9').then(({BrowserController})=>new BrowserController({source:this.browser.controller?.source==='dsh-chat'?'dsh':'api'}));
     return this.inspectorPromise;
   }
+  // 2026-11-07 cardear：录卡片视频一段实际声音（页面里的 video 音轨，跟 douyin_listen 一样），交给 qq-bridge 的读谱快速模式；
+  // 读谱里同时跑本机耳朵。全在本机，不往外发。返回 {card, seconds} 或 {error}。
+  async hearSharedWork(inspector,{signal,deadline,title=''}) {
+    const media=await inspector.getMediaAdapter();
+    if(!(await media.settings()).enabled) return {error:'音频开关关着，这次没听声音。'};
+    const seconds=Math.min(CARD_HEAR_SECONDS,Math.floor((deadline-Date.now()-CARD_SCORE_RESERVE_MS)/1000));
+    if(seconds<CARD_HEAR_MIN_SECONDS) return {error:'打开视频用的时间太长，这次没来得及听声音。'};
+    const recorded=await inspector.recordAudioTrack(seconds);
+    signal?.throwIfAborted();
+    const directory=resolveRuntimePaths().mediaCaptureDir;fs.mkdirSync(directory,{recursive:true});
+    const target=path.join(directory,`${randomUUID()}-card.webm`);fs.writeFileSync(target,Buffer.from(recorded.data,'base64'));
+    let timer;
+    try {
+      const {scoreFile}=await import('file:///E:/qq-bridge/src/score.js');
+      const left=Math.max(1000,deadline-Date.now());
+      const late=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('听得太慢，超时了')),left);});
+      const r=await Promise.race([scoreFile(target,{title:String(title).slice(0,60),start:0,seconds,separate:false,image:false,who:'fish',source:'douyin-card',deadline:Date.now()+left}),late]);
+      return {card:r.card,seconds};
+    } finally {clearTimeout(timer);try{fs.unlinkSync(target);}catch{}}
+  }
   async observeMessage(id,messageId,{signal,includeWork=true}={}) {
-    const snapshot=await this.readConversation(id,{signal});
-    const message=messagesOf(snapshot).find(item=>item.id===messageId);
-    if(!message?.media || message.unsupported) throw new Error('指定消息没有可识别的表情或作品卡片。');
+    const startedAt=Date.now(); // 2026-11-07 cardear：听声音按整个工具 90 秒倒排（见 hearSharedWork）
+    // 2026-11-07 cardaudio：诊断，量每一步（见 tool-timing.mjs）
+    const step=async(name,run)=>{const started=Date.now();try{const value=await run();traceTool(this.stateDir,{name:`chat_observe:${name}`,source:'chat',queueMs:0,runMs:Date.now()-started});return value;}catch(error){traceTool(this.stateDir,{name:`chat_observe:${name}`,source:'chat',queueMs:0,runMs:Date.now()-started,error});throw error;}};
+    const snapshot=await step('read',()=>this.readConversation(id,{signal}));
+    const messages=messagesOf(snapshot);
+    let message=messages.find(item=>item.id===messageId);
+    // 本机补丁（2026-11-06，cardid，老大报的）：号对不上原来也报「没有可识别的卡片」，她拿着旧号试了三回都这句，只能去找老大。
+    // 号换了就按卡片内容在窗口里认回来；真认不回来就照实说是怎么回事、下一步怎么办。
+    if(!message) {
+      const memo=this.cardMemo.get(messageId);
+      const same=memo?.recipientId===id?messages.filter(item=>item.media&&cardKey(item.media)===memo.key):[];
+      if(!same.length) throw new Error(memo?'这张卡片已经不在私信窗口最近的消息里了，翻不到。可以先用 douyin_chat_read 看看现在读得到哪些，或者请对方再发一次。':'这个消息号已经对不上了（聊天窗口刷新后号会换）。先用 douyin_chat_read 重新读一遍，拿新的 messageId 再看。');
+      message=same.at(-1);
+      messageId=message.id;
+    }
+    if(!message.media || message.unsupported) throw new Error('指定消息没有可识别的表情或作品卡片。');
     if(typeof this.browser.captureMessage!=='function') throw new Error('私信画面适配尚未加载，请重新加载插件。');
-    const captured=await this.browser.captureMessage(id,messageId,{allowed:true,signal});
-    if(captured.loginRequired||captured.verificationRequired||!captured.frames?.length) throw new Error('没有取得指定消息的画面，请核对登录或验证。');
+    // 本机补丁（2026-11-07，cardshot，备份 chat-service.mjs.bak-cardshot-1107）：11-07 05:17 真碰到：页面正常，只是封面截图 5 秒超时，作品号明明有了，她连视频也看不成。
+    // 分享作品有链接时，封面截不到就接着看视频，照实说封面没截到；登录、验证这些拦路的照旧停。
+    let captured,coverMissing=false;
+    try { captured=await step('card',()=>this.browser.captureMessage(id,messageId,{allowed:true,signal})); }
+    catch(error) {
+      signal?.throwIfAborted();
+      if(!includeWork||!['shared-work','shared-comment'].includes(message.media.type)||!message.media.url) throw error; // 2026-11-21 commentshare
+      coverMissing=true;
+      captured={conversation:{id},messageId,media:message.media,understandingScope:message.media.understandingScope,frames:[]};
+    }
+    if(captured.loginRequired||captured.verificationRequired||(!coverMissing&&!captured.frames?.length)) throw new Error('没有取得指定消息的画面，请核对登录或验证。');
     const result={...captured,messageId,frames:captured.frames.slice(0,1)};
-    if(includeWork && message.media.type==='shared-work') {
+    if(includeWork && ['shared-work','shared-comment'].includes(message.media.type) && message.media.url) { // 2026-11-21 commentshare：分享评论也去看它来自的视频
       const inspector=await this.videoInspector();
-      const limits=inspector.limits().state();
-      if(!limits.allowed) {result.note=`当前只读取群友149封面和网页元数据，未播放作品：${limits.reason}`;return result;}
+      // 本机补丁（2026-11-07，cardfiber）：10-21 主人定的「她想看就自己开一轮」，这里漏了：轮次过期就只给封面，点开卡片本身又不开新一轮。和 checkVideoLimits 一样先开。
+      const limits=inspector.limits().ensureSession(inspector.source)??inspector.limits().state();
+      if(!limits.allowed) {result.note=`当前只读取分享卡片封面和网页元数据，未播放作品：${limits.reason}`;return result;}
       try {
-        const resolved=await this.browser.openSharedVideo(id,messageId,{allowed:true,signal});
+        const resolved=await step('resolve',()=>this.browser.openSharedVideo(id,messageId,{allowed:true,signal}));
         result.sharedWork=resolved;
         if(!resolved.url) {result.note=resolved.reason||'分享作品链接未核实，只读取卡片。';return result;}
         if(resolved.isPhotoGallery===true) {result.note='分享的是图文作品；本次只读取卡片封面及核实公开链接，没有播放视频。';return result;}
         await inspector.execute('douyin_open_video',{url:resolved.url},{signal});
-        const observed=await inspector.execute('douyin_observe',{seconds:3},{signal});
+        const observed=await inspector.execute('douyin_observe',{seconds:3},{signal,noAudio:true});
         if(observed.state?.video?.id!==resolved.videoId || observed.observation?.videoId!==resolved.videoId) throw new Error('作品采样身份与分享消息不一致。');
         result.frames.push(...(observed.frames??[]).slice(0,3));
         result.sharedWork={...resolved,state:observed.state,observation:observed.observation};
         result.understandingScope='card-cover-and-three-second-video-sampling';
-        result.note='第一张是群友149，其余是实际作品三秒内的采样；没有音频，不代表看完整条作品。';
+        // 本机补丁（2026-11-07，openednote）：她把 opened:false 读成「卡片没打开」。有作品号时本来就不点卡片，这里说清楚。
+        const howOpened=resolved.opened===false?'这次没点卡片，是用卡片里的作品号直接打开的视频，所以 sharedWork.opened 是 false，不是没打开。':'';
+        result.note=(coverMissing?'卡片封面这次没截到，这些都是实际作品三秒内的采样；没有音频，不代表看完整条作品。':'第一张是分享卡片，其余是实际作品三秒内的采样；没有音频，不代表看完整条作品。')+howOpened;
+        // 本机补丁（2026-11-07，cardear，备份 chat-service.mjs.bak-cardear-1107）：老大「接上耳朵」。11-07 她看主人转来的音符盒视频，
+        // 只有画面和字幕，听不出旋律。这里趁视频还在放，录一段实际声音交给本机耳朵：旋律、和弦、调、快慢、歌词和别的声音。
+        // 音频开关关着、录不到、时间不够都只少这一段，画面照旧。
+        const heard=await step('hear',()=>this.hearSharedWork(inspector,{signal,deadline:startedAt+80000,title:resolved.title||observed.state?.video?.title||''})).catch((error)=>({error:`这次没听成：${String(error?.message||error).slice(0,120)}`}));
+        if(heard.card) {result.heard=heard.card;result.note=result.note.replace('没有音频','声音另外听了一段（见 heard）');}
+        else if(heard.error) result.note+=heard.error;
         await inspector.execute('douyin_pause',{}, {signal});
-      }catch(error) {signal?.throwIfAborted();result.note=`群友149已读取，作品观察未完成：${redact(error.message,[this.config.apiKey])}`;await inspector.pauseForLimits().catch(()=>{});}
+      }catch(error) {signal?.throwIfAborted();result.note=`${coverMissing?'卡片封面没截到':'分享卡片已读取'}，作品观察未完成：${redact(error.message,[this.config.apiKey])}`;await inspector.pauseForLimits().catch(()=>{});}
     }
     return result;
   }
 
   async configure({ recipientIds, dailyReplyLimit = this.policy.dailyReplyLimit } = {}) {
     if (this.running || this.starting || this.busy || this.worker()?.alive) throw new Error('请先停止私信自动回复，再修改白名单或预算。');
-    if (!Array.isArray(recipientIds) || recipientIds.length > 2 || recipientIds.some((id) => typeof id !== 'string')) throw new Error('请选择最多两个已关注联系人。');
+    if (!Array.isArray(recipientIds) || recipientIds.length > 3 || recipientIds.some((id) => typeof id !== 'string')) throw new Error('请选择最多三个已关注联系人。'); // 2026-11-05 晚 three
     const result = await this.browser.listContacts({ verifyFollowing: false });
     if (result.blocked || result.loginRequired || result.verificationRequired) throw new Error('请在专用 Edge 完成登录或验证。');
     const allowlist = recipientIds.map((id) => {
       const contact = result.contacts?.find((item) => item.id === id);
       if (!contact || contact.followed !== true || contact.isGroup !== false) throw new Error('所选联系人尚未核对为已关注的个人联系人。');
-      return { id, name: contact.name || contact.displayName || '联系人', followed: true, isGroup: false, verifiedAt: new Date().toISOString(), relationshipEvidence: contact.relationshipEvidence || '浏览器关系回读' };
+      return { id, name: contact.name || contact.displayName || '联系人', followed: true, mutual: contact.relationshipEvidence?.label === '相互关注', isGroup: false, verifiedAt: new Date().toISOString(), relationshipEvidence: contact.relationshipEvidence || '浏览器关系回读' };
     });
     const policy = validatePolicy({ version: 1, enabled: false, allowlist, dailyReplyLimit });
     this.acquire();
@@ -209,10 +368,11 @@ export class ChatService {
   }
   async begin(schedule, externalSignal) {
     if (!this.config?.apiKey && typeof this.agent.replyProvider !== 'function') throw new Error('没有找到 DeepSeek API Key。');
-    this.acquire();
+    // 本机补丁 2026-10-31（stalechat）：拿不到锁原来什么都不记，restart-dsh.sh 干等 4 分钟也等不到 started / start_failed。
+    try { this.acquire(); } catch (error) { this.log('service.start_failed', { message: error.message }); throw error; }
     this.policy = validatePolicy(load(this.policyFile, this.policy));
     if (!this.policy.allowlist.length) throw new Error('请先保存核对后的白名单。');
-    this.abort = new AbortController();
+    this.abort = new AbortController(); this.asleepPageAt = 0; // chatkeep：重开以后睡着也马上把私信页挂上
     const externalAbort = () => this.abort.abort(externalSignal.reason || new Error('启动任务已停止。'));
     if (externalSignal?.aborted) externalAbort(); else externalSignal?.addEventListener('abort', externalAbort, { once: true });
     const signal = this.abort.signal;
@@ -231,7 +391,12 @@ export class ChatService {
       if (contacts.blocked || contacts.loginRequired || contacts.verificationRequired) throw new Error('抖音私信页面需要手动处理。');
       for (const contact of this.policy.allowlist) {
         const current = contacts.contacts?.find((item) => item.id === contact.id);
-        if (!current || (current.name && contact.name && current.name !== contact.name)) throw new Error('白名单联系人的当前身份与固定名单不一致，未启用自动回复。');
+        // 2026-11-11 移植 1.4.6（稳定身份优先于昵称）：会话 id 来自网页的会话编号（identitySource=dom-conversation-id）时，
+        // 对方改了昵称 id 也不变，是同一个会话；只记一笔 contact.renamed，不再整套私信起不来（10-25～11-05 共 71 次 start_failed 就是这句）。
+        // id 由「昵称+头像」算出来的（没有会话编号），改名后 id 就找不到了，照旧报错。白名单文件里的名字不自动改。
+        const renamedStable = current && current.identitySource === 'dom-conversation-id' && current.isGroup !== true && current.name && contact.name && current.name !== contact.name;
+        if (!current || (current.name && contact.name && current.name !== contact.name && !renamedStable)) throw new Error('白名单联系人的当前身份与固定名单不一致，未启用自动回复。');
+        if (renamedStable) this.log('contact.renamed', { recipientId: contact.id, message: '会话编号没变、昵称变了，按同一个会话继续；白名单里的名字没有自动改。' });
         const old = this.watermarks.contacts[contact.id];
         if (['inflight', 'delivery-uncertain'].includes(old?.status)) throw new Error('有发送未确认的联系人，请先人工核对并解除暂停。');
         const snapshot = await this.browser.readConversation(contact.id, { allowed: true, signal }); signal.throwIfAborted();
@@ -271,20 +436,21 @@ export class ChatService {
     return this.state();
   }
 
-  async deliverReply(contact, mark, reply, latest, signal) {
-    const expectedContent = latest.map(item => ({ id: item.id, fingerprint: messageFingerprint(item) }));
+  async deliverReply(contact, mark, reply, latest, signal, evidence = {}) {
+    // 2026-11-11 移植 1.4.6（发送水位）：带上读取时的时间顺序和最新端证据，重读时顶上补载旧历史不算变化。
+    const expectedWatermark = messageWatermark(latest, evidence), expectedContent = expectedWatermark.content;
     let entered = false, delivery;
     try {
       delivery = await this.outbound.run({ recipientId: contact.id, purpose: 'reply', signal }, async () => {
         signal.throwIfAborted(); this.assertOwned();
         const current = await this.browser.readConversation(contact.id, { allowed: true, signal });
         const messages = messagesOf(current);
-        if ((current.contact?.id || current.conversation?.id) !== contact.id || JSON.stringify(messages.map(item => ({ id: item.id, fingerprint: messageFingerprint(item) }))) !== JSON.stringify(expectedContent)) {
+        if ((current.contact?.id || current.conversation?.id) !== contact.id || !compareMessageWatermark(expectedWatermark, messages, current).matches) {
           mark.pending.phase = 'superseded'; this.persist();
           return { confirmed: false, deliveryUncertain: false, superseded: true };
         }
         entered = true; mark.status = 'inflight'; mark.pending = { ...mark.pending, phase: 'sending', text: reply.text, at: new Date().toISOString() }; this.persist();
-        return this.browser.sendMessage(contact.id, reply.text, { allowed: true, signal, expectedMessageIds: latest.map(item => item.id), expectedMessageContent: expectedContent });
+        return this.browser.sendMessage(contact.id, reply.text, { allowed: true, signal, expectedMessageIds: latest.map(item => item.id), expectedMessageContent: expectedContent, expectedMessageEvidence: { chronology: expectedWatermark.chronology, latestEndVerified: expectedWatermark.latestEndVerified } });
       });
     } catch (error) {
       if (!entered && error.beforeDelivery && error.code === 'OUTBOUND_BUSY') {
@@ -370,11 +536,26 @@ export class ChatService {
 
   relayMode() { try { return JSON.parse(fs.readFileSync(path.join(this.stateDir, 'chat-relay.json'), 'utf8')).enabled !== false; } catch { return true; } }
 
+  async keepPageWhileAsleep(now = Date.now()) {
+    if (now - (this.asleepPageAt || 0) < 5 * 60_000) return false;
+    this.asleepPageAt = now; this.busy = true;
+    try { await this.browser.controller.withPage(async () => {}, { signal: this.abort.signal }); return true; }
+    catch (error) { this.log('chat.asleep_page', { message: `私信页没挂上，5 分钟后再试：${String(error?.message ?? error).slice(0, 120)}` }); return false; }
+    finally { this.busy = false; }
+  }
+
   async poll() {
     if (!this.running || this.busy) return;
+    // ⚠ 本机补丁 2026-10-31（sleep-offline，备份 chat-service.mjs.bak-sleepoffline-1031）：老大：她睡着了，抖音上也别挂着在线。
+    // 睡着时不去看私信（看私信要把抖音页面打开）；这段时间来的私信，醒了第一轮照常发现、照常转交，不丢。
+    // 2026-11-05 晚（chatkeep，备份 chat-service.mjs.bak-chatkeep-1105）：老大「私信窗口一直挂着收消息」。睡着照旧不看不回，
+    // 但每 5 分钟确认一次私信页还在抖音上（Edge 被看门程序重开过、页没了就重新打开），只开页，不读会话。
+    if (asleepNow()) { if (!this.asleepNoted) { this.asleepNoted = true; this.log('chat.asleep', { message: '她睡着了，先不看私信，醒了再看；私信页挂着。' }); } await this.keepPageWhileAsleep(); return; }
+    this.asleepNoted = false;
     this.assertOwned();
     this.busy = true; const signal = this.abort.signal;
     try {
+      await this.probePagePaused(signal); // 2026-11-05 imentry2：因整页问题停的人，入口回来了就接上
       for (const contact of this.policy.allowlist) {
         signal.throwIfAborted(); this.assertOwned(); const mark = this.watermarks.contacts[contact.id];
         if (!mark || mark.status !== 'ready') continue;
@@ -403,7 +584,7 @@ export class ChatService {
           if (this.relayMode()) {
             const records = fresh.filter(item => ['incoming', 'outgoing'].includes(item.sender)).map(item => ({
               at: Date.now(), recipientId: contact.id, name: contact.name, direction: item.sender, messageId: item.id,
-              text: typeof item.text === 'string' ? item.text.trim().slice(0, 500) : '',
+              text: (typeof item.text === 'string' ? item.text.trim().slice(0, 500) : '') + (item.media?.type === 'shared-comment' && item.media.hint ? `（${item.media.hint}）` : ''), // 2026-11-21 commentshare：转给她的那条带上评论是图、视频号、怎么看
               ...(item.media ? { media: { type: item.media.type ?? null, title: item.media.title ?? null, author: item.media.author ?? null, label: item.media.label ?? null } } : {}),
               ...(item.unsupported === true ? { unsupported: true } : {}),
             }));
@@ -445,19 +626,32 @@ export class ChatService {
           if ((latestSnapshot.contact?.id || latestSnapshot.conversation?.id) !== contact.id) throw new Error('发送前会话身份回读不一致。');
           const latest = messagesOf(latestSnapshot);
           if (latest.some((item) => item.sender === 'unknown') || incoming.some((item) => !latest.some((current) => current.id === item.id && current.sender === 'incoming' && messageFingerprint(current)===messageFingerprint(item)))) { mark.pending.phase = 'superseded'; mark.pending.readback = latest.filter((item) => incoming.some((before) => before.id === item.id)).map((item) => ({ id: item.id, sender: item.sender, kind: item.kind, text: item.text })); throw new Error('待回复消息在生成期间被撤回、改动或方向不明，未发送。'); }
-          if (latest.some((item) => !mark.seen.includes(item.id))) { mark.pending.phase = 'superseded'; mark.pending.reason = '生成期间到达新消息或人工回复，本次未发送。'; this.persist(); this.log('reply.superseded', { recipientId: contact.id }); continue; }
-          await this.deliverReply(contact, mark, reply, latest, signal);
+          // 2026-11-11 移植 1.4.6（补载旧历史）：原来只要窗口里出现水位外的号就算「被新消息顶掉」，虚拟列表在顶上补载旧历史也会触发，
+          // 回复一次次作废、对方的话一直没人回。现在按上游 compareMessageWatermark：最新锚点仍在末尾、重叠内容一致、多出来的只是旧历史，就照常发；
+          // 补载的旧历史只记进水位（seen），不回复。真有新消息或人工回复仍然作废本次。
+          if (latest.some((item) => !mark.seen.includes(item.id))) {
+            if (!compareMessageWatermark(messageWatermark(messages, snapshot), latest, latestSnapshot).matches) { mark.pending.phase = 'superseded'; mark.pending.reason = '生成期间到达新消息或人工回复，本次未发送。'; this.persist(); this.log('reply.superseded', { recipientId: contact.id }); continue; }
+            const backfilled = latest.filter((item) => !mark.seen.includes(item.id)).map((item) => item.id);
+            mark.seen = [...mark.seen, ...backfilled].slice(-2000); this.persist();
+            this.log('message.old_history_skipped', { recipientId: contact.id, messageIds: backfilled, message: '生成期间补载的旧历史只更新水位，不作废这次回复。' });
+          }
+          await this.deliverReply(contact, mark, reply, latest, signal, latestSnapshot);
         } catch (error) {
           if (mark.status === 'inflight') { mark.status = 'delivery-uncertain'; mark.reason = '发送被中断，需要人工核对。'; }
+          // 2026-11-05 imentry2：整页的问题（见 PAGE_LEVEL_ERROR）先认，不按这个人算。这一轮别的人也不用试了，break 等下一轮。
+          else if (!signal.aborted && !mark.pending && PAGE_LEVEL_ERROR.test(String(error?.message || ''))) {
+            this.notePageError(error);
+            break;
+          }
           // 本机补丁（2026-10-24，softpause）：刷视频和收私信共用一个页面，切视频时会撞上「消息窗口已经改变」、截图超时、
           // 标题栏一闪这类暂时性冲突。原来撞一次就把联系人暂停，得重启或主人手动点开才恢复。现在：没有正在生成的回复时，
           // 这类错误先记一笔、下一轮（15 秒后）再读；10 分钟内攒够 5 次才真暂停。
           else if (!signal.aborted && !mark.pending && TRANSIENT_READ_ERROR.test(String(error?.message || '')) && softRetry(mark)) {
-            this.persist(); if ((mark.transientFails || []).length === 1) this.log('contact.retry', { recipientId: contact.id, message: redact(String(error.message).slice(0, 160), [this.config?.apiKey]) });
+            this.persist(); if ((mark.transientFails || []).length === 1) this.log('contact.retry', { recipientId: contact.id, message: redact(String(error.message).slice(0, 160), [this.config?.apiKey]), ...(error.detail ? { detail: error.detail } : {}) });
             continue; // 2026-10-24：没暂停就别往下走——以前这里落到下面那行，照样写一条 contact.paused，桥接据此误报「私信被暂停」
           }
-          else { mark.status = 'paused'; mark.reason = signal.aborted ? '用户停止时有未答消息，已保留在本机，未发送。' : redact(error.message, [this.config?.apiKey]); if (signal.aborted && mark.pending) mark.pending.phase = 'stopped-before-send'; }
-          this.persist(); if (!signal.aborted) this.log('contact.paused', { recipientId: contact.id, message: mark.reason });
+          else { mark.status = 'paused'; mark.reason = signal.aborted ? '用户停止时有未答消息，已保留在本机，未发送。' : redact(error.message, [this.config?.apiKey]); mark.pausedAt = Date.now(); if (signal.aborted && mark.pending) mark.pending.phase = 'stopped-before-send'; }
+          this.persist(); if (!signal.aborted) this.log('contact.paused', { recipientId: contact.id, message: mark.reason, ...(error.detail ? { detail: error.detail } : {}) });
         }
       }
     } finally { this.busy = false; if (!this.running) this.release(); }

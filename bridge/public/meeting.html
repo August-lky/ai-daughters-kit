@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>她自己开会</title>
+<!--
+  2026-11-06 老大批的「一个她在脑子里开会」（src/meeting.js）：妹妹的主会话「她自己」把各群、各私聊递来的纪要放在一起想。
+  这一页看某一天每次开会：递了哪几份纪要（原话、时间、心情、答应了什么）、她想了什么（每条挂的出处原话）、
+  哪条挂不上出处被丢掉、哪条核对没过（跟身体位置、厨房日志、睡没睡、当下比）、花了多少 token、要是写回会做什么。
+  只读：数据来自 /api/daughters/meeting（读 共享/开会/妹妹.jsonl），一分钟刷一次。只给老大看。
+  令牌和其它页一样：?token= 进来存起来并从地址栏抹掉，请求带 x-console-token。原生 JS，不依赖外网；文字都用 textContent 写进页面。
+-->
+<style>
+:root{
+  --bg:#f6f1e8; --card:#fffdf8; --ink:#2f2a24; --muted:#7a7166; --line:#e3dacb; --accent:#c8692c;
+  --fish:#2a7fb8; --fishSoft:#e6f1f9; --warn:#8a2d16; --warnBg:#fde8e1; --ok:#2f7a45; --unsure:#9a6b12;
+}
+:root[data-theme="dark"]{
+  --bg:#141210; --card:#1d1a17; --ink:#ece4d8; --muted:#9a8f82; --line:#332d27; --accent:#ef9a5d;
+  --fish:#6fb6e8; --fishSoft:#16242f; --warn:#f2b3a0; --warnBg:#3a1d14; --ok:#8fd19e; --unsure:#e8c46a;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#141210; --card:#1d1a17; --ink:#ece4d8; --muted:#9a8f82; --line:#332d27; --accent:#ef9a5d;
+  --fish:#6fb6e8; --fishSoft:#16242f; --warn:#f2b3a0; --warnBg:#3a1d14; --ok:#8fd19e; --unsure:#e8c46a;
+}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.bar{display:flex;flex-wrap:wrap;align-items:baseline;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+.bar h1{font-size:18px;margin:0}
+.bar select{font:inherit;font-size:13px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+.muted{color:var(--muted)} .small{font-size:13px;color:var(--muted)}
+#banner{display:none;background:var(--warnBg);color:var(--warn);padding:8px 16px}
+main{display:flex;flex-direction:column;gap:14px;padding:16px;max-width:1100px;margin:0 auto}
+.stats{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0;border-left:4px solid var(--fish)}
+.card.err{border-left-color:var(--warn)}
+.card h2{font-size:15px;margin:0 0 6px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;align-items:baseline}
+.card h2 .small{font-weight:400}
+h3{font-size:13px;margin:10px 0 4px;color:var(--muted);font-weight:600}
+.minute{margin:6px 0;padding:6px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--line)}
+.minute .head{font-size:13px;font-weight:600}
+.flag{display:inline-block;font-size:12px;padding:0 6px;margin-left:6px;border-radius:999px;background:var(--fishSoft);color:var(--fish)}
+.line{font-size:13px;word-break:break-word}
+.line .t{color:var(--muted);margin-right:6px;font-variant-numeric:tabular-nums}
+.line.self{color:var(--fish)}
+ul.plain{list-style:none;padding:0;margin:0}
+ul.plain > li{padding:6px 0;border-bottom:1px dashed var(--line)}
+ul.plain > li:last-child{border-bottom:0}
+.src{font-size:12px;color:var(--muted);margin-left:12px;word-break:break-word}
+.chk{display:inline-block;font-size:12px;margin-left:6px;padding:0 6px;border-radius:6px;border:1px solid currentColor}
+.chk.bad{color:var(--warn)} .chk.unsure{color:var(--unsure)} .chk.ok{color:var(--ok)}
+.why{font-size:12px;color:var(--muted);margin-left:12px}
+.dropped li{color:var(--muted);font-size:13px}
+.text{white-space:pre-wrap;word-break:break-word;margin:0}
+.empty{color:var(--muted);font-style:italic}
+details summary{cursor:pointer;color:var(--muted);font-size:13px}
+pre.reply{white-space:pre-wrap;word-break:break-word;font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;margin:6px 0 0;max-height:320px;overflow:auto}
+</style>
+<style data-theme-dark>
+/* 控制台统一深色主题（2026-11-05，老大看了 3D 大脑页喜欢它的深色，要所有控制台页面都换成同款）。
+   这一份是唯一的源头：改这里，再跑 node scripts/sync-theme.mjs，脚本把它原样抄进每个页面 head 末尾那段带 data-theme-dark 标记的 style 里。
+   （不用 link 引用：桥接的令牌闸门要请求头，样式表请求带不了，会 403。）
+   做法：每个页面原来都有自己的深色（data-theme="dark"），sync 脚本另在 head 最前面放一行脚本把主题固定成深色，
+   这里再把各页共用的颜色变量统一成 3D 大脑那一套（深海军蓝底、青色强调、金色点缀），并照顾按钮、输入框、表格、对话框这些。
+   只改样子，不动功能。:root:root:root 是为了压过各页自己的 :root[data-theme] 和媒体查询（特异性更高、又在最后）。 */
+
+:root:root:root {
+  color-scheme: dark;
+  /* 3D 大脑的那一套 */
+  --t-bg: #010810; --t-bg2: #041222; --t-panel: #071626; --t-panel2: #0a1d31; --t-sunken: #030d18;
+  --t-line: #173450; --t-line2: #22496b; --t-ink: #d7ecff; --t-ink-strong: #f2f9ff; --t-dim: #8fb3cf; --t-dim2: #6c8fac;
+  --t-accent: #46dfff; --t-accent-ink: #02131f; --t-accent-soft: rgba(70, 223, 255, .14); --t-gold: #ffb43c;
+  --t-ok: #4fd8a0; --t-bad: #ff7a7a; --t-warn: #ffc46b;
+
+  /* 各页通用的名字（daughters / body / library / brain / home / soul / chess） */
+  --bg: var(--t-bg); --card: var(--t-panel); --panel: rgba(7, 22, 38, .93); --ink: var(--t-ink); --muted: var(--t-dim);
+  --line: var(--t-line); --accent: var(--t-accent); --accent2: var(--t-gold); --chip: #0c2136;
+  --ok: var(--t-ok); --bad: var(--t-bad); --warn: var(--t-warn); --warm: var(--t-gold); --think: #b39bff; --sleepc: #9aa8ff;
+  --shadow: 0 0 0 1px rgba(80, 190, 255, .06), 0 8px 24px rgba(0, 0, 0, .45);
+  --add: #0f3324; --del: #3a1820; --fish: #6fc8ff; --sis: #ffae7a; --fishSoft: #0b2233; --sisSoft: #2a1a12; --warnBg: #3a1d14;
+  --grid: rgba(80, 190, 255, .06); --halo: var(--t-bg);
+
+  /* 控制台（console.html）自己的那一大套 */
+  --surface: var(--t-panel); --surface-subtle: #081a2c; --surface-sunken: var(--t-sunken); --surface-hover: #0d2540;
+  --surface-chip: #0c2136; --surface-chip-strong: #12304c; --surface-open: #081a2c;
+  --topbar-bg: rgba(1, 8, 16, .94); --save-bar-bg: rgba(4, 18, 34, .96); --overlay: rgba(0, 4, 10, .66);
+  --card-border: var(--t-line); --border: var(--t-line); --border-input: var(--t-line2); --border-chip: var(--t-line);
+  --border-strong: var(--t-line2); --border-dashed: var(--t-line2); --border-subtle: #0f2840;
+  --text: var(--t-ink); --text-strong: var(--t-ink-strong); --text-input: var(--t-ink); --text-secondary: var(--t-dim);
+  --label: var(--t-dim); --muted-soft: var(--t-dim2); --placeholder: #5f81a0; --icon: var(--t-dim); --eyebrow: var(--t-accent);
+  --code-fg: #9fd8ff; --code-fg-strong: #c4e8ff; --pre-fg: #a9c8e0;
+  --accent-hover: #7be9ff; --accent-border: var(--t-accent); --accent-soft-bg: var(--t-accent-soft); --accent-soft-bg-active: rgba(70, 223, 255, .2);
+  --accent-soft-fg: var(--t-accent); --accent-soft-fg-muted: #7fc6dd; --accent-border-soft: rgba(70, 223, 255, .35);
+  --accent-border-soft-hover: rgba(70, 223, 255, .5); --accent-border-active: var(--t-accent); --accent-border-hover: #7be9ff;
+  --accent-border-focus: var(--t-accent); --accent-ring: rgba(70, 223, 255, .12);
+  --danger: #2a1018; --danger-border: #6b2a35; --danger-hover-bg: #3a1622; --err: var(--t-bad);
+  --pill-blue-bg: rgba(70, 223, 255, .14); --pill-blue-fg: #7be9ff; --pill-green-bg: rgba(79, 216, 160, .14); --pill-green-fg: var(--t-ok);
+  --pill-red-bg: rgba(255, 122, 122, .14); --pill-red-fg: var(--t-bad);
+  --warn-bg: rgba(255, 180, 60, .1); --warn-border: rgba(255, 180, 60, .35); --warn-fg: var(--t-warn); --warn-fg-strong: var(--t-gold);
+  --dot-idle: #5fae9c; --dot-offline: #5a6f85; --focus-ring: var(--t-accent); --focus-ring-modal: var(--t-accent);
+  --toast-bg: #0c2136; --toast-fg: var(--t-ink);
+  --shadow-card: 0 0 0 1px rgba(80, 190, 255, .05), 0 10px 28px rgba(0, 0, 0, .4); --shadow-md: 0 4px 15px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 15px 45px rgba(0, 0, 0, .55); --shadow-modal: 0 24px 80px rgba(0, 0, 0, .7); --shadow-log: 0 6px 30px rgba(0, 0, 0, .5);
+  --decor-a: rgba(70, 223, 255, .06); --decor-b: rgba(213, 59, 255, .05);
+}
+
+/* 底色：深海军蓝，上面一层很淡的青、紫光晕（跟 3D 大脑的背景一样的意思） */
+html:root:root { background: var(--t-bg); }
+body {
+  background: radial-gradient(1200px 700px at 12% -10%, rgba(0, 150, 220, .10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(213, 59, 255, .06), transparent 55%), var(--t-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--t-ink);
+  font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+::selection { background: rgba(70, 223, 255, .32); color: #fff; }
+a { color: var(--t-accent); }
+a:hover { color: #7be9ff; }
+hr { border-color: var(--t-line); }
+
+/* 按钮：深底、细青边，按下 / 选中是青色 */
+button, .btn, input[type="button"], input[type="submit"] {
+  color: var(--t-ink);
+  background-color: rgba(10, 30, 50, .75);
+  border-color: var(--t-line2);
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--t-accent); color: #fff; }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { border-color: var(--t-accent); color: #fff; background-color: rgba(0, 120, 170, .45); }
+/* 各页「选中 / 主按钮」原来是强调色实底配白字；强调色换成亮青以后白字看不清，统一成 3D 大脑那种：半透明青底、青边、白字 */
+.seg button[aria-pressed="true"], .seg a[aria-current="page"], .tabs button[aria-pressed="true"], .btn, button.primary, button.active, .primary {
+  background: rgba(0, 120, 170, .5); border-color: var(--t-accent); color: #fff;
+}
+.btn:hover, button.primary:hover:not(:disabled), button.active:hover, .primary:hover { background: rgba(0, 140, 195, .62); }
+/* 小标签：实底改成同色淡底 + 同色字 */
+.badge.ok { background: rgba(79, 216, 160, .16); color: var(--t-ok); }
+.badge.warn { background: rgba(255, 196, 107, .16); color: var(--t-warn); }
+.badge.bad { background: rgba(255, 122, 122, .16); color: var(--t-bad); }
+.nums .chip.key { background: rgba(70, 223, 255, .16); color: var(--t-accent); }
+
+/* 输入框、下拉、多行 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea {
+  color: var(--t-ink);
+  background-color: var(--t-sunken);
+  border-color: var(--t-line2);
+}
+input::placeholder, textarea::placeholder { color: #5f81a0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--t-accent); box-shadow: 0 0 0 3px rgba(70, 223, 255, .16); }
+select option { background: var(--t-panel); color: var(--t-ink); }
+input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter { accent-color: var(--t-accent); }
+:focus-visible { outline-color: var(--t-accent); }
+
+/* 表格 */
+table { border-color: var(--t-line); }
+th { color: var(--t-dim); background-color: rgba(10, 30, 50, .6); border-color: var(--t-line); }
+td { border-color: var(--t-line); }
+tbody tr:hover td { background-color: rgba(70, 223, 255, .04); }
+
+/* 对话框、折叠块、代码 */
+dialog { color: var(--t-ink); background: var(--t-panel); border: 1px solid var(--t-line2); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .7); }
+dialog::backdrop { background: rgba(0, 4, 10, .66); }
+details > summary { color: var(--t-ink); }
+code, kbd, pre { color: #a9d8f5; }
+pre, code { background-color: rgba(3, 13, 24, .8); }
+mark { background: rgba(255, 180, 60, .28); color: #fff; }
+
+/* 滚动条 */
+* { scrollbar-color: #1d4566 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #16364f; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #22557a; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 主题固定成深色了，各页原来的「深浅色」开关就收起来（开关本身的代码没动） */
+#themeBtn, #themeToggle { display: none !important; }
+
+/* ── 共用顶栏（public/nav.js 放进各页顶栏）：第一行站名 + 全站入口（当前页高亮）+ 最右北京时间，第二行是这一页自己的工具 ── */
+.site-bar-host { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; padding-bottom: 8px; justify-content: flex-start; }
+.site-dup { display: none !important; }
+#siteNav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#siteNav .site-name { font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--t-ink-strong); white-space: nowrap; }
+#siteNav .site-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#siteNav .site-links a {
+  color: var(--t-ink); text-decoration: none; font-size: 13px; line-height: 1.4; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--t-line2); border-radius: 14px; background: rgba(10, 30, 50, .7);
+}
+#siteNav .site-links a:hover { border-color: var(--t-accent); color: #fff; }
+#siteNav .site-links a[aria-current="page"] { border-color: var(--t-accent); color: #fff; background: rgba(0, 120, 170, .5); }
+/* 第一行：站名 + 全站入口 ……… 北京时间；第二行：这一页自己的工具（site-gap 是换行用的空元素） */
+#siteNav { order: -3; }
+#siteClock { order: -2; margin-left: auto; color: var(--t-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-gap { order: -1; flex: 0 0 100%; height: 0; }
+[data-site-tools] { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+@media (max-width: 760px) {
+  #siteNav { gap: 6px; }
+  #siteNav .site-name { display: none; }
+  #siteNav .site-links a { padding: 2px 8px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<div class="bar" data-site-bar>
+  <h1>她自己开会</h1>
+  <span class="small">妹妹</span>
+  <label class="small">哪天 <select id="day"></select></label>
+  <span class="small" id="stamp"></span>
+</div>
+<div id="banner"></div>
+<main>
+  <div class="stats" id="sum"></div>
+  <div id="list"></div>
+</main>
+<script>
+'use strict';
+const store = { get(k){ try { return localStorage.getItem(k); } catch { return null; } }, set(k, v){ try { localStorage.setItem(k, v); } catch { /* 没存储也能用 */ } } };
+(function(){ const qs = new URLSearchParams(location.search); const t = qs.get('token'); if (t) { store.set('consoleToken', t); qs.delete('token'); history.replaceState({}, '', location.pathname + (qs.toString() ? '?' + qs : '')); } })();
+const tokenHeaders = () => { const t = store.get('consoleToken'); return t ? {'x-console-token': t} : {}; };
+const $ = (s) => document.querySelector(s);
+function h(tag, attrs = {}, ...kids) { const el = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'text') el.textContent = v; else el.setAttribute(k, v); } for (const k of kids) if (k != null) el.append(k.nodeType ? k : document.createTextNode(String(k))); return el; }
+const BJ = 8 * 3600e3;
+let skew = 0;
+const hm = (ms) => ms ? new Date(ms - skew + BJ).toISOString().slice(11, 16) : '';
+const VERDICT = { bad: '核对没过', unsure: '拿不准', ok: '对得上' };
+const banner = (t) => { const b = $('#banner'); b.style.display = t ? 'block' : 'none'; b.textContent = t || ''; };
+
+function check(c) {
+  if (!c || c.verdict === 'nodata') return null;
+  const box = h('span', {}, h('span', { class: `chk ${c.verdict}`, text: VERDICT[c.verdict] || c.verdict }));
+  return box;
+}
+function checkNotes(c) {
+  if (!c || !c.notes || !c.notes.length) return null;
+  const ul = h('div');
+  for (const n of c.notes) ul.append(h('div', { class: 'why', text: `${n.clause ? `「${n.clause}」` : ''}${n.why}${n.evidence && n.evidence.length ? `（${n.evidence.join('；')}）` : ''}` }));
+  return ul;
+}
+const srcs = (list) => { const box = h('div'); for (const s of list || []) box.append(h('div', { class: 'src', text: `出处 ${s.hm} · ${s.place} · ${s.who}：「${s.text}」` })); return box; };
+
+function minuteEl(m) {
+  const box = h('div', { class: 'minute' });
+  const head = h('div', { class: 'head', text: `${m.place}　${m.fromHm || ''}–${m.toHm || ''}` });
+  for (const f of m.flags || []) head.append(h('span', { class: 'flag', text: f }));
+  box.append(head);
+  for (const l of m.lines || []) box.append(h('div', { class: `line${l.self ? ' self' : ''}` }, h('span', { class: 't', text: l.hm }), `${l.who}：${l.text}`));
+  if (m.mood) box.append(h('div', { class: 'small', text: `心情：${m.mood.word || '—'}${m.mood.top ? `，${m.mood.top}` : ''}${m.mood.big ? `（起伏大：心情 ${m.mood.d}、情绪 ${m.mood.dd}）` : ''}${m.mood.reasons && m.mood.reasons.length ? `；${m.mood.reasons.join(' / ')}` : ''}` }));
+  return box;
+}
+
+function meetingEl(r, i) {
+  const res = r.result || {};
+  const card = h('section', { class: `card${r.error ? ' err' : ''}` });
+  const tk = r.tokens ? `token 输入 ${r.tokens.input}（缓存 ${r.tokens.cached}）· 输出 ${r.tokens.output}` : '';
+  card.append(h('h2', {}, h('span', { text: `第 ${i + 1} 次　${hm(r.at)}` }), h('span', { class: 'small', text: [r.why, tk, r.newSession ? '新的主会话' : '', r.wroteBack ? '写回开着' : '影子，没写回'].filter(Boolean).join(' · ') })));
+  if (r.error) card.append(h('p', { class: 'text', text: `没开成：${r.error}` }));
+  if (r.toolCalls && r.toolCalls.length) card.append(h('p', { class: 'text', text: `⚠ 主会话调了工具：${r.toolCalls.join('、')}` }));
+  card.append(h('h3', { text: `纪要（${(r.minutes || []).length} 份）` }));
+  for (const m of r.minutes || []) card.append(minuteEl(m));
+  if (r.error) return card;
+  card.append(h('h3', { text: '想了什么' }));
+  const ul = h('ul', { class: 'plain' });
+  for (const t of res.thoughts || []) ul.append(h('li', {}, h('div', {}, t.text, check(t.check)), checkNotes(t.check), srcs(t.src)));
+  for (const p of res.promises || []) ul.append(h('li', {}, h('div', { text: `记着的事（原话）：${p.hm} 在${p.place}${p.to ? `跟${p.to}` : ''}说「${p.text}」` })));
+  for (const g of res.goTo || []) ul.append(h('li', {}, h('div', {}, `想去「${g.label}」说一声：${g.why}`, check(g.check)), checkNotes(g.check), srcs(g.src)));
+  for (const f of res.feelings || []) ul.append(h('li', {}, h('div', {}, `对${f.name}${f.delta > 0 ? '近了' : '远了'}${Math.abs(f.delta) > 1 ? '很多' : '一点'}：${f.why}`, check(f.check)), checkNotes(f.check), srcs(f.src)));
+  if (res.selfNow) ul.append(h('li', {}, h('div', {}, '新的「此刻的我」草稿', check(res.selfNow.check)), h('p', { class: 'text', text: res.selfNow.text }), checkNotes(res.selfNow.check), srcs(res.selfNow.src)));
+  card.append(ul.children.length ? ul : h('p', { class: 'text empty', text: '这次没想出什么。' }));
+  if (res.dropped && res.dropped.length) {
+    const d = h('ul', { class: 'plain dropped' });
+    for (const x of res.dropped) d.append(h('li', { text: `〔${x.kind}〕${x.text}——${x.why}` }));
+    card.append(h('h3', { text: `挂不上出处、丢掉的（${res.dropped.length}）` }), d);
+  }
+  if (r.plan) card.append(h('p', { class: 'small', text: `要是写回会做的：当下加 ${(r.plan.now || []).length} 句「我在想」；去别处说 ${(r.plan.goTo || []).length} 处${(r.plan.goTo || []).length ? `（${r.plan.goTo.map((g) => g.label).join('、')}）` : ''}；${r.plan.selfNow ? '换一页此刻的我' : '此刻的我不动'}` }));
+  if (r.reply) card.append(h('details', {}, h('summary', { text: '她回的原文' }), h('pre', { class: 'reply', text: r.reply })));
+  return card;
+}
+
+async function load() {
+  try {
+    const want = $('#day').value;
+    const res = await fetch(`/api/daughters/meeting${want ? `?day=${encodeURIComponent(want)}` : ''}`, { headers: tokenHeaders() });
+    if (res.status === 403 || res.status === 401) { banner('令牌没填或不对：在地址后面加 ?token=… 再打开。'); return; }
+    const j = await res.json();
+    if (!j.ok) { banner(j.reason || j.error || '暂时读不到'); return; }
+    banner('');
+    skew = Number(j.skewMs) || 0;
+    const sel = $('#day');
+    const keep = sel.value || j.day;
+    sel.replaceChildren(...(j.days.length ? j.days : [j.day || '']).map((d) => h('option', { value: d, text: d || '还没开过会' })));
+    sel.value = keep;
+    const rows = j.rows || [];
+    const tok = rows.reduce((a, r) => ({ i: a.i + ((r.tokens && r.tokens.input) || 0), o: a.o + ((r.tokens && r.tokens.output) || 0) }), { i: 0, o: 0 });
+    const dropped = rows.reduce((n, r) => n + ((r.result && r.result.dropped && r.result.dropped.length) || 0), 0);
+    const bad = rows.reduce((n, r) => n + ((r.checks && r.checks.bad) || 0), 0);
+    $('#sum').replaceChildren(...[`开了 ${rows.filter((r) => !r.error).length} 次${rows.some((r) => r.error) ? `（另有 ${rows.filter((r) => r.error).length} 次没开成）` : ''}`, `纪要 ${rows.reduce((n, r) => n + ((r.minutes || []).length), 0)} 份`, `token 输入 ${tok.i} · 输出 ${tok.o}`, `丢掉 ${dropped} 条`, `核对没过 ${bad} 条`].map((t) => h('span', { text: t })));
+    const list = $('#list');
+    list.replaceChildren();
+    if (!rows.length) list.append(h('p', { class: 'text empty', text: '这天还没开过会。' }));
+    [...rows.entries()].reverse().forEach(([i, r]) => list.append(meetingEl(r, i)));
+    $('#stamp').textContent = `更新于 ${new Date(Date.now() - skew + BJ).toISOString().slice(11, 16)}`; // 扣偏差（2026-11-06）
+  } catch (e) { banner(`读不到：${e.message}`); }
+}
+$('#day').addEventListener('change', load);
+load();
+setInterval(load, 60e3);
+</script>
+<script data-site-nav>
+// 控制台共用顶栏（2026-11-05，老大：各页顶栏不统一，有的全、有的缺东西）。
+//
+// 这一份是唯一的源头，样式在 public/theme-dark.css 的「共用顶栏」一节。
+// 不用外链脚本：桥接的令牌闸门要请求头，脚本请求带不了。改完跑 node scripts/sync-theme.mjs，脚本会把它原样抄进每个页面 body 末尾那段带 data-site-nav 标记的 script 里。
+//
+// 用法（新页面，比如 3D 家要接）：
+//   1. 把页面加进 scripts/sync-theme.mjs 的 THEME_PAGES，跑一遍脚本（主题和顶栏一起套上）；
+//   2. 页面自己的顶栏容器加 data-site-bar 属性（没有就找 .bar / header.topbar，再没有就在 body 最前面新建一条）；
+//   3. 页面特有的东西（看谁、按类型、收起详情……）照旧放在那个容器里，顶栏会把它们排在第二行（页内工具区）；
+//      想让它们自己再单独占一行，就把它们包进 <div data-site-tools>。
+//   4. 新页面要进全站入口，就在下面 PAGES 里按顺序加一行。
+// 它做的事：顶栏第一行放站名和全站入口（同一套、同一个顺序，当前页高亮），最右是北京时间；
+//   顶栏里原来那些指向全站页面的链接、页面标题、原来的时钟收起来（加 class，不删：页面脚本还在用它们的 id）。
+// 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
+(function () {
+  'use strict';
+  const SITE = '她们俩';
+  // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
+  let path = '', view = '', hash = '';
+  const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
+  where();
+  /** 全站入口，按这个顺序；match 认出当前页（同一页里有两个入口时，更具体的那个高亮） */
+  const PAGES = [
+    { label: '控制台', href: '/', match: () => path === '/' || path === '/console.html' },
+    { label: '人体', href: '/body.html', match: () => path === '/body.html' || path === '/organ.html' }, // 器官详情页算人体页底下的
+    { label: '全部区块', href: '/daughters.html', match: () => path === '/daughters.html' && view !== 'clinic' },
+    { label: '看病', href: '/daughters.html?view=clinic', match: () => path === '/daughters.html' && view === 'clinic' },
+    { label: '大脑', href: '/brain.html' },
+    { label: '3D 大脑', href: '/brain3d/index.html' },
+    { label: '灵魂', href: '/soul.html' },
+    { label: '开会', href: '/meeting.html' },
+    { label: '家', href: '/home.html', match: () => path === '/home.html' && hash !== '#wardrobeCard' },
+    { label: '衣柜', href: '/home.html#wardrobeCard', match: () => path === '/home.html' && hash === '#wardrobeCard' },
+    { label: '3D 家', href: '/home3d.html' },
+    { label: '图书馆', href: '/library.html' },
+    { label: '棋', href: '/chess.html' },
+    // 2026-12-01 老大：「在我们自家的控制网页里面增加候潮的按钮直接打开候潮」——服务器上的候潮家长页，新标签页打开（登录一次，令牌记在那边的浏览器里）
+    { label: '候潮', href: 'https://houchao.example.com/', external: true, match: () => false },
+  ];
+  const SITE_PATHS = new Set(['/', '/console.html', ...PAGES.filter((p) => !p.external).map((p) => new URL(p.href, location.origin).pathname), '/brain3d/']);
+  const isCurrent = (p) => (p.match ? p.match() : new URL(p.href, location.origin).pathname === path);
+
+  function el(tag, props, kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else e.setAttribute(k, v); }
+    for (const k of kids || []) e.append(k);
+    return e;
+  }
+  const isSiteLink = (a) => {
+    if (!a.getAttribute('href') || a.closest('#siteNav')) return false;
+    try { const u = new URL(a.href, location.href); return u.origin === location.origin && SITE_PATHS.has(u.pathname) && !u.hash.startsWith('#row-'); } catch { return false; }
+  };
+  const hide = (e) => e.classList.add('site-dup');
+
+  function mount() {
+    if (document.getElementById('siteNav')) return;
+    let host = document.querySelector('[data-site-bar]') || document.querySelector('body > .bar, #app > .bar, header.bar, .bar, header.topbar');
+    if (!host) { host = el('div', { class: 'bar', 'data-site-bar': '' }); document.body.prepend(host); }
+    host.classList.add('site-bar-host');
+
+    const links = PAGES.map((p) => el('a', { href: p.href, text: p.label, ...(p.external ? { target: '_blank', rel: 'noopener', title: '候潮（在服务器上，新标签页打开）' } : {}), ...(isCurrent(p) ? { 'aria-current': 'page' } : {}) }));
+    const nav = el('nav', { id: 'siteNav', 'aria-label': '全站页面' }, [el('span', { class: 'site-name', text: SITE }), el('span', { class: 'site-links' }, links)]);
+    host.prepend(nav);
+    nav.after(el('span', { class: 'site-gap', 'aria-hidden': 'true' }));
+    const clock = el('span', { id: 'siteClock', title: '北京时间' });
+    host.append(clock);
+
+    // 顶栏里原来的全站链接、页面标题、时钟、弹簧收起来；整组都是全站链接的那个容器也收起来
+    for (const a of host.querySelectorAll('a')) if (isSiteLink(a)) hide(a);
+    for (const box of host.querySelectorAll('nav, .seg')) {
+      if (box.id === 'siteNav' || box.closest('#siteNav')) continue;
+      const kids = [...box.children];
+      if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
+    }
+    for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
+    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
+    for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
+
+    // 2026-11-06：本机钟快约 3 小时，北京时间要扣掉桥接量的偏差（/api/daughters/meta 的 skewMs）。
+    // 请求头用页面自己的 tokenHeaders()（顶栏不碰令牌）；页面没有或读不到就按本机钟。
+    let skew = 0;
+    const loadSkew = async () => {
+      try {
+        let headers = {}; try { if (typeof tokenHeaders === 'function') headers = tokenHeaders() || {}; } catch { /* 页面没给 */ }
+        const r = await fetch('/api/daughters/meta', { headers });
+        const j = r.ok ? await r.json() : null;
+        if (j && Number.isFinite(Number(j.skewMs))) skew = Number(j.skewMs);
+      } catch { /* 读不到就按本机钟 */ }
+    };
+    const fmt = () => { const d = new Date(Date.now() - skew + 8 * 3600e3); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+    const tick = () => { clock.textContent = `北京时间 ${fmt()}`; };
+    tick(); setInterval(tick, 1000);
+    loadSkew(); setInterval(loadSkew, 10 * 60e3);
+    // 顶栏多高（会折行）：给固定定位的页面用，var(--site-bar-h)
+    const setH = () => document.documentElement.style.setProperty('--site-bar-h', `${Math.ceil(host.getBoundingClientRect().height)}px`);
+    setH(); if (globalThis.ResizeObserver) new ResizeObserver(setH).observe(host);
+    addEventListener('hashchange', () => { where(); PAGES.forEach((p, i) => { if (isCurrent(p)) links[i].setAttribute('aria-current', 'page'); else links[i].removeAttribute('aria-current'); }); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+})();
+</script>
+</body>
+</html>

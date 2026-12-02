@@ -25,7 +25,8 @@ export function readCommentDom(expectedVideoId) {
     const ancestorVideoId = row.closest('[data-aweme-id],[data-video-id]')?.getAttribute('data-aweme-id') || row.closest('[data-video-id]')?.getAttribute('data-video-id');
     if (ancestorVideoId && ancestorVideoId !== expectedVideoId) continue;
     const rawId = row.getAttribute('data-comment-id') || row.querySelector('[id^="tooltip_"]')?.getAttribute('id')?.replace(/^tooltip_/, '') || /^comment_(\d+)$/.exec(row.id)?.[1];
-    const textNode = row.querySelector('[data-e2e="comment-content"],.comment-item-content');
+    // 本机补丁（2026-10-31）：现在的评论区没有 comment-content 标记了，正文是作者那一行（.comment-item-info-wrap）后面紧挨着的那块
+    const textNode = row.querySelector('[data-e2e="comment-content"],.comment-item-content') || row.querySelector('.comment-item-info-wrap')?.nextElementSibling;
     const text = (textNode?.innerText || textNode?.textContent || '').trim();
     const mine = row.getAttribute('data-is-self') === 'true' || row.getAttribute('data-author-is-self') === 'true' || Boolean(row.querySelector('[data-e2e="comment-self"]'));
     const status = row.getAttribute('data-send-status') || row.getAttribute('data-comment-status') || '';
@@ -89,6 +90,7 @@ export class CommentBrowser {
         // 现在：先点一次评论图标（找不到就算了），等它展开再重新数。
         // 全程失败也只会走到下面的"放弃这一条"，不会动到播放。
         let editors = page.locator(EDITORS).filter({ visible: true });
+        let toggleNote = '';
         if (await editors.count() !== 1) {
           // 实测（2026-10-21）：推荐流里同时挂着 3 个 feed-comment-icon ——
           // y=-478（上一条）、y=699（当前这条）、y=1877（下一条）。
@@ -99,12 +101,26 @@ export class CommentBrowser {
           const toggles = page.locator(COMMENT_TOGGLES).filter({ visible: true });
           const total = await toggles.count();
           let toggle = null;
+          // ⚠ 本机补丁（2026-10-30）：作品页现在是弹层盖在推荐流上，视口里同时有两个评论图标——底层被盖住的那个排在前面，
+          // 原来取第一个，点它超时、评论区没打开，最后报「没有唯一输入框」（10-21～10-28 的 11 次都没发出去）。
+          // 现在只认「属于当前作品、而且这个点上真能点到它」的那个；有弹层时优先在弹层里找。
+          const pick = [];
           for (let i = 0; i < total; i += 1) {
             const box = await toggles.nth(i).boundingBox().catch(() => null);
-            if (box && box.y > 0 && box.y + box.height <= innerHeight) { toggle = toggles.nth(i); break; }
+            if (!(box && box.y > 0 && box.y + box.height <= innerHeight)) continue;
+            const info = await toggles.nth(i).evaluate((el, vid) => {
+              const r = el.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              const owner = el.closest('[data-e2e-vid]')?.getAttribute('data-e2e-vid') || '';
+              return { reachable: !!hit && (hit === el || el.contains(hit)), mine: owner === vid, inModal: !!el.closest('[class*="modal-video-container"]') };
+            }, expectedVideoId).catch(() => ({ reachable: false, mine: false, inModal: false }));
+            if (info.reachable) pick.push({ i, score: (info.mine ? 4 : 0) + (info.inModal ? 2 : 0) });
           }
+          pick.sort((a, b) => b.score - a.score);
+          if (pick.length) toggle = toggles.nth(pick[0].i);
+          toggleNote = `评论图标候选 ${total} 个、点得到 ${pick.length} 个`;
           if (toggle) {
-            try { await toggle.click({ timeout: 1200 }); } catch { /* 点不开就按原样走下面 */ }
+            try { await toggle.click({ timeout: 1200 }); } catch (e) { toggleNote += `、点击没成（${String(e?.message ?? e).slice(0, 40)}）`; }
             // ⚠ 本机补丁（2026-10-22）：评论区展开要加载，固定等 0.7 秒常常还没出来 → 报"没有唯一可核对的评论输入框"。
             // 改成最多等 3 秒，假输入框或真编辑器出来就继续。
             for (let i = 0; i < 15; i += 1) { await page.waitForTimeout(200); if (await page.locator('.comment-input-container,.comment-input-inner-container').filter({ visible: true }).count() || await page.locator(EDITORS).filter({ visible: true }).count()) break; }
@@ -132,7 +148,7 @@ export class CommentBrowser {
             editors = page.locator(EDITORS).filter({ visible: true });
           }
         }
-        if (await editors.count() !== 1) return { confirmed: false, deliveryUncertain: false, videoId: expectedVideoId, needsUserAction: true, reason: '当前页面没有唯一可核对的评论输入框，需要先打开评论面板或等待适配。' };
+        if (await editors.count() !== 1) return { confirmed: false, deliveryUncertain: false, videoId: expectedVideoId, needsUserAction: true, reason: `当前页面没有唯一可核对的评论输入框，需要先打开评论面板或等待适配。${toggleNote ? `（${toggleNote}）` : ''}` };
         const editor = editors;
         const root = editor.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," comment-input-inner-container ") or contains(concat(" ",normalize-space(@class)," ")," comment-input-container ") or @data-e2e="comment-input"][1]');
         if (await root.count() !== 1) return { confirmed: false, deliveryUncertain: false, videoId: expectedVideoId, needsUserAction: true, reason: '当前评论输入区域归属尚未支持，未发布。' };
@@ -168,11 +184,15 @@ export class CommentBrowser {
           await root.evaluate(el => el.querySelectorAll('*').forEach(node => { const r = node.getBoundingClientRect(); if (r.width > 0 && r.height > 0) node.setAttribute('data-deepseek-pre', '1'); })).catch(() => {});
           await check(); await editor.click({ timeout: 1000 }); stop(signal);
           // 使用浏览器真实文字输入触发受控编辑器；填写与页面回读一致后才等待发布按钮。
-          await editor.pressSequentially(text, { delay: 10 }); stop(signal); prepared = true; await check();
+          await editor.pressSequentially(text, { delay: 10 }); stop(signal);
           // 输入之后发布按钮才出现，现在再定位一次，并把"真实点击"的见证挂在它身上。
+          // 本机补丁（2026-10-31）：先定位好发布键再置 prepared。原来是输完字马上 prepared=true 再 check()，
+          // check 拿的还是输入前那个按文字找的 send（改版后发布键是无字图标，永远 0 个），于是每次都报
+          // 「等待期间评论输入、发布目标或草稿发生变化」—— 10-28 的 c1、10-31 的 c4 都是这么没发成的。
           send = root.locator(BUTTONS).filter({ hasText: /^(?:发布|发送|发表评论|发布评论)$/ }).filter({ visible: true });
           if (await send.count() !== 1 && await root.evaluate(findSendIcon) === 1) send = root.locator('[data-deepseek-send="1"]').filter({ visible: true });
           if (await send.count() !== 1) return { confirmed: false, deliveryUncertain: false, videoId: expectedVideoId, needsUserAction: true, reason: '输入评论后没有找到唯一的官方发布按钮，未发布。' };
+          prepared = true; await check();
           await send.evaluate((button, token) => { const entries = window.__deepseekCommentInputs ??= Object.create(null), entry = { dispatched: false }; const witness = event => { if (event.isTrusted && (event.target === button || button.contains(event.target))) entry.dispatched = true; }; document.addEventListener('click', witness, true); entry.cleanup = () => document.removeEventListener('click', witness, true); entries[token] = entry; }, witnessId);
           await send.click({ trial: true, timeout: 3000 }); stop(signal); await check();
           if (await inputDispatched()) { dispatched = true; throw new Error('等待期间已发生发布输入，未再点击一次。'); }
@@ -181,10 +201,13 @@ export class CommentBrowser {
           await send.click({ timeout: 350, noWaitAfter: true }); releaseDispatch?.(); releaseDispatch = null;
           dispatched = await inputDispatched(); if (!dispatched) throw new Error('没有核对到真实发布输入，评论结果需要核对。');
           monitoring = false; clearInterval(timer); let previousId;
-          for (let attempt = 0; attempt < 12; attempt++) {
+          // 本机补丁（2026-10-31）：现在的评论行没有「本人」「已发出」标记（10-31 c4 发出去了却记成「不确定」，自动刷抖音跟着停）。
+          // 没标记时这样认：点完发布后才冒出来、编号以前没见过、正文一字不差，而且连着两次读到同一条——就是她这条。
+          // 多等一会儿（原来 12×150ms，网慢时新评论来不及出现）。
+          for (let attempt = 0; attempt < 40; attempt++) {
             stop(signal); assertVideo(await page.evaluate(readPageState), expectedVideoId);
             const current = await page.evaluate(readCommentDom, expectedVideoId);
-            const matches = current.rows.filter(item => item.commentId && !knownIds.has(item.commentId) && item.videoId === expectedVideoId && item.text === text && item.mine && item.sent && !item.failed && !item.pending);
+            const matches = current.rows.filter(item => item.commentId && !knownIds.has(item.commentId) && item.videoId === expectedVideoId && item.text === text && (item.mine && item.sent || !item.mine && !item.sent && [...text].length >= 8) && !item.failed && !item.pending);
             if (matches.length > 1 || new Set(current.rows.map(item => item.commentId).filter(Boolean)).size !== current.rows.filter(item => item.commentId).length) break;
             if (matches.length === 1 && previousId === matches[0].commentId && !cleanDraft(await draft())) { const result = { confirmed: true, deliveryUncertain: false, operationId: operation.operationId, videoId: expectedVideoId, commentId: matches[0].commentId }; this.record({ ...operation, status: 'confirmed', completedAt: new Date().toISOString(), commentId: result.commentId }); return result; }
             previousId = matches.length === 1 ? matches[0].commentId : null;

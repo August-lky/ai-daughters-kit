@@ -223,7 +223,7 @@ await test('④ 缓存有上限（条数）和过期（过了时间就当没有�
 
 await test('④ 源码：取图端点先查缓存；刷屏消息只在叫她时才预取', () => {
   const src = read('src/bridge.js');
-  assert.match(src, /const images = await loadMessageImagesV2\(key, messageId, media\);/);
+  assert.match(src, /const images = await (?:annotateImagesWithMemeV2\(key, )?await loadMessageImagesV2\(key, messageId, media\)\)?;/); // 10-31 外面包了一层「图里的字对梗」
   assert.match(src, /if \(mediaList\?\.length\) prefetchDirectedImagesV2\(key, event, kind, plainContent, quoteTargetIsSelf, mediaList\);/);
   assert.match(src, /if \(!isCallingHerV2\(event, kind, plainContent, quoteTargetIsSelf\)\) return false;/);
 });
@@ -280,12 +280,12 @@ await test('⑤ 姐姐源码：groupImages 走 selectGroupImageRefs + groupMaxIm
 await test('⑥ 姐姐：rotateIdleMin 10 → 3，换会话的空闲判断用它', () => {
   const cfg = JSON.parse(read('sister/config.json'));
   assert.equal(cfg.rotateIdleMin, 3);
-  assert.equal(cfg.rotateAtTokens, 75000, '到 75K 先标记要换');
+  assert.equal(cfg.rotateAtTokens, 300000, '到 30 万先标记要换（11-25 老大）');
   assert.equal(rotateIdleMsOf(cfg), 3 * 60e3);
   assert.equal(rotateIdleMsOf({}), 3 * 60e3, '没写默认 3 分钟');
   assert.equal(rotateIdleMsOf({ rotateIdleMin: 10 }), 10 * 60e3, '写了就按写的');
   const src = read('sister/sister.mjs');
-  assert.match(src, /st\.rotatePending && !running && !claudeBusy[\s\S]{0,260}Date\.now\(\) - lastWakeEndAt > rotateIdleMsOf\(cfg\)\) \{/);
+  assert.match(src, /st\.rotatePending && !running && !claudeBusy[\s\S]{0,260}Date\.now\(\) - lastWakeEndAt > rotateIdleMsOf\(cfg\)[\s\S]{0,200}\) \{/);
   // 空闲 2 分钟还不换，过了 3 分钟才换（刷屏中间有一小段安静就够）
   const last = 1_000_000;
   assert.equal(last + 2 * 60e3 - last > rotateIdleMsOf(cfg), false);

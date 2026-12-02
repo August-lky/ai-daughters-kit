@@ -1,7 +1,7 @@
 // 「她们俩的网页」要读的东西（2026-10-29 控制台施工单 A）。全部只读：读不到的地方给 { ok: false, reason: '暂时读不到：…' }，不抛错。
 //
 // 两个人（who：'fish' 小鲸鱼 / 'sister' 姐姐）各自的东西从哪来：
-//   心情      小鲸鱼 ~/.dsh/feiyu-mood/state.json；姐姐 脑子/最近/心情.json（格式一样，见 mood.js）
+//   心情      两人都是 脑子/最近/心情.json，自己用 qq_mood 记（妹妹 11-27 前读心情插件 ~/.dsh/feiyu-mood/state.json；格式一样，见 mood.js）
 //   激素      小鲸鱼 state/hormones-fish.jsonl；姐姐 sister/state/hormones-sister.jsonl（hormone-shadow.js 写的，每分钟一行）
 //   记忆      路径都从 brains.js 的 createBrains 取（想起的 recall-log、瞬间、便签、self、碎碎念、日记、印象、交接）
 //   在外面玩  抖音插件 state/、explore-impressions.jsonl、bili-watch.jsonl、姐姐的 日子/逛过的.jsonl
@@ -13,7 +13,23 @@ import path from 'node:path';
 import { MOOD_BASE, MOOD_DIMS, decayMood, moodWord, overlayMood, readMoodFile, readPush } from './mood.js';
 import { summarize } from './hormone-shadow.js';
 import { createNovel } from './novel.js';
+import { createEarOrgan, maskNumbers } from './daughters-ear.js';
+import { createOrgans } from './daughters-organs.js';
 import { normalizeUsage, priceUsage, totalTokensOf, ZERO_BUCKETS, addBuckets } from './model-prices.js';
+import { listRecycle, RECYCLE_KEEP } from './memory-recycle.js';
+import { createPhotoAlbum } from './photo-album.js';
+import { HORMONES as BODY_HORMONES } from './physio/params.js';
+import { tongueOrgan } from './tongue.js'; // 2026-11-05 舌头（影子）
+import { clinicOrgan } from './clinic.js'; // 2026-11-05 看病记录
+import { afterglowOrgan } from './afterglow.js'; // 2026-11-05 心里的余温（影子）
+import { voiceOrgan } from './voice-tone.js'; // 2026-11-05 耳朵听 QQ 语音的语气（影子）
+import { eyesOrgan } from './organs/eyes-organ.js'; // 2026-11-05 眼睛器官（看图、新眼睛、认字、eyes_look 的门面）
+import { larynxOrgan } from './organs/larynx-organ.js'; // 2026-11-05 声带器官（qq_send_voice 的门面）
+import { noseOrgan } from './organs/nose-organ.js'; // 2026-11-05 鼻子器官（嗅觉，影子）
+import { hippocampusOrgan } from './organs/hippocampus-organ.js'; // 2026-11-06 海马体器官（记、存、想起、睡觉整理的状态，问记忆服务）
+import { maskDeep } from './daughters-organs.js';
+import { beliefsPanel } from './soul-report.js';
+import { consoleView as wardrobeView, consoleImagePath as wardrobeImagePath } from './wardrobe.js'; // 2026-11-05 衣柜（「家」页，只读）
 
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
@@ -91,6 +107,24 @@ const BEHAVIOR_LABEL = {
   post: '发说说', sticker: '发表情', peekOwner: '看老大电脑', nap: '打盹'
 };
 export const HORMONE_LABELS = Object.freeze({ levels: LV_LABEL, behaviors: BEHAVIOR_LABEL });
+// 2026-11-27 老大：激素页要有每样是什么的说明。上面这些是「心里的量」（src/hormones.js 算，11-26 起水平按 lv2 加对齐数），不是真激素；
+// 真激素（催产素、皮质醇……）是身体核心算的（src/physio/params.js HORMONES，说明在那张表的 what），这里一起递给激素页。
+const LV_WHAT = {
+  sleepy: '醒得越久越高，睡一觉落回去；高了想打盹、早点睡',
+  longingOwner: '跟老爹没说上话越久越涨，聊了就落；委屈时也涨；高了会想去找他',
+  longingSister: '跟姐妹没说上话越久越涨，聊了就落；高了会去小房子找她',
+  curiosity: '碰到新鲜事一下涨，无聊久了也慢慢涨；压力压着它；高了想去逛、去看',
+  stress: '被凶、事没办成、疼、累时涨，慢慢退；压着好奇和想写东西',
+  satisfaction: '被夸、被撒娇、聊得舒服、喝下午茶、读完书时涨，退得慢；高了想念涨得慢些',
+  alert: '被叫到、被提到名字时一下拉高，十来分钟就退',
+  boredom: '没事干、没人说话时慢慢涨；久了会冒出好奇、想写点什么',
+  security: '被关心、被回应、被抱时涨；高了不容易委屈、压力也小些',
+  createUrge: '无聊、有感触时涨，写完就落；高了想写碎碎念、日记、小说',
+  pride: '写完东西、读完一本书、事情办成时涨',
+  grievance: '被冷落、被误会、被凶时涨；高了更想被在乎，也更拉不下脸先开口',
+  guard: '从委屈、不踏实、压力推出来的面子；高了压住主动找人',
+  focus: '聊得有来有回、刚写完东西、警觉时高；高了别的冲动被压下去'
+};
 
 /** 本机毫秒 → 北京日期 'YYYY-MM-DD'（skew 是本机比真实时间快的毫秒数）。 */
 export function bjDay(hostMs, skew = 0) {
@@ -138,7 +172,9 @@ export { httpGetJson };
 export function createDaughtersData({
   brains, stateDir, sisterStateDir, skewMs = () => 0, now = () => Date.now(), douyinStateDir = '', feiyuMoodFile = '', novelRoot = '',
   priceTable, tokenUsageFile = '', memoryPort = 3210, douyinCdpPort = 9227, selfHistoryDir = '', pcShotsDir = '',
-  fishMoodPushFile = '', sisterMoodPushFile = '' // 2026-10-29 施工单 C：激素推动量文件，心情读叠好的（跟她们自己读到的一致）
+  fishMoodPushFile = '', sisterMoodPushFile = '', // 2026-10-29 施工单 C：激素推动量文件，心情读叠好的（跟她们自己读到的一致）
+  earHeardFile = '', earImageDir = '', // 2026-10-30 耳朵：听过的歌的记录和旋律图（默认在 stateDir 里）
+  memoryRecycleDir = '' // 2026-10-30 老大同意：小鲸鱼轻量记忆的回收站（默认 stateDir/memory-recycle）
 } = {}) {
   const skew = () => { try { return Number(skewMs()) || 0; } catch { return 0; } };
   const brainOf = (who) => brains.brainOf(who === 'fish' ? 'whale' : 'sister');
@@ -146,14 +182,49 @@ export function createDaughtersData({
   const label = (who) => (who === 'fish' ? '小鲸鱼' : '姐姐');
   const hostNow = () => now();
 
+  // ── 器官（耳朵……）：每个器官一块，在这里登记；网页和路由都认这张表 ──────────
+  const ear = createEarOrgan({
+    heardFile: earHeardFile || path.join(stateDir, 'heard-music.jsonl'), imageDir: earImageDir || path.join(stateDir, 'heard-music'),
+    chatDirOf: (who) => brainOf(who).chatLogs, skewMs: skew, now: hostNow
+  });
+  // 2026-10-30 老大：再加身体（vitals）、神经（nerves）、关系（bonds）、睡眠和梦（sleep）四块，写在 src/daughters-organs.js；
+  // 不叫 body 是因为 /api/daughters/body 已经是「心情 + 激素」那一块。睡眠和梦要问记忆服务，read 是异步的（路由那边 await）。
+  const organs = Object.freeze({
+    ear: Object.freeze({ title: '耳朵', read: (who, opts) => ear.read(who, opts) }),
+    ...createOrgans({ brains, stateDirOf: stateOf, now: hostNow, memoryPort }),
+    // 2026-11-05 舌头、耳朵听语音（都在影子期：只记录，不进她的提示）
+    tongue: Object.freeze({ title: '舌头', read: (who) => maskDeep(tongueOrgan(brains.PROJECT_ROOT, who)) }),
+    voice: Object.freeze({ title: '耳朵听语音', read: (who) => maskDeep(voiceOrgan(brains.PROJECT_ROOT, who)) }),
+    // 2026-11-05 看病记录（src/clinic.js 写的 共享/看病记录.jsonl；开关 clinic.enabled 11-14 才开，之前是空的）
+    clinic: Object.freeze({ title: '看病记录', read: (who) => maskDeep(clinicOrgan(brains.PROJECT_ROOT, who)) }),
+    // 2026-11-05 心里的余温（src/afterglow.js 写的 共享/余温/<谁>.json + logs/afterglow-shadow-<谁>.jsonl；影子到 11-14）
+    afterglow: Object.freeze({ title: '心里的余温', read: (who) => maskDeep(afterglowOrgan(brains.PROJECT_ROOT, who)) }),
+    // 2026-11-05 眼睛、声带做成正经器官（src/organs/，影子期：只记、只算，不进她的提示）
+    eyes: Object.freeze({ title: '眼睛', read: (who) => maskDeep(eyesOrgan(brains.PROJECT_ROOT, who)) }),
+    larynx: Object.freeze({ title: '声带', read: (who) => maskDeep(larynxOrgan(brains.PROJECT_ROOT, who)) }),
+    nose: Object.freeze({ title: '鼻子', read: (who) => maskDeep(noseOrgan(brains.PROJECT_ROOT, who)) }),
+    // 2026-11-06 海马体（src/organs/hippocampus-organ.js）：问记忆服务的 /hippocampus/status；服务没回应就给上次存下的样子，标「服务没开」。read 是异步的
+    hippocampus: Object.freeze({ title: '海马体', read: async (who) => maskDeep(await hippocampusOrgan(brains.PROJECT_ROOT, who, { port: memoryPort })) })
+  });
+
+  // 2026-11-02 相册（控制台「家」页）：姐妹情深 + 两人各自的照片，只读（src/photo-album.js）
+  const album = createPhotoAlbum({ root: brains.PROJECT_ROOT, worksOf: (who) => brainOf(who).works, skewMs: skew });
+  // 2026-11-05 衣柜（控制台「家」页）：两人各自的，只读（src/wardrobe.js）；时间按真实北京时间
+  // 2026-11-06 3D 大脑页右边的信念（src/soul-report.js，影子，只读）
+  const beliefs = (who) => beliefsPanel(brainOf(who).dir, { root: brains.PROJECT_ROOT, who });
+  const wardrobe = Object.freeze({
+    list: (who) => wardrobeView(brainOf(who).works, { now: now() - skew(), who }),
+    imagePath: (who, file) => wardrobeImagePath(brainOf(who).works, file, who)
+  });
+
   // ── 心情 ──────────────────────────────────────────────────────────────────
   function mood(who) {
     try {
       const b = brainOf(who);
-      const file = who === 'fish' ? (feiyuMoodFile || path.join(brains.DSH_DIR, 'feiyu-mood', 'state.json')) : b.mood;
+      const file = who === 'fish' ? (feiyuMoodFile || b.mood) : b.mood; // 2026-11-27 两人都是自己记的心情（妹妹原来读心情插件）
       const pushFile = who === 'fish' ? fishMoodPushFile : sisterMoodPushFile;
       const st = overlayMood(readMoodFile(file), pushFile ? readPush(pushFile) : null, hostNow());
-      if (!st) return { ...unavailable(who === 'fish' ? '心情插件还没有记录' : '她还没有调过心情'), source: file };
+      if (!st) return { ...unavailable('她还没有调过心情'), source: file };
       const t = hostNow();
       const d = decayMood(st, t);
       const tl = (Array.isArray(st.timeline) ? st.timeline : []).filter((r) => r && Number.isFinite(+r.at));
@@ -162,7 +233,7 @@ export function createDaughtersData({
       curve.push({ at: t, mood: Math.round(d.mood * 10) / 10 });
       return {
         ok: true,
-        source: who === 'fish' ? '心情插件的 state.json（叠上激素的推动量）' : '她脑子里的 最近/心情.json（叠上激素的推动量）',
+        source: '她脑子里的 最近/心情.json（她自己用 qq_mood 记的，叠上激素的推动量）',
         updatedAt: Number(st.updatedAt) || mtimeOf(file),
         score: Math.round(d.mood),
         base: MOOD_BASE,
@@ -183,10 +254,21 @@ export function createDaughtersData({
     const rows = tailJsonl(file, 3000, 3 * 1024 * 1024).filter((r) => Date.parse(r.at) >= cutoff);
     return { file, rows };
   }
+  /** 身体核心那份真激素：名字、现在的水平（0～1，0.5 左右算平常）、管什么、现在为什么是这样（前三条）。读不到给 []。 */
+  function bodyHormones(who) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(stateOf(who), `physio-${who}.json`), 'utf8'));
+      const hs = j?.now?.hormones || {};
+      return Object.keys(BODY_HORMONES).filter((k) => hs[k] && Number.isFinite(+hs[k].v)).map((k) => ({
+        key: k, name: BODY_HORMONES[k].name, v: +hs[k].v, what: BODY_HORMONES[k].what,
+        why: (Array.isArray(hs[k].why) ? hs[k].why : []).slice(0, 3).map((w) => ({ k: oneLine(w.k, 20), v: Number(w.v) || 0 }))
+      }));
+    } catch { return []; }
+  }
   function hormones(who, { hours = 24, enabled = null } = {}) {
     try {
       const { file, rows } = hormoneRows(who, hours);
-      if (rows.length === 0) return { ...unavailable('激素记录还没有（影子记录没开，或刚开）'), source: file, enabled };
+      if (rows.length === 0) return { ...unavailable('激素记录还没有（激素关着，或刚开）'), source: file, enabled };
       const last = rows[rows.length - 1];
       const keys = Object.keys(LV_LABEL).filter((k) => rows.some((r) => Number.isFinite(r.lv?.[k])) && (['satisfaction', 'alert'].every((x) => x !== k) || new Set(rows.map((r) => r.lv?.[k])).size > 1));
       const stride = Math.max(1, Math.ceil(rows.length / 240));
@@ -205,7 +287,8 @@ export function createDaughtersData({
         updatedAt: Date.parse(last.at),
         asleep: !!last.asleep,
         felt: last.felt || '',
-        keys: keys.map((k) => ({ key: k, name: LV_LABEL[k] })),
+        keys: keys.map((k) => ({ key: k, name: LV_LABEL[k], what: LV_WHAT[k] || '' })),
+        body: bodyHormones(who),
         now: Object.fromEntries(keys.map((k) => [k, last.lv?.[k] ?? null])),
         points,
         would,
@@ -374,10 +457,21 @@ export function createDaughtersData({
       return { ok: true, list: names.map(([name, at]) => ({ name, at })), note: names.length ? '' : '还没有屏幕截图的存档' };
     } catch { return { ok: true, list: [], note: '还没有屏幕截图的存档' }; }
   }
+  // 2026-11-05：姐姐有自己的抖音号了（老大登的），新工具在影子里跑到 11-14，这里只照实说现在的样子
+  function sisterDouyin() {
+    const file = path.join(stateDir, '..', 'logs', 'douyin-shadow-sister.jsonl');
+    let last = null;
+    try { last = JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').at(-1)); } catch { /* 还没记过 */ }
+    const base = '姐姐的抖音 11-20 起在用（刷视频、看评论、私信都是她自己来）；这里只看得到窗口的样子';
+    if (!last) return { ok: false, reason: base };
+    const at = Date.parse(last.at) - skewMs();
+    const state = !last.open ? '窗口没开' : last.verify ? '页面要验证' : last.loggedIn ? '登着' : '没登着';
+    return { ok: false, reason: `${base}（上次看窗口：${new Date(at + 8 * 3600e3).toISOString().slice(11, 16)}，${state}，占 ${Math.round((Number(last.gb) || 0) * 100) / 100}G）` };
+  }
   function outside(who) {
     return {
       ok: true, who,
-      douyin: who === 'fish' ? douyin() : { ok: false, reason: '姐姐没有抖音' },
+      douyin: who === 'fish' ? douyin() : sisterDouyin(),
       explore: explore(who),
       bili: bili(who),
       shots: shots()
@@ -408,16 +502,16 @@ export function createDaughtersData({
     try {
       if (!tokenUsageFile || !priceTable) return unavailable('小鲸鱼的用量账本');
       const rows = tailJsonl(tokenUsageFile, 25000, 8 * 1024 * 1024);
-      const today = bjDay(hostNow(), skew()); // 账本的时间戳已经是校正后的真实时间（桥接用 realNow 记的），所以行里的 t 不用再扣偏差
+      const today = bjDay(hostNow(), skew()); // 2026-11-06：账本行的 t 实际是本机钟（DSH 事件的 time），跟 now 一样扣偏差
       const seen = new Map();
-      for (const r of rows) if (r.k === 'turn' && Number.isFinite(+r.t) && bjDay(+r.t, 0) === today) seen.set(`${r.sid}|${r.turn}|${r.step}|${r.retry}`, r);
+      for (const r of rows) if (r.k === 'turn' && Number.isFinite(+r.t) && bjDay(+r.t, skew()) === today) seen.set(`${r.sid}|${r.turn}|${r.step}|${r.retry}`, r);
       let buckets = { ...ZERO_BUCKETS };
       let money = 0;
       const byKey = {};
       for (const r of seen.values()) {
         const b = normalizeUsage(r.b);
         buckets = addBuckets(buckets, b);
-        const c = priceUsage(b, { model: r.model, at: +r.t, table: priceTable }).cost.total;
+        const c = priceUsage(b, { model: r.model, at: +r.t - skew(), table: priceTable }).cost.total; // 峰谷按北京真实钟点
         money += c;
         byKey[r.key || '?'] = (byKey[r.key || '?'] || 0) + c;
       }
@@ -455,6 +549,20 @@ export function createDaughtersData({
   }
   const cost = (who) => (who === 'fish' ? costFish() : costSister());
 
+  /**
+   * 小鲸鱼轻量记忆的回收站（2026-10-30 老大同意）：qq_memory_clear / qq_memory_remove 清掉的东西先存在这里，留 30 份。
+   * 只给老大看「什么时候、哪个会话、清了哪类、各几条」，不带正文；要找回时妈妈去 state/memory-recycle/<文件名> 拿原样。
+   * 页面先没接（只在数据里加了这一项）。
+   */
+  function memoryRecycle({ limit = RECYCLE_KEEP } = {}) {
+    try {
+      const dir = memoryRecycleDir || path.join(stateDir, 'memory-recycle');
+      // 号码打码只留末四位（跟耳朵、器官一个做法）
+      const list = listRecycle(dir, { limit }).map((x) => ({ ...x, key: maskNumbers(x.key) }));
+      return { ok: true, keep: RECYCLE_KEEP, total: list.length, list, note: list.length ? '' : '回收站是空的' };
+    } catch (e) { return unavailable('记忆回收站', e); }
+  }
+
   async function pingMemory() {
     const r = await httpGetJson(memoryPort, '/health', { timeoutMs: 900 });
     if (!r || r.status !== 200 || !r.body) return { ok: false, reason: '检索服务没有回应（127.0.0.1:3210）' };
@@ -468,7 +576,7 @@ export function createDaughtersData({
 
   return {
     label, mood, hormones, hormoneRows, memory, outside, errors, mailbox, cost, costFish, costSister, pingMemory, pingDouyin,
-    recall, moments, selfPage, novels, douyin, explore, bili, shots, skew,
+    recall, moments, selfPage, novels, douyin, explore, bili, shots, skew, organs, earImagePath: ear.imagePath, memoryRecycle, album, beliefs, wardrobe,
     bjDay: (ms) => bjDay(ms, skew())
   };
 }

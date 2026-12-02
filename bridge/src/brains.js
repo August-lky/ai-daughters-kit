@@ -156,6 +156,14 @@ export function createBrains(root) {
       threeThingsDir: path.join(days, '三件事'),
       handoff: path.join(recent, '交接.md'),
       sticky: path.join(recent, '便签.md'),
+      nowFacts: path.join(recent, '当下.json'), // 2026-11-01 当下（src/now-facts.js）：所有会话共用的「现在是什么情况」
+      selfNow: path.join(recent, '此刻的我.md'), // 2026-10-31 此刻的我（src/self-now.js），旧的翻进 归档/此刻的我/
+      selfNowArchive: path.join(archive, '此刻的我'),
+      soulCore: path.join(identity, '灵魂内核.md'), // 2026-10-31 灵魂内核（src/soul-core.js）：她自己写的最底下的她
+      soulCoreArchive: path.join(archive, '灵魂内核'),
+      soulChanges: path.join(days, '灵魂的变化.md'),
+      thoughtsDir: path.join(days, '心里话'), // 2026-10-31 心（src/heart.js）：心里话一天一份
+      pastLivesDir: path.join(archive, '轮回'), // 2026-11-01 轮回（src/past-life.js）：换下来的旧会话整段，归档不进索引
       mood: path.join(recent, '心情.json'),
       toolset: path.join(sub(SUBDIRS.notes), '工具集.md'),
       worksDir: sub(SUBDIRS.works),

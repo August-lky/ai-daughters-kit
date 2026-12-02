@@ -1,5 +1,5 @@
 // 「记忆」第二轮（2026-10-23）离线自检：不碰桥接、不碰 DSH、不碰 live 状态文件。
-//   1. 便签：read / write / append / 1000 字上限退回 / 历史 30 份 / 提示块；只在主人私聊的唤醒里带；
+//   1. 便签：read / write / append / 4000 字上限退回 / 历史 30 份 / 提示块；只在主人私聊的唤醒里带；
 //   2. 搬家交接：最近 3 小时 vs 最后 200 句取多的、每句 300 字、总长上限丢最旧的；便签原样带走；瞬间块的标题；
 //   3. 主人私聊自动换会话阈值 200k → 400k（群仍 250k）；
 //   4. 【对方刚说】块：主人私聊 / 群 两种；没有 6 位以上数字；以空行结尾；没人说过话就省掉；
@@ -33,11 +33,11 @@ const sleepSeg = seg(bridgeSrc, "url.pathname === '/api/socialV2/sleep') {", "ur
 
 // ── 1. 便签 ──
 {
-  assert.equal(STICKY_NOTE_MAX_CHARS, 1000);
+  assert.equal(STICKY_NOTE_MAX_CHARS, 4000);
   assert.equal(STICKY_NOTE_HISTORY_KEEP, 30);
   const note = createStickyNote({ file: path.join(tmp, 'memory', '便签.md'), historyDir: path.join(tmp, 'note-history') });
   const empty = note.read();
-  assert.deepEqual([empty.ok, empty.exists, empty.text, empty.chars, empty.maxChars], [true, false, '', 0, 1000]);
+  assert.deepEqual([empty.ok, empty.exists, empty.text, empty.chars, empty.maxChars], [true, false, '', 0, 4000]);
   assert.match(note.promptBlock(), /^【便签（你自己记的，随你改）】/);
   assert.match(note.promptBlock(), /空的/);
   assert.match(note.promptBlock(), /qq_note/);
@@ -49,14 +49,14 @@ const sleepSeg = seg(bridgeSrc, "url.pathname === '/api/socialV2/sleep') {", "ur
   assert.equal(note.history().length, 1);
   assert.equal(note.append('').ok, false);
   ok('便签：write / append / 空 append 退回，改之前旧版本存一份');
-  const r = note.write('鲸'.repeat(1001));
+  const r = note.write('鲸'.repeat(4001));
   assert.equal(r.ok, false);
-  assert.match(r.error, /1000/);
-  assert.match(r.error, /1001/);
+  assert.match(r.error, /4000/);
+  assert.match(r.error, /4001/);
   assert.match(r.error, /你自己定/);
   assert.equal(note.read().text.startsWith('正在聊'), true, '超限时原文不动');
-  assert.equal(note.write('鲸'.repeat(1000)).ok, true);
-  ok('便签：超过 1000 字退回（原文不动，让她自己删），刚好 1000 字可以');
+  assert.equal(note.write('鲸'.repeat(4000)).ok, true);
+  ok('便签：超过 4000 字退回（原文不动，让她自己删），刚好 4000 字可以');
   assert.match(note.promptBlock(), /^【便签（你自己记的，随你改）】\n鲸/);
   for (let i = 0; i < 40; i += 1) assert.equal(note.write(`第 ${i} 版`).ok, true);
   assert.equal(note.history().length, 30);
@@ -65,13 +65,19 @@ const sleepSeg = seg(bridgeSrc, "url.pathname === '/api/socialV2/sleep') {", "ur
   // 接线：文件在她脑子的 最近/、历史在 state/agents/note-history、所有会话唤醒都带（2026-10-29 记忆统一；非主人私聊注明有些是私聊里记的）、放在消息快照之前、端点 + 工具在
   assert.match(bridgeSrc, /STICKY_NOTE_FILE = WHALE_BRAIN\.sticky;/);
   assert.match(bridgeSrc, /STICKY_NOTE_HISTORY_DIR = path\.join\(STATE_DIR, 'agents', 'note-history'\)/);
-  assert.match(wakeSeg, /const stickyLine = `\$\{stickyNote\.promptBlock\(isOwnerPrivateSession \? '' : STICKY_NOT_PRIVATE_NOTE\)\}\\n\\n`;/);
+  // 2026-11-02 唤醒瘦身：便签走 freshDiffV2（没变不发，改了只发改的）
+  assert.ok(wakeSeg.includes("const stickyLine = freshDiffV2(key, 'sticky', stickyText,"));
+  assert.ok(wakeSeg.includes("`${stickyNote.promptBlock(isOwnerPrivateSession ? '' : stickyNotPrivateNote(), { stampOf: ")); // 2026-11-11 根治 A：便签每行标哪天写的
   assert.match(wakeSeg, /\+ preSleepLine \+ commentLine \+ stickyLine \+ recentSaidLine(?: \+ impressionLine)?;/);
   assert.match(bridgeSrc, /url\.pathname === '\/api\/socialV2\/note'/);
   assert.match(mcpSrc, /'qq_note',/);
   const noteTool = seg(mcpSrc, "'qq_note',", "'qq_go_to',");
   assert.match(noteTool, /正在聊的、刚被告知的、答应了还没做的放便签；想长期留着的用 remember；心里动了一下的用 qq_keep_moment/);
   assert.match(noteTool, /不是主人私聊时会注明里面有些是私聊里记的/);
+  // 工具描述、工具入参和后台展示都要跟得上便签上限，不然写满的便签工具层写不进去、后台也显示不全
+  assert.ok(noteTool.includes(`上限 ${STICKY_NOTE_MAX_CHARS} 字`));
+  assert.ok(Number(/text: z\.string\(\)\.max\((\d+)\)/.exec(noteTool)?.[1]) >= STICKY_NOTE_MAX_CHARS);
+  assert.ok(Number(/sticky: simpleDoc\(b\.sticky, (\d+)\)/.exec(read('src/daughters-data.js'))?.[1]) >= STICKY_NOTE_MAX_CHARS);
   ok('接线：便签所有会话唤醒都带（非主人私聊注明）（base 末尾、消息快照之前）；端点 /api/socialV2/note；qq_note 描述含分工提示');
 }
 
@@ -97,12 +103,16 @@ const sleepSeg = seg(bridgeSrc, "url.pathname === '/api/socialV2/sleep') {", "ur
   assert.ok([...big.text].length <= 3000);
   assert.ok(big.text.endsWith('199'), '留下的是最新的');
   ok('交接原文：总长超过上限时从最旧的丢，留最新的');
-  assert.match(handoffSeg, /handoffRecentLines\(getSocialV2State\(key\)\.recentMessages \|\| \[\], \{\n\s+nowMs: Date\.now\(\), hours: 3, minLines: 200, maxChars: 24000, lineChars: 300,/);
+  // 2026-11-05 交接瘦身：改用 handoffFocusLines（跟她有关的约 40 句），细测在 scripts/test-slim-handoff.mjs
+  // 2026-11-05 七之十：换成最后 30 轮原话（lastTurnsBlock），细测在 scripts/test-raw30.mjs
+  // 2026-11-22：家里那个会话换会话时，老爹私聊、小房子、姐姐私聊几处的原话按时间合排（famKeys），再交给 lastTurnsBlock
+  assert.match(handoffSeg, /famKeys\.flatMap\(\(k\) => \(getSocialV2State\(k\)\.recentMessages \|\| \[\]\)/);
+  assert.match(handoffSeg, /const lastTurns = lastTurnsBlock\(lastRows\.map/);
   assert.match(handoffSeg, /\{ const n = stickyNote\.read\(\); if \(n\.exists && n\.text\.trim\(\)\) parts\.push\(`【便签（你自己记的，随你改）】\\n\$\{isOwner \? '' : STICKY_NOT_PRIVATE_NOTE \+ '\\n'\}\$\{n\.text\.trim\(\)\}`\); \}/);
-  assert.match(handoffSeg, /【这里最近的聊天（原文，最后 \$\{recentPick\.lines\} 句）】/);
+  assert.ok(handoffSeg.includes('【换会话前最后说的话（这里的原话）】'));
   assert.doesNotMatch(handoffSeg, /slice\(0, 160\)/);
   assert.match(read('src/episodes.js'), /const title = '【你带走的几个瞬间（你亲身经历过的）】\\n';/);
-  ok('接线：交接按 3 小时 / 200 句 / 300 字 / 2.4 万字取原文，所有会话都带便签，瞬间块标明"你亲身经历过的"');
+  ok('接线：交接按跟她有关的 40 句 / 200 字 / 3500 字取原文，所有会话都带便签，瞬间块标明"你亲身经历过的"');
   // 换会话前的提醒：中性
   const prep = seg(bridgeSrc, 'const OWNER_MOVE_PREP_TEXT = ', 'let ownerMovePrepAt = 0;');
   assert.match(prep, /大约 3 分钟后/);
@@ -115,11 +125,13 @@ const sleepSeg = seg(bridgeSrc, "url.pathname === '/api/socialV2/sleep') {", "ur
 // ── 3. 阈值 ──
 {
   const cfg = JSON.parse(read('config.json'));
-  assert.equal(cfg.socialV2.ownerAutoMove.ctxTokens, 400000);
-  assert.match(bridgeSrc, /ctxLimit: Math\.max\(100000, Number\(c\.ctxTokens\) \|\| 400000\),/);
+  // 2026-11-05 老大 11-03 定：私聊、群都 25 万
+  assert.equal(cfg.socialV2.ownerAutoMove.ctxTokens, 300000); // 2026-11-11 老大：老爹私聊（家里那个会话）30 万
+  assert.equal(cfg.socialV2.groupAutoMove.ctxTokens, 250000);
+  assert.match(bridgeSrc, /ctxLimit: Math\.max\(100000, Number\(c\.ctxTokens\) \|\| 250000\),/);
   assert.match(bridgeSrc, /Math\.max\(100000, Number\(autoMoveCfg\.ctxTokens\) \|\| 250000\)/);
   assert.match(bridgeSrc, /minGap: Math\.max\(30 \* 60 \* 1000, Number\(c\.minIntervalMs\) \|\| 3 \* 3600 \* 1000\),\n\s+quietMs: Math\.max\(5 \* 60 \* 1000, Number\(c\.quietMs\) \|\| 20 \* 60 \* 1000\),/);
-  ok('阈值：主人私聊 400k（config + 默认值），群 250k 不动，minGap / quietMs 不动');
+  ok('阈值：主人私聊、群都 250k（config + 默认值），minGap / quietMs 不动');
 }
 
 // ── 4. 【对方刚说】 ──
@@ -223,8 +235,10 @@ const sleepSeg = seg(bridgeSrc, "url.pathname === '/api/socialV2/sleep') {", "ur
   assert.doesNotMatch(bridgeSrc, /const capHours = isNight \? 12 : 2;/);
   assert.match(bridgeSrc, /exitSleep\('主人私聊来找她'\)/);
   // 2026-10-24 生活不停：别人的消息照旧不叫醒她，但记进 asleepLog（见 test-asleep-log.mjs）
-  assert.match(bridgeSrc, /if \(!\(kind === 'private' && fromOwnerHere\)\) \{\n[\s\S]{0,600}?asleepLog\.record[\s\S]{0,300}?log\(`\[sleep\] \$\{key\} 的消息记下了，不叫醒（睡着中，来自 \$\{event\.user_id\}）`\);\n\s+return;/);
-  assert.match(bridgeSrc, /if \(!ownerPrivate \|\| reason === 'douyinTrouble'\) \{\n\s+log\(`\[sleep\] \$\{key\} 在睡觉，跳过唤醒（\$\{reason\}）`\);/);
+  // 2026-11-02 / 11-03 叫醒按睡眠阶段转真（老大定）：条件里多了 sleepWakeLiveV2()——转真时谁叫得醒由 noteIncomingV2 判，还睡着就只记下，
+  // 回复检查 / 主动检查也不绕过判断；开关关掉退回老规则。转真那部分的断言在 test-sleep-stages.mjs ⑩
+  assert.match(bridgeSrc, /if \((?:sleepWakeLiveV2\(\) \|\| )?!\(kind === 'private' && fromOwnerHere\)\) \{\n[\s\S]{0,600}?asleepLog\.record[\s\S]{0,300}?log\(`\[sleep\] \$\{key\} 的消息记下了，不叫醒（睡着中，来自 \$\{event\.user_id\}）`\);\n\s+return;/);
+  assert.match(bridgeSrc, /if \(!ownerPrivate \|\| reason === 'douyinTrouble'(?: \|\| \(sleepWakeLiveV2\(\) && reason !== 'admin'\))?\) \{\n\s+log\(`\[sleep\] \$\{key\} 在睡觉，跳过唤醒（\$\{reason\}）`\);/);
   assert.doesNotMatch(wakeSeg, /别醒着乱晃|不用现在去补/);
   assert.match(wakeSeg, /【你在睡觉】你之前睡下了/);
   ok('桥接睡觉：白天闸拆了、until 进 enterSleep、主人私聊照旧叫醒、别人的消息不叫醒、记下来、【你在睡觉】只说事实');
@@ -271,7 +285,7 @@ const sleepSeg = seg(bridgeSrc, "url.pathname === '/api/socialV2/sleep') {", "ur
   const cand = seg(bridgeSrc, '  function goToCandidatesV2() {', '  function momLetterFromLabelV2(key) {');
   assert.match(cand, /isSessionAllowedInCurrentMode\(k\)/);
   assert.match(cand, /cfg\.allow\?\.groups/);
-  assert.match(bridgeSrc, /'douyinDm', 'selfCheck', 'selfHandoff', 'wokeUp'\]\);/);
+  assert.match(bridgeSrc, /'douyinDm', 'selfCheck', 'selfHandoff', 'wokeUp'(, '[A-Za-z]+')*\]\);/); // 11-05 后面又加了 ownerHome、chess
   // 到点自己醒（10-24）：每分钟检查 sleepState.until，到了就起床并用 wokeUp 叫醒主人私聊那边的她
   assert.match(bridgeSrc, /function maybeSleepEndV2\(\) \{\s*if \(!sleepState\.sleeping \|\| !sleepState\.until\) return;[\s\S]{0,900}?if \(Date\.now\(\) < sleepState\.until\) \{[\s\S]{0,700}?exitSleep\([^)]*\);[\s\S]{0,200}sendWakePromptV2\(key, 'wokeUp'\)/);
   assert.match(bridgeSrc, /setInterval\(\(\) => \{\s*try \{ maybeSleepEndV2\(\); \}/);

@@ -11,6 +11,12 @@ const write = (file, value) => { const temporary = `${file}.${process.pid}.${ran
 const recipientPattern = /^conv:[a-f0-9]{64}$/;
 const evidencePattern = /^video:[a-f0-9]{64}$/;
 const statuses = new Set(['reserved', 'clicking', 'confirmed', 'not-sent', 'uncertain', 'resolved-confirmed', 'resolved-not-sent']);
+// 2026-11-11 移植 1.4.6（failureOf）：账本里每条没确认的分享都记下失败代码、阶段和去掉隐私的一句原因。
+// 之前 share-ledger 的 not-sent 只有状态，32 次失败事后查不出卡在哪一步。
+export const failureOf = value => {
+  const source = value?.failure || value || {};
+  return { code: /^[A-Z][A-Z0-9_]{1,79}$/.test(source.code || '') ? source.code : 'SHARE_FAILED', stage: /^[a-z][a-z0-9-]{0,39}$/.test(source.stage || '') ? source.stage : 'sharing', message: String(source.message || '分享未完成，请核对当前页面。').split('\n')[0].replace(/\bBearer\s+[^\s,;"']+/gi, 'Bearer [凭据已隐藏]').replace(/\b(?:token|api[-_]?key|cookie|authorization)\s*[:=]\s*[^\s，。；]+/gi, '[凭据已隐藏]').replace(/\bsk-[A-Za-z0-9_-]+/g, '[凭据已隐藏]').replace(/https?:\/\/[^\s，。；]+/gi, '[地址]').replace(/\b[A-Za-z]:\\[^\s，。；]+/g, '[本地路径]').replace(/\b(?:conv:|binding:)?[a-f0-9]{64}\b|MS4[A-Za-z0-9_-]+|\b\d{10,}\b/g, '[平台标识]').slice(0, 300) };
+};
 
 // 共享许可只允许发送当前已观察作品的官方卡片；选择理由留在本机，不进入私信正文。
 // ⚠ 本机补丁（2026-10-21）：每日分享额度只算「可能已经发出去」的那些。
@@ -63,7 +69,7 @@ export class AutonomousShare {
   }
   recipients() {
     const policy = read(path.join(this.stateDir, 'chat-policy.json'), { allowlist: [] });
-    if (!Array.isArray(policy?.allowlist) || policy.allowlist.length > 2 || new Set(policy.allowlist.map(item => item?.id)).size !== policy.allowlist.length || policy.allowlist.some(item => !item || !recipientPattern.test(item.id) || item.followed !== true || item.isGroup !== false || typeof item.verifiedAt !== 'string' || !Number.isFinite(Date.parse(item.verifiedAt)) || typeof item.name !== 'string' || !item.name.trim())) throw fail('现有两位好友白名单未通过核对，未允许自主分享。');
+    if (!Array.isArray(policy?.allowlist) || policy.allowlist.length > 3 /* 2026-11-05 晚 three：克劳德进白名单 */ || new Set(policy.allowlist.map(item => item?.id)).size !== policy.allowlist.length || policy.allowlist.some(item => !item || !recipientPattern.test(item.id) || item.followed !== true || item.isGroup !== false || typeof item.verifiedAt !== 'string' || !Number.isFinite(Date.parse(item.verifiedAt)) || typeof item.name !== 'string' || !item.name.trim())) throw fail('现有两位好友白名单未通过核对，未允许自主分享。');
     // ⚠ 本机补丁（2026-10-23）：白名单里的朋友（role: 'friend'）一天最多分享 30 条（2026-10-24 主人从 3 提到 30），到数就不再列为可选收件人；别一口气用完的话写在 api-agent 的观看提示里。
     // 主人不受限（只有上面的防失控熔断）。
     const today = day(this.now()), operations = this.ledger().operations || [];
@@ -173,11 +179,16 @@ export class AutonomousShare {
       const result = await send({ recipientId: input.recipientId, expectedVideoId: input.videoId }, { signal: combined, authorize, autonomousRunId: watchRunId });
       const confirmed = clicked && result?.confirmed === true && result.deliveryType === 'native-card' && result.videoId === input.videoId && typeof result.messageId === 'string' && !!result.messageId;
       const uncertain = !confirmed && (clicked || result?.deliveryUncertain === true || result?.confirmed === true);
-      this.update(operationId, { status: confirmed ? 'confirmed' : uncertain ? 'uncertain' : 'not-sent', completedAt: new Date(this.now()).toISOString(), ...(typeof result?.operationId === 'string' ? { forwardOperationId: result.operationId } : {}), ...(confirmed ? { messageId: result.messageId } : {}) });
-      return { confirmed, deliveryUncertain: uncertain, deliveryType: 'native-card', operationId, videoId: input.videoId, recipientId: input.recipientId, ...(confirmed ? { messageId: result.messageId } : {}), ...(!confirmed ? { reason: uncertain ? '分享结果未确认，已暂停后续自主分享，请在抖音核对收据。' : '没有发出可核对的作品卡片，未发送文字链接。' } : {}) };
+      const failure = !confirmed ? failureOf(result?.failure || { code: uncertain ? 'SHARE_DELIVERY_UNCERTAIN' : 'SHARE_NOT_SENT', stage: uncertain ? 'receipt' : 'send', message: result?.reason || (uncertain ? '分享结果未确认，请核对收据。' : '没有发出可核对的作品卡片。') }) : null;
+      this.update(operationId, { status: confirmed ? 'confirmed' : uncertain ? 'uncertain' : 'not-sent', completedAt: new Date(this.now()).toISOString(), ...(typeof result?.operationId === 'string' ? { forwardOperationId: result.operationId } : {}), ...(confirmed ? { messageId: result.messageId } : { failure }) });
+      return { confirmed, deliveryUncertain: uncertain, deliveryType: 'native-card', operationId, videoId: input.videoId, recipientId: input.recipientId, ...(confirmed ? { messageId: result.messageId } : { failure }), ...(!confirmed ? { reason: uncertain ? '分享结果未确认，已暂停后续自主分享，请在抖音核对收据。' : '没有发出可核对的作品卡片，未发送文字链接。' } : {}) };
     } catch (error) {
-      if (reserved) { try { this.update(operationId, { status: clicked ? 'uncertain' : 'not-sent', completedAt: new Date(this.now()).toISOString() }); } catch { /* 保留预留记录，不能证明未发送时不重试。 */ } }
-      if (clicked) return { confirmed: false, deliveryUncertain: true, deliveryType: 'native-card', operationId, videoId: input.videoId, recipientId: input.recipientId, reason: '发送期间中断，已暂停自主分享，需核对原收据。' };
+      const failure = failureOf(error);
+      let recorded = false;
+      if (reserved) { try { this.update(operationId, { status: clicked ? 'uncertain' : 'not-sent', completedAt: new Date(this.now()).toISOString(), failure, ...(typeof error?.forwardOperationId === 'string' ? { forwardOperationId: error.forwardOperationId } : {}) }); recorded = true; } catch { /* 保留预留记录，不能证明未发送时不重试。 */ } }
+      if (clicked) return { confirmed: false, deliveryUncertain: true, deliveryType: 'native-card', operationId, videoId: input.videoId, recipientId: input.recipientId, failure, reason: '发送期间中断，已暂停自主分享，需核对原收据。' };
+      // 没点过发送、账本已记 not-sent：标出来，观看循环可以跳过这位继续给下一位发（上游 SHARE_PREFLIGHT_NOT_SENT 的简化版）。
+      if (error && typeof error === 'object') { error.failure ??= failure; if (recorded && !combined.aborted) { error.shareNotSent = true; error.shareOperationId = operationId; } }
       throw error;
     } finally {
       finished = true;

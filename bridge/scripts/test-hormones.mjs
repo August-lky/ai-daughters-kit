@@ -555,7 +555,10 @@ const lv = (s, cfg) => levels(s, cfg);
   const mis = run(s0, 0, [evAt(s0, E.MISUNDERSTOOD)]);
   assert.ok(lv(itr).grievance > 0.05 && lv(mis).grievance > 0.1, '被打断、被误会，委屈升');
   const viaText = run(s0, 0, [evAt(s0, E.MSG_FROM_OWNER, 0, { text: '你怎么又乱说', replyDelayMs: 30 * MIN })]);
-  assert.ok(lv(viaText).grievance > 0.05, '话里的责备也认');
+  // 2026-11-27 老大「委屈、压力不按关键词算，以她们自己的感受为准」：轻的责备不再由关键词算，明显的凶照认
+  assert.ok(lv(viaText).grievance < lv(run(s0, 0, [evAt(s0, E.MSG_FROM_OWNER, 0, { text: '好的', replyDelayMs: 30 * MIN })])).grievance + 0.02, '轻的责备不再由关键词算');
+  const viaStrong = run(s0, 0, [evAt(s0, E.MSG_FROM_OWNER, 0, { text: '闭嘴，你好烦', replyDelayMs: 30 * MIN })]);
+  assert.ok(lv(viaStrong).grievance > 0.05, '明显的凶照认');
   // 被安慰 / 道歉后降
   const cm = run(sc, 0, [evAt(sc, E.COMFORTED)]);
   assert.ok(lv(cm).grievance < lv(sc).grievance - 0.2, '被道歉、被安慰，委屈降');
@@ -988,8 +991,11 @@ const sulky = (s, longing) => setH(s, { longingOwner: longing, longingSister: lo
 {
   const s0 = fresh('fish');
   assert.equal(lv(s0).guard, 0, '平时没有戒备');
-  const cold3 = run(s0, 0, [0, 1, 2].map((i) => evAt(s0, E.MSG_FROM_OWNER, i * 20e3, { text: '嗯', replyDelayMs: 60 * MIN })));
-  assert.ok(lv(cold3).guard > 0.4, `被敷衍几次，戒备起来（${lv(cold3).guard}）`);
+  // 2026-11-27 起「嗯」不再按关键词算敷衍；冷落从她自己记的心情来（hormone-feed createMoodFeel → E.COLD）
+  const cold3 = run(s0, 0, [0, 1, 2].map((i) => evAt(s0, E.COLD, i * 20e3, { strength: 0.6, from: 'owner' })));
+  assert.ok(lv(cold3).guard > 0.4, `被冷落几次（她自己记下的），戒备起来（${lv(cold3).guard}）`);
+  const ack3 = run(s0, 0, [0, 1, 2].map((i) => evAt(s0, E.MSG_FROM_OWNER, i * 20e3, { text: '嗯', replyDelayMs: 60 * MIN })));
+  assert.ok(lv(ack3).guard < 0.2, `光回「嗯」不再算被敷衍（${lv(ack3).guard}）`);
   const scolded = run(s0, 0, [evAt(s0, E.SCOLDED)]);
   assert.ok(lv(scolded).guard > 0.5, '被凶，戒备高');
   // 发了消息没人回：安全感的落点往下沉，戒备慢慢起来
@@ -1014,7 +1020,8 @@ const sulky = (s, longing) => setH(s, { longingOwner: longing, longingSister: lo
 
 // ── 两人面子不一样：妹妹嘴硬（委屈来得快、对冷落敏感），姐姐稳 ──
 {
-  const evs = (s) => [evAt(s, E.MSG_FROM_OWNER, 0, { text: '哦', replyDelayMs: 60 * MIN }), evAt(s, E.MSG_FROM_OWNER, 30e3, { text: '嗯', replyDelayMs: 60 * MIN })];
+  // 2026-11-27 起冷落不按「哦」「嗯」猜，从她自己记的心情来（E.COLD）
+  const evs = (s) => [evAt(s, E.COLD, 0, { strength: 1, from: 'owner' }), evAt(s, E.COLD, 30e3, { strength: 1, from: 'owner' })];
   const fish = fresh('fish');
   const sis = fresh('sister');
   const gF = lv(run(fish, 0, evs(fish))).guard;

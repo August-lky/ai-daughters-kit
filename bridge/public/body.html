@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>人体 · 她们俩</title>
+<!--
+  2026-10-30 老大：「控制台内容太多了，要不把这些器官整合成一个页面？用她们设定图里的剪影做人体，大脑放在头部，其他的都放在对应位置，
+  点对应的器官就去到对应的界面；人体界面上出一个小窗口，用来简单查看她们的身体状况、压力什么的。」
+  这一页只给老大看（女儿们不知道有控制台）。顶部导航：人体（这一页，默认）｜全部区块（daughters.html，原来的长页面）｜大脑（brain.html）。
+
+  怎么拼的：
+    · 剪影 public/body/<fish|sister>-silhouette.png 由 scripts/make-silhouettes.py 从设定图做出来（换设定图重跑那个脚本；下面 ORGANS 里的点位是按这两张图的像素写的，
+      图的尺寸或轮廓变了要对一下 IMG 和各点的坐标）。页面里把这张 PNG 当「形状」（CSS mask），颜色跟着深浅色主题走；图是带令牌头 fetch 来的、用 blob 地址，不把令牌放地址。
+    · 器官点：每个点是一个链接，点进去 = /daughters.html?who=<谁>&view=<块>&sec=<小节>（只显示那一块并滚到小节，顶上有「← 人体」）；大脑点进 /brain.html?who=<谁>。
+    · 2026-11-11 老大：器官卡右上角「完整页 →」改去器官自己的详情页 /organ.html?who=<谁>&organ=<器官 key>（大脑还是 /brain.html）；上面这种 daughters.html?view= 的地址留着兼容旧书签。
+      颜色 / 亮度 / 闪动都来自 /api/daughters/summary?who=（后端 src/daughters-organs.js 的 buildSummary 算好 tone 和 level），没数据的点灰掉，悬停写「还没有数据」。
+    · 小窗口（状态卡）：同一个接口，每 30 秒刷新一次。
+  原生 JS，不依赖外网，所有数据用 textContent 写进页面（不拼 HTML）；号码在后端已经打码。
+-->
+<style>
+:root{
+  --bg:#f5f6f2; --card:#ffffff; --ink:#26312c; --muted:#6b776f; --line:#dde2da; --accent:#2a9d8f; --accent2:#c0562b;
+  --chip:#eef2ec; --ok:#2f9e5b; --bad:#c0392b; --warn:#b7791f; --warm:#d08a1f; --sleepc:#5b6fb7; --shadow:0 1px 3px rgba(30,50,40,.08);
+  --fish:#2a7fb8; --sis:#b0643a;
+  --sil-fish-1:#5aa9e3; --sil-fish-2:#1f5f9c; --sil-sis-1:#f0a064; --sil-sis-2:#b4551f;
+}
+:root[data-theme="dark"]{
+  --bg:#0f1514; --card:#162120; --ink:#dce6e0; --muted:#8a9a92; --line:#2b3935; --accent:#4cc3b3; --accent2:#ef8a5b;
+  --chip:#1d2927; --ok:#58c98a; --bad:#ef6f61; --warn:#e5b25d; --warm:#f0bf63; --sleepc:#8fa0ee; --shadow:none;
+  --fish:#6fb6e8; --sis:#e0956a;
+  --sil-fish-1:#a8d4f5; --sil-fish-2:#4f93d0; --sil-sis-1:#ffd0a3; --sil-sis-2:#e0834a;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.55 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--accent)}
+.bar{position:sticky;top:0;z-index:30;background:var(--card);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.bar h1{font-size:17px;margin:0;letter-spacing:.1em}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button,.seg a{border:0;background:transparent;padding:4px 14px;border-right:1px solid var(--line);text-decoration:none;color:inherit;display:inline-block}
+.seg button:last-child,.seg a:last-child{border-right:0}
+.seg button[aria-pressed="true"],.seg a[aria-current="page"]{background:var(--accent);color:#fff}
+.seg a:not([aria-current]):hover{color:var(--accent)}
+.sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);border-radius:6px;padding:3px 10px}
+.ghost:hover{border-color:var(--accent)}
+.dim{color:var(--muted)} .small{font-size:12.5px}
+#banner{display:none;margin:10px 14px 0;padding:8px 12px;border:1px solid var(--bad);border-radius:8px;color:var(--bad);background:var(--card)}
+main{padding:14px 14px 40px;max-width:1700px;margin:0 auto}
+.people{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+body.mode-fish .people,body.mode-sister .people{grid-template-columns:1fr;max-width:900px;margin:0 auto}
+body.mode-fish .person[data-who="sister"],body.mode-sister .person[data-who="fish"]{display:none}
+.person{display:grid;grid-template-columns:auto minmax(250px,1fr);gap:6px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;min-width:0}
+.person>h2{grid-column:1/-1;margin:0;font-size:16px}
+.person[data-who="fish"]>h2 .nm{color:var(--fish)} .person[data-who="sister"]>h2 .nm{color:var(--sis)}
+.person>h2 .sub{font-weight:400;font-size:12.5px;color:var(--muted);margin-left:8px}
+/* 人体 */
+.stage{position:relative;height:min(74vh,680px);min-height:420px;aspect-ratio:var(--ar);background:radial-gradient(ellipse 55% 48% at 50% 52%,var(--chip),transparent 72%);border-radius:14px;--silurl:none;--sick:0;--sil1:var(--sil-fish-1);--sil2:var(--sil-fish-2)}
+.person[data-who="sister"] .stage{--sil1:var(--sil-sis-1);--sil2:var(--sil-sis-2)}
+.sil,.glow{position:absolute;inset:0;-webkit-mask:var(--silurl) center/contain no-repeat;mask:var(--silurl) center/contain no-repeat;pointer-events:none}
+.sil{background:linear-gradient(180deg,var(--sil1),var(--sil2));transition:opacity .6s}
+.person.asleep .sil{opacity:.62}
+.glow{background:var(--bad);filter:blur(11px);opacity:calc(var(--sick) * 1.1);transform:scale(1.03);transition:opacity .8s}
+.glow.breathe{animation:breathe 2.6s ease-in-out infinite}
+.stage.nosil .sil,.stage.nosil .glow{display:none}
+svg.fallback{display:none;position:absolute;inset:0;width:100%;height:100%}
+.stage.nosil svg.fallback{display:block}
+svg.fallback *{fill:var(--sil1);opacity:.55}
+.zzz{position:absolute;display:none;font-weight:700;color:var(--sleepc);font-size:18px;letter-spacing:.1em;animation:floaty 3s ease-in-out infinite;pointer-events:none}
+.person.asleep .zzz{display:block}
+/* 器官点 */
+.dot{position:absolute;width:var(--d,26px);height:var(--d,26px);margin:calc(var(--d,26px) / -2) 0 0 calc(var(--d,26px) / -2);border-radius:50%;border:2px solid var(--tone,var(--accent));background:var(--card);background:color-mix(in srgb,var(--card) 82%,var(--tone,var(--accent)));
+  color:var(--ink);font-size:12px;font-weight:700;line-height:1;display:grid;place-items:center;text-decoration:none;
+  box-shadow:0 0 calc(3px + var(--lv,0) * 12px) calc(var(--lv,0) * 3px) var(--tone,var(--accent));transition:transform .15s,box-shadow .6s,border-color .6s}
+.dot:hover,.dot:focus-visible{transform:scale(1.18);z-index:6;outline:none}
+.dot:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.t-ok{--tone:var(--accent)} .t-warm{--tone:var(--warm)} .t-warn{--tone:var(--warn)} .t-hot{--tone:var(--bad)} .t-sleep{--tone:var(--sleepc)}
+.t-none{--tone:var(--muted);opacity:.42;filter:grayscale(1);box-shadow:none}
+.dot.pulse{animation:flash 1.3s ease-in-out infinite}
+.dot.beat{animation:beat var(--beat,.85s) ease-in-out infinite}
+.dot .tip{display:none;position:absolute;left:50%;bottom:calc(100% + 9px);transform:translateX(-50%);width:max-content;max-width:210px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-weight:400;font-size:12.5px;line-height:1.45;text-align:left;box-shadow:0 4px 14px rgba(0,0,0,.18);pointer-events:none;z-index:9}
+.dot .tip b{display:block;font-size:13px}
+.dot .tip i{font-style:normal;color:var(--muted)}
+.dot.tl .tip{left:-4px;transform:none} .dot.tr .tip{left:auto;right:-4px;transform:none}
+.dot:hover .tip,.dot:focus-visible .tip{display:block}
+@keyframes flash{0%,100%{box-shadow:0 0 4px 0 var(--tone)}50%{box-shadow:0 0 18px 6px var(--tone)}}
+@keyframes beat{0%,100%{transform:scale(1)}18%{transform:scale(1.2)}36%{transform:scale(1)}}
+@keyframes breathe{0%,100%{opacity:calc(var(--sick) * .7)}50%{opacity:calc(var(--sick) * 1.3)}}
+@keyframes floaty{0%,100%{transform:translateY(0);opacity:.6}50%{transform:translateY(-6px);opacity:1}}
+@media (prefers-reduced-motion:reduce){.dot.pulse,.dot.beat,.glow.breathe,.zzz,.dcard.flash{animation:none}.dot,.sil,.glow{transition:none}}
+/* 右边：小窗口 + 器官一览 */
+.side{display:grid;gap:10px;min-width:0;align-content:start}
+.status{border:1px solid var(--line);border-radius:10px;background:var(--bg);min-width:0}
+.shead{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:7px 11px;border-bottom:1px solid var(--line)}
+.shead b{font-size:14.5px}
+.shead .meta{margin-left:auto;font-size:12px;color:var(--muted)}
+.badge{display:inline-block;border-radius:6px;padding:0 8px;font-size:12.5px;background:var(--chip)}
+.badge.ok{background:var(--ok);color:#fff} .badge.sleep{background:var(--sleepc);color:#fff} .badge.warn{background:var(--warn);color:#fff}
+.sbody{padding:8px 11px 10px;display:grid;gap:7px}
+.srow{display:grid;grid-template-columns:4.6em 1fr;gap:2px 8px;align-items:center;min-width:0}
+.srow .k{color:var(--muted);font-size:12.5px}
+.srow .v{min-width:0;overflow-wrap:anywhere}
+.big{font-size:26px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.gauge{display:flex;align-items:center;gap:8px}
+.gauge .tr{flex:1;height:8px;background:var(--chip);border-radius:4px;overflow:hidden;min-width:60px}
+.gauge .fl{display:block;height:100%;background:var(--tone,var(--accent));border-radius:4px;transition:width .6s}
+.gauge .vl{width:3.2em;text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
+.felt{border-left:3px solid var(--accent);padding:1px 9px;margin-top:3px;color:var(--ink);font-size:13px}
+.sfoot{display:flex;flex-wrap:wrap;gap:6px 10px;padding:6px 11px 9px;border-top:1px solid var(--line);font-size:13px}
+.olist{display:flex;flex-wrap:wrap;gap:5px}
+.olist a{display:inline-flex;align-items:center;gap:5px;background:var(--chip);border-radius:999px;padding:1px 10px 1px 7px;font-size:12.5px;color:var(--ink);text-decoration:none;border:1px solid transparent}
+.olist a:hover,.olist a:focus-visible{border-color:var(--accent);outline:none}
+.olist i{width:9px;height:9px;border-radius:50%;background:var(--tone,var(--accent));display:inline-block}
+.olist a.t-none{opacity:.55;filter:none} .olist a.t-none i{background:var(--muted)}
+.olist-h{font-size:12.5px;color:var(--muted);margin:0 0 3px}
+/* 器官详情（直接列在下面，不用一个个点进去） */
+.details{grid-column:1/-1;margin-top:4px}
+.det-off .details{display:none}
+.details-h{font-size:12.5px;color:var(--muted);margin:0 0 6px}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
+.dcard{border:1px solid var(--line);border-left:3px solid var(--tone,var(--muted));border-radius:8px;background:var(--bg);padding:6px 9px 8px;min-width:0;font-size:13px;display:grid;gap:3px;align-content:start}
+.dcard.wide{grid-column:span 2}
+.dcard .dh{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+.dcard .dh b{font-size:13.5px}
+.dcard .dh a{font-size:12px;white-space:nowrap}
+.dcard .dl{overflow-wrap:anywhere}
+.dcard .felt{font-size:12.5px;margin-top:0}
+.dcard .dbig{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.dcard .dbig b{font-size:20px;font-variant-numeric:tabular-nums}
+.dcard .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:2px 14px}
+.mbar{display:grid;grid-template-columns:4.8em 1fr 3.2em;gap:6px;align-items:center;font-size:12.5px}
+.mbar .k{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mbar .tr{height:6px;background:var(--chip);border-radius:3px;overflow:hidden}
+.mbar .fl{display:block;height:100%;background:var(--accent);border-radius:3px}
+.mbar .vl{text-align:right;font-variant-numeric:tabular-nums}
+svg.spark{width:100%;height:34px;display:block}
+@media (max-width:640px){.dcard.wide{grid-column:auto}}
+.foot{margin-top:14px;font-size:12.5px;color:var(--muted)}
+/* 2026-11-05：器官卡被点到时亮一下；右侧腰部的小目录（窄屏收成右下角按钮） */
+.dcard{scroll-margin-top:calc(var(--site-bar-h, 90px) + 12px)}
+.dcard.flash{animation:cardFlash 1.6s ease-out}
+@keyframes cardFlash{0%,25%{box-shadow:0 0 0 2px var(--accent),0 0 22px rgba(70,223,255,.45);background:rgba(70,223,255,.10)}100%{box-shadow:none}}
+.toc{position:fixed;right:12px;top:50%;transform:translateY(-50%);z-index:25;width:150px;max-height:calc(100vh - var(--site-bar-h, 90px) - 24px);display:flex;flex-direction:column;gap:6px;padding:8px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
+.toc-tabs{display:flex;gap:4px}
+.toc-tabs button{flex:1;font:inherit;font-size:12px;padding:2px 0;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
+.toc-tabs button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+body.mode-fish .toc-tabs,body.mode-sister .toc-tabs{display:none}
+.toc-list{overflow:auto;display:flex;flex-direction:column;min-height:0}
+.toc-list a{font-size:12.5px;line-height:1.35;padding:3px 8px;border-radius:6px;color:var(--ink);text-decoration:none;border-left:2px solid transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toc-list a:hover{background:var(--chip)}
+.toc-list a.on{border-left-color:var(--accent);color:var(--accent);background:var(--chip)}
+.toc-end{font:inherit;font-size:12px;padding:4px 0;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer}
+.toc-end:hover{color:var(--ink);border-color:var(--accent)}
+.toc-fab{display:none;position:fixed;right:12px;bottom:14px;z-index:26;font:inherit;font-size:13px;padding:8px 14px;border-radius:20px;border:1px solid var(--accent);background:var(--card);color:var(--ink);box-shadow:var(--shadow);cursor:pointer}
+@media (min-width:1400px){main{padding-right:max(14px,calc(176px - max(0px,(100vw - 1700px) / 2)))}}
+@media (max-width:1399px){.toc{display:none;top:auto;bottom:62px;transform:none;max-height:70vh}.toc.open{display:flex}.toc-fab{display:block}}
+@media (max-width:1100px){.people{grid-template-columns:1fr}}
+@media (max-width:640px){
+  main{padding:10px 8px 30px}
+  .bar{padding:6px 8px}
+  .person{grid-template-columns:1fr;padding:10px}
+  .stage{height:min(66vh,560px);min-height:360px;margin:0 auto;--d:22px}
+  .dot{font-size:11px}
+  .srow{grid-template-columns:4.2em 1fr}
+}
+</style>
+<style data-theme-dark>
+/* 控制台统一深色主题（2026-11-05，老大看了 3D 大脑页喜欢它的深色，要所有控制台页面都换成同款）。
+   这一份是唯一的源头：改这里，再跑 node scripts/sync-theme.mjs，脚本把它原样抄进每个页面 head 末尾那段带 data-theme-dark 标记的 style 里。
+   （不用 link 引用：桥接的令牌闸门要请求头，样式表请求带不了，会 403。）
+   做法：每个页面原来都有自己的深色（data-theme="dark"），sync 脚本另在 head 最前面放一行脚本把主题固定成深色，
+   这里再把各页共用的颜色变量统一成 3D 大脑那一套（深海军蓝底、青色强调、金色点缀），并照顾按钮、输入框、表格、对话框这些。
+   只改样子，不动功能。:root:root:root 是为了压过各页自己的 :root[data-theme] 和媒体查询（特异性更高、又在最后）。 */
+
+:root:root:root {
+  color-scheme: dark;
+  /* 3D 大脑的那一套 */
+  --t-bg: #010810; --t-bg2: #041222; --t-panel: #071626; --t-panel2: #0a1d31; --t-sunken: #030d18;
+  --t-line: #173450; --t-line2: #22496b; --t-ink: #d7ecff; --t-ink-strong: #f2f9ff; --t-dim: #8fb3cf; --t-dim2: #6c8fac;
+  --t-accent: #46dfff; --t-accent-ink: #02131f; --t-accent-soft: rgba(70, 223, 255, .14); --t-gold: #ffb43c;
+  --t-ok: #4fd8a0; --t-bad: #ff7a7a; --t-warn: #ffc46b;
+
+  /* 各页通用的名字（daughters / body / library / brain / home / soul / chess） */
+  --bg: var(--t-bg); --card: var(--t-panel); --panel: rgba(7, 22, 38, .93); --ink: var(--t-ink); --muted: var(--t-dim);
+  --line: var(--t-line); --accent: var(--t-accent); --accent2: var(--t-gold); --chip: #0c2136;
+  --ok: var(--t-ok); --bad: var(--t-bad); --warn: var(--t-warn); --warm: var(--t-gold); --think: #b39bff; --sleepc: #9aa8ff;
+  --shadow: 0 0 0 1px rgba(80, 190, 255, .06), 0 8px 24px rgba(0, 0, 0, .45);
+  --add: #0f3324; --del: #3a1820; --fish: #6fc8ff; --sis: #ffae7a; --fishSoft: #0b2233; --sisSoft: #2a1a12; --warnBg: #3a1d14;
+  --grid: rgba(80, 190, 255, .06); --halo: var(--t-bg);
+
+  /* 控制台（console.html）自己的那一大套 */
+  --surface: var(--t-panel); --surface-subtle: #081a2c; --surface-sunken: var(--t-sunken); --surface-hover: #0d2540;
+  --surface-chip: #0c2136; --surface-chip-strong: #12304c; --surface-open: #081a2c;
+  --topbar-bg: rgba(1, 8, 16, .94); --save-bar-bg: rgba(4, 18, 34, .96); --overlay: rgba(0, 4, 10, .66);
+  --card-border: var(--t-line); --border: var(--t-line); --border-input: var(--t-line2); --border-chip: var(--t-line);
+  --border-strong: var(--t-line2); --border-dashed: var(--t-line2); --border-subtle: #0f2840;
+  --text: var(--t-ink); --text-strong: var(--t-ink-strong); --text-input: var(--t-ink); --text-secondary: var(--t-dim);
+  --label: var(--t-dim); --muted-soft: var(--t-dim2); --placeholder: #5f81a0; --icon: var(--t-dim); --eyebrow: var(--t-accent);
+  --code-fg: #9fd8ff; --code-fg-strong: #c4e8ff; --pre-fg: #a9c8e0;
+  --accent-hover: #7be9ff; --accent-border: var(--t-accent); --accent-soft-bg: var(--t-accent-soft); --accent-soft-bg-active: rgba(70, 223, 255, .2);
+  --accent-soft-fg: var(--t-accent); --accent-soft-fg-muted: #7fc6dd; --accent-border-soft: rgba(70, 223, 255, .35);
+  --accent-border-soft-hover: rgba(70, 223, 255, .5); --accent-border-active: var(--t-accent); --accent-border-hover: #7be9ff;
+  --accent-border-focus: var(--t-accent); --accent-ring: rgba(70, 223, 255, .12);
+  --danger: #2a1018; --danger-border: #6b2a35; --danger-hover-bg: #3a1622; --err: var(--t-bad);
+  --pill-blue-bg: rgba(70, 223, 255, .14); --pill-blue-fg: #7be9ff; --pill-green-bg: rgba(79, 216, 160, .14); --pill-green-fg: var(--t-ok);
+  --pill-red-bg: rgba(255, 122, 122, .14); --pill-red-fg: var(--t-bad);
+  --warn-bg: rgba(255, 180, 60, .1); --warn-border: rgba(255, 180, 60, .35); --warn-fg: var(--t-warn); --warn-fg-strong: var(--t-gold);
+  --dot-idle: #5fae9c; --dot-offline: #5a6f85; --focus-ring: var(--t-accent); --focus-ring-modal: var(--t-accent);
+  --toast-bg: #0c2136; --toast-fg: var(--t-ink);
+  --shadow-card: 0 0 0 1px rgba(80, 190, 255, .05), 0 10px 28px rgba(0, 0, 0, .4); --shadow-md: 0 4px 15px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 15px 45px rgba(0, 0, 0, .55); --shadow-modal: 0 24px 80px rgba(0, 0, 0, .7); --shadow-log: 0 6px 30px rgba(0, 0, 0, .5);
+  --decor-a: rgba(70, 223, 255, .06); --decor-b: rgba(213, 59, 255, .05);
+}
+
+/* 底色：深海军蓝，上面一层很淡的青、紫光晕（跟 3D 大脑的背景一样的意思） */
+html:root:root { background: var(--t-bg); }
+body {
+  background: radial-gradient(1200px 700px at 12% -10%, rgba(0, 150, 220, .10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(213, 59, 255, .06), transparent 55%), var(--t-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--t-ink);
+  font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+::selection { background: rgba(70, 223, 255, .32); color: #fff; }
+a { color: var(--t-accent); }
+a:hover { color: #7be9ff; }
+hr { border-color: var(--t-line); }
+
+/* 按钮：深底、细青边，按下 / 选中是青色 */
+button, .btn, input[type="button"], input[type="submit"] {
+  color: var(--t-ink);
+  background-color: rgba(10, 30, 50, .75);
+  border-color: var(--t-line2);
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--t-accent); color: #fff; }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { border-color: var(--t-accent); color: #fff; background-color: rgba(0, 120, 170, .45); }
+/* 各页「选中 / 主按钮」原来是强调色实底配白字；强调色换成亮青以后白字看不清，统一成 3D 大脑那种：半透明青底、青边、白字 */
+.seg button[aria-pressed="true"], .seg a[aria-current="page"], .tabs button[aria-pressed="true"], .btn, button.primary, button.active, .primary {
+  background: rgba(0, 120, 170, .5); border-color: var(--t-accent); color: #fff;
+}
+.btn:hover, button.primary:hover:not(:disabled), button.active:hover, .primary:hover { background: rgba(0, 140, 195, .62); }
+/* 小标签：实底改成同色淡底 + 同色字 */
+.badge.ok { background: rgba(79, 216, 160, .16); color: var(--t-ok); }
+.badge.warn { background: rgba(255, 196, 107, .16); color: var(--t-warn); }
+.badge.bad { background: rgba(255, 122, 122, .16); color: var(--t-bad); }
+.nums .chip.key { background: rgba(70, 223, 255, .16); color: var(--t-accent); }
+
+/* 输入框、下拉、多行 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea {
+  color: var(--t-ink);
+  background-color: var(--t-sunken);
+  border-color: var(--t-line2);
+}
+input::placeholder, textarea::placeholder { color: #5f81a0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--t-accent); box-shadow: 0 0 0 3px rgba(70, 223, 255, .16); }
+select option { background: var(--t-panel); color: var(--t-ink); }
+input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter { accent-color: var(--t-accent); }
+:focus-visible { outline-color: var(--t-accent); }
+
+/* 表格 */
+table { border-color: var(--t-line); }
+th { color: var(--t-dim); background-color: rgba(10, 30, 50, .6); border-color: var(--t-line); }
+td { border-color: var(--t-line); }
+tbody tr:hover td { background-color: rgba(70, 223, 255, .04); }
+
+/* 对话框、折叠块、代码 */
+dialog { color: var(--t-ink); background: var(--t-panel); border: 1px solid var(--t-line2); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .7); }
+dialog::backdrop { background: rgba(0, 4, 10, .66); }
+details > summary { color: var(--t-ink); }
+code, kbd, pre { color: #a9d8f5; }
+pre, code { background-color: rgba(3, 13, 24, .8); }
+mark { background: rgba(255, 180, 60, .28); color: #fff; }
+
+/* 滚动条 */
+* { scrollbar-color: #1d4566 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #16364f; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #22557a; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 主题固定成深色了，各页原来的「深浅色」开关就收起来（开关本身的代码没动） */
+#themeBtn, #themeToggle { display: none !important; }
+
+/* ── 共用顶栏（public/nav.js 放进各页顶栏）：第一行站名 + 全站入口（当前页高亮）+ 最右北京时间，第二行是这一页自己的工具 ── */
+.site-bar-host { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; padding-bottom: 8px; justify-content: flex-start; }
+.site-dup { display: none !important; }
+#siteNav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#siteNav .site-name { font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--t-ink-strong); white-space: nowrap; }
+#siteNav .site-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#siteNav .site-links a {
+  color: var(--t-ink); text-decoration: none; font-size: 13px; line-height: 1.4; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--t-line2); border-radius: 14px; background: rgba(10, 30, 50, .7);
+}
+#siteNav .site-links a:hover { border-color: var(--t-accent); color: #fff; }
+#siteNav .site-links a[aria-current="page"] { border-color: var(--t-accent); color: #fff; background: rgba(0, 120, 170, .5); }
+/* 第一行：站名 + 全站入口 ……… 北京时间；第二行：这一页自己的工具（site-gap 是换行用的空元素） */
+#siteNav { order: -3; }
+#siteClock { order: -2; margin-left: auto; color: var(--t-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-gap { order: -1; flex: 0 0 100%; height: 0; }
+[data-site-tools] { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+@media (max-width: 760px) {
+  #siteNav { gap: 6px; }
+  #siteNav .site-name { display: none; }
+  #siteNav .site-links a { padding: 2px 8px; font-size: 12px; }
+}
+</style>
+</head>
+<body class="mode-both">
+<div class="bar">
+  <h1>她们俩</h1>
+  <nav class="seg" id="navSeg" aria-label="页面">
+    <a href="/body.html" aria-current="page">人体</a><a href="/daughters.html" id="allLink">全部区块</a><a href="/brain.html" id="brainLink">大脑</a><a href="/library.html" id="libraryLink">图书馆</a>
+  </nav>
+  <div class="seg" id="modeSeg" role="group" aria-label="看谁">
+    <button type="button" data-m="fish">小鲸鱼</button><button type="button" data-m="sister">姐姐</button><button type="button" data-m="both">并排</button>
+  </div>
+  <span class="sp"></span>
+  <button class="ghost" id="detBtn" type="button" aria-pressed="true">收起详情</button>
+  <button class="ghost" id="themeBtn" type="button">深浅色</button>
+  <span class="dim small" id="clockNote"></span>
+</div>
+<div id="banner"></div>
+<main>
+  <div class="people" id="people"></div>
+  <div class="foot">点器官去它的详细界面；点圆点会闪的、变红的，是她此刻身上有动静的地方。灰掉的是还没有数据（新接的器官，重启后才开始记）。小窗口和下面的器官详情每 30 秒刷新一次。</div>
+</main>
+
+<script>
+'use strict';
+const store = {
+  get(k){ try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v){ try { localStorage.setItem(k, v); } catch { /* 读不到存储也能用 */ } }
+};
+(function(){ // ?token= 进来存起来并从地址栏抹掉（同 daughters.html）
+  const qs = new URLSearchParams(location.search);
+  const t = qs.get('token');
+  if (t) { store.set('consoleToken', t); qs.delete('token'); history.replaceState({}, '', location.pathname + (qs.toString() ? '?' + qs : '') + location.hash); }
+})();
+const tokenHeaders = () => { const t = store.get('consoleToken'); return t ? {'x-console-token': t} : {}; };
+
+const h = (tag, a, ...kids) => {
+  const el = document.createElement(tag);
+  if (a) for (const [k, v] of Object.entries(a)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(3)) { if (kid == null || kid === false) continue; el.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return el;
+};
+const NS = 'http://www.w3.org/2000/svg';
+const sv = (tag, a) => { const el = document.createElementNS(NS, tag); if (a) for (const [k, v] of Object.entries(a)) el.setAttribute(k, v); return el; };
+const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+const $ = (s, r = document) => r.querySelector(s);
+const WHO = ['fish', 'sister'];
+const NAME = {fish: '小鲸鱼', sister: '克劳德姐姐'};
+const ICON = {fish: '🐳', sister: '📖'};
+const BRAIN_OF = {fish: 'whale', sister: 'sister'}; // brain.html 认 whale / sister（也认 ?who=fish|sister）
+
+let SKEW = 0;
+const p2 = (n) => String(n).padStart(2, '0');
+const bj = (ms) => new Date(ms - SKEW + 8 * 3600e3);
+const fmtTime = (ms) => { if (!ms) return '—'; const d = bj(ms); return `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`; };
+const fmtTimeS = (ms) => { const d = bj(ms); return `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`; };
+const num = (v, d = 0) => (Number.isFinite(+v) && v !== null ? (+v).toFixed(d) : '—');
+const pc = (v) => (v === null || v === undefined || !Number.isFinite(+v) ? '—' : `${Math.round(+v * 100)}%`);
+
+// ───────────────────────── 请求 ─────────────────────────
+function banner(msg) { const b = $('#banner'); if (!msg) { b.style.display = 'none'; return; } b.style.display = 'block'; clear(b).append(msg + ' ', h('a', {href: '#', text: '重新填令牌', onclick: (e) => { e.preventDefault(); askToken(); }})); }
+function askToken() { const t = prompt('请输入访问令牌：'); if (t) { store.set('consoleToken', t.trim()); location.reload(); } }
+async function api(path) {
+  try {
+    const res = await fetch(path, {headers: tokenHeaders()});
+    if (res.status === 403 || res.status === 401) { banner('令牌没填或不对。'); return {ok: false, reason: '暂时读不到：令牌不对'}; }
+    banner('');
+    const j = await res.json().catch(() => null);
+    return j || {ok: false, reason: `暂时读不到：回了 ${res.status}`};
+  } catch { return {ok: false, reason: '暂时读不到：连不上桥接（它可能在重启）'}; }
+}
+
+// ───────────────────────── 器官表 ─────────────────────────
+// pos 是在剪影图里的像素坐标 [x, y]（图的尺寸见 IMG）；换了设定图重做剪影，要回来对一遍。
+// view / sec：点进去去 /daughters.html 的哪一块、滚到哪一小节（块名见 daughters.html 的 row-<块>）；brain 单独走 /brain.html。
+const IMG = {fish: {w: 411, h: 900}, sister: {w: 506, h: 900}};
+const ORGANS = [
+  // 头部：大脑在头顶，里面是精力（前额叶）、心情（杏仁核）、激素（下丘脑）、神经通路；耳朵在耳边，睡眠和梦用月亮放头旁
+  {key: 'brain', name: '大脑', glyph: '脑', brain: true, pos: {fish: [185, 50], sister: [246, 14]}},
+  {key: 'forehead', name: '精力（前额叶）', glyph: '精', view: 'vitals', sec: 'energy', pos: {fish: [170, 82], sister: [222, 44]}},
+  {key: 'mood', name: '心情（杏仁核）', glyph: '情', view: 'body', sec: 'mood', pos: {fish: [138, 120], sister: [208, 104]}},
+  {key: 'hormone', name: '激素 / 压力（下丘脑）', glyph: '素', view: 'body', sec: 'hormone', pos: {fish: [232, 128], sister: [282, 108]}},
+  {key: 'nerves', name: '神经通路', glyph: '经', view: 'nerves', pos: {fish: [138, 176], sister: [196, 168]}},
+  {key: 'ear', name: '耳朵（听过的歌）', glyph: '耳', view: 'ear', pos: {fish: [266, 126], sister: [184, 138]}},
+  {key: 'sleep', name: '睡眠和梦（月亮）', glyph: '梦', view: 'sleep', pos: {fish: [92, 144], sister: [312, 140]}},
+  // 脑干 / 颈部
+  {key: 'wave', name: '脑电波（脑干）', glyph: '波', view: 'vitals', sec: 'wave', pos: {fish: [178, 218], sister: [240, 196]}},
+  // 胸口、腹部、手
+  {key: 'heart', name: '心脏（心率）', glyph: '心', view: 'vitals', sec: 'heart', pos: {fish: [208, 264], sister: [268, 238]}},
+  {key: 'adrenal', name: '肾上腺 · 长期负荷（血压）', glyph: '压', view: 'vitals', sec: 'load', pos: {fish: [180, 372], sister: [246, 334]}},
+  {key: 'bonds', name: '亲近度和关系（手）', glyph: '近', view: 'bonds', sec: 'people', pos: {fish: [182, 428], sister: [388, 428]}},
+  // 全身淡光：肩上放一个点，整个人身上会透出红光
+  {key: 'sick', name: '生病 / 不适（全身）', glyph: '病', view: 'vitals', sec: 'sick', pos: {fish: [112, 232], sister: [168, 226]}},
+  // 熟能生巧：小鲸鱼放在尾巴上（彩蛋），姐姐放在脚上
+  {key: 'practice', name: '熟能生巧', glyph: '巧', view: 'bonds', sec: 'practice', pos: {fish: [352, 668], sister: [254, 856]}}
+];
+// 「完整页 →」：这个器官自己的详情页（2026-11-11 老大：每个器官一页，不再是全部区块里只露一块）。大脑还是 /brain.html。
+const hrefOf = (o, who) => (o.brain ? `/brain.html?who=${who}` : `/organ.html?who=${who}&organ=${o.key}`);
+// 2026-11-05 老大：器官 / 身体类的块都归到这一页，「全部区块」里不再显示。下面这些点 11-05 起也进了汇总，按真实状态变色，没数据才灰；
+// sec 是「身体核心」里各系统小卡的 data-sec（core-<系统>）。
+const ORGANS_MORE = [
+  // 2026-11-05 眼睛、声带、鼻子：点在眼睛、喉咙、鼻子上（脸上挤，精力 / 激素 / 舌头 / 脑电波 / 大脑 / 睡眠几个点挪了一点让开，跟新点的间距都 ≥ 34 像素）
+  // 2026-11-06 海马体（记 · 想起 · 睡觉整理）：放在头里大脑点的斜下方（颞叶那一侧），跟眼睛、大脑、激素的点都隔 ≥ 34 像素
+  {key: 'hippocampus', name: '海马体（记 · 想起 · 睡觉整理）', glyph: '海', view: 'hippocampus', pos: {fish: [236, 76], sister: [296, 40]}},
+  {key: 'eyes', name: '眼睛（看图 · 认字）', glyph: '眼', view: 'eyes', pos: {fish: [205, 102], sister: [268, 68]}},
+  {key: 'nose', name: '鼻子（嗅觉）', glyph: '鼻', view: 'nose', pos: {fish: [178, 124], sister: [242, 92]}},
+  {key: 'tongue', name: '舌头（味道）', glyph: '舌', view: 'tongue', pos: {fish: [198, 152], sister: [244, 126]}},
+  {key: 'larynx', name: '声带（发语音）', glyph: '声', view: 'larynx', pos: {fish: [186, 184], sister: [244, 160]}},
+  {key: 'voice', name: '耳朵听语音（语气）', glyph: '语', view: 'voice', pos: {fish: [284, 154], sister: [166, 162]}},
+  {key: 'endocrine', name: '内分泌（身体核心）', glyph: '泌', view: 'core', sec: 'core-endocrine', pos: {fish: [222, 200], sister: [278, 176]}},
+  {key: 'respiration', name: '肺 · 呼吸（身体核心）', glyph: '肺', view: 'core', sec: 'core-respiration', pos: {fish: [156, 250], sister: [212, 238]}},
+  {key: 'circulation', name: '血管 · 体温（身体核心）', glyph: '血', view: 'core', sec: 'core-circulation', pos: {fish: [98, 300], sister: [118, 300]}},
+  {key: 'skin', name: '皮肤（身体核心）', glyph: '肤', view: 'core', sec: 'core-skin', pos: {fish: [256, 330], sister: [372, 310]}},
+  {key: 'digestion', name: '胃 · 消化（身体核心）', glyph: '胃', view: 'core', sec: 'core-digestion', pos: {fish: [190, 318], sister: [240, 296]}},
+  {key: 'urinary', name: '肾 · 水分（身体核心）', glyph: '肾', view: 'core', sec: 'core-urinary', pos: {fish: [226, 372], sister: [204, 336]}},
+  {key: 'immune', name: '免疫（身体核心）', glyph: '疫', view: 'core', sec: 'core-immune', pos: {fish: [96, 372], sister: [150, 420]}},
+  {key: 'reproductive', name: '周期（身体核心）', glyph: '期', view: 'core', sec: 'core-reproductive', pos: {fish: [218, 408], sister: [240, 384]}},
+  {key: 'musculo', name: '肌肉 · 骨骼（身体核心）', glyph: '肌', view: 'core', sec: 'core-musculo', pos: {fish: [150, 640], sister: [214, 640]}},
+  {key: 'core', name: '身体核心（全部九个系统）', glyph: '核', view: 'core', pos: {fish: [250, 440], sister: [330, 480]}}
+];
+const ORGANS_ALL = ORGANS.concat(ORGANS_MORE);
+const zzzPos = {fish: [215, 38], sister: [290, 30]};
+
+// ───────────────────────── 拼页面 ─────────────────────────
+const UI = {};
+function fallbackSvg() { // 剪影图取不到时画一个简单的人形，点位照样能用
+  return sv('svg', {class: 'fallback', viewBox: '0 0 100 220', preserveAspectRatio: 'xMidYMid meet', 'aria-hidden': 'true'},
+    ...[sv('circle', {cx: 50, cy: 24, r: 16}), sv('path', {d: 'M30 48 Q50 40 70 48 L80 120 L66 124 L68 205 L54 205 L50 140 L46 205 L32 205 L34 124 L20 120 Z'})]);
+}
+function buildPerson(who) {
+  const {w, h: ih} = IMG[who];
+  const stage = h('div', {class: 'stage', style: `--ar:${w}/${ih}`});
+  stage.append(h('div', {class: 'glow'}), h('div', {class: 'sil'}), fallbackSvg());
+  const zz = h('span', {class: 'zzz', text: 'z z Z'});
+  zz.style.left = `${zzzPos[who][0] / w * 100}%`; zz.style.top = `${zzzPos[who][1] / ih * 100}%`;
+  stage.append(zz);
+  const dots = {}; const chips = {};
+  for (const o of ORGANS_ALL) {
+    const [x, y] = o.pos[who];
+    const tip = h('span', {class: 'tip'}, h('b', {text: o.name}), h('i', {text: ORGANS_MORE.includes(o) ? '点一下看下面的卡' : '还没有数据'}));
+    // 2026-11-05 老大：点器官在本页滚到下面那张卡（卡右上角「完整页 →」才去完整页）
+    const a = h('a', {class: 'dot t-none' + (x / w < 0.28 ? ' tl' : x / w > 0.72 ? ' tr' : ''), href: `#${cardId(who, o.key)}`, 'aria-label': o.name, onclick: (e) => goCard(who, o.key, e)}, o.glyph, tip);
+    a.style.left = `${x / w * 100}%`; a.style.top = `${y / ih * 100}%`;
+    stage.append(a); dots[o.key] = a;
+    chips[o.key] = h('a', {class: 't-none', href: `#${cardId(who, o.key)}`, onclick: (e) => goCard(who, o.key, e)}, h('i'), h('span', {text: o.name}));
+  }
+  const status = h('div', {class: 'status'});
+  const olist = h('div', {}, h('div', {class: 'olist-h', text: '器官一览（点一下滚到下面那张卡）'}), h('div', {class: 'olist'}, ORGANS_ALL.map((o) => chips[o.key])));
+  const cards = {};
+  const dgrid = h('div', {class: 'dgrid'}, ORGANS_ALL.map((o) => {
+    const body = h('div', {class: 'dbody'}, h('div', {class: 'dim small', text: '读取中…'}));
+    const head = h('div', {class: 'dh'}, h('b', {text: o.name}), h('a', {href: hrefOf(o, who), text: '完整页 →'}));
+    const card = h('div', {class: 'dcard', 'data-organ': o.key, id: cardId(who, o.key)}, head, body);
+    cards[o.key] = {el: card, body};
+    return card;
+  }));
+  const details = h('div', {class: 'details'}, h('div', {class: 'details-h', text: '各器官的状态（直接列在这里，每 30 秒刷新；顶栏可收起）'}), dgrid);
+  const el = h('section', {class: 'person', 'data-who': who},
+    h('h2', {}, h('span', {class: 'nm', text: `${ICON[who]} ${NAME[who]}`}), h('span', {class: 'sub', id: `sub-${who}`})),
+    h('div', {class: 'fig'}, stage), h('div', {class: 'side'}, status, olist), details);
+  UI[who] = {el, stage, dots, chips, status, cards, data: null};
+  return el;
+}
+const peopleEl = $('#people');
+for (const who of WHO) peopleEl.append(buildPerson(who));
+
+// ───────────────────────── 本页跳到器官卡 + 右侧小目录（2026-11-05 老大） ─────────────────────────
+// 点人形图上的点、「器官一览」、或右边的小目录：平滑滚到「各器官的状态」里那个人的那张卡，卡亮一下。详情收起着就先展开。
+// 小目录：并排时上面切小鲸鱼 / 姐姐，只看一位时跟着那一位；滚动时当前看到的那张卡在目录里高亮；
+// 顶上「回到顶部」、底下「拉到最底」；窄屏（< 1400px）收成右下角一个「目录」按钮。
+function cardId(who, key) { return `card-${who}-${key}`; }
+const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+function goCard(who, key, ev) {
+  if (ev) ev.preventDefault();
+  if (!detOn()) setDetails(true);
+  const card = document.getElementById(cardId(who, key));
+  if (!card) return;
+  if (who !== TOC.who) setTocWho(who); // 点的是谁的器官，目录就切到谁
+  card.scrollIntoView({behavior: smooth(), block: 'start'});
+  card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash');
+  setTimeout(() => card.classList.remove('flash'), 1800);
+  history.replaceState(null, '', `${location.pathname}${location.search}#${card.id}`);
+  if (TOC.panel && matchMedia('(max-width:1399px)').matches) TOC.panel.classList.remove('open');
+}
+const TOC = {who: 'fish', items: {}, panel: null, seen: new Map()};
+const shortName = (n) => n.replace(/（[^）]*）$/, '');
+function buildToc() {
+  const tabs = h('div', {class: 'toc-tabs', role: 'group', 'aria-label': '目录看谁'}, WHO.map((w) => h('button', {type: 'button', 'data-w': w, 'aria-pressed': String(w === TOC.who), text: NAME[w].replace('克劳德', ''), onclick: () => setTocWho(w)})));
+  const list = h('nav', {class: 'toc-list', 'aria-label': '各器官'}, ORGANS_ALL.map((o) => {
+    const a = h('a', {href: '#', 'data-key': o.key, text: shortName(o.name), title: o.name, onclick: (e) => goCard(TOC.who, o.key, e)});
+    TOC.items[o.key] = a;
+    return a;
+  }));
+  const top = h('button', {type: 'button', class: 'toc-end', text: '↑ 回到顶部', onclick: () => scrollTo({top: 0, behavior: smooth()})});
+  const bottom = h('button', {type: 'button', class: 'toc-end', text: '↓ 拉到最底', onclick: () => scrollTo({top: document.documentElement.scrollHeight, behavior: smooth()})});
+  const panel = h('aside', {class: 'toc', id: 'toc', 'aria-label': '器官目录'}, top, tabs, list, bottom);
+  const fab = h('button', {type: 'button', class: 'toc-fab', id: 'tocFab', 'aria-controls': 'toc', text: '目录', onclick: () => panel.classList.toggle('open')});
+  document.body.append(panel, fab);
+  TOC.panel = panel;
+  // 滚动时哪张卡在看：只算目录当前那个人的卡，取最靠上的那张
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) TOC.seen.set(en.target, en.isIntersecting ? en.boundingClientRect.top : null);
+    markToc();
+  }, {rootMargin: '-15% 0px -45% 0px'});
+  for (const who of WHO) for (const o of ORGANS_ALL) io.observe(UI[who].cards[o.key].el);
+}
+function markToc() {
+  let best = null, bestTop = Infinity;
+  for (const [el, top] of TOC.seen) if (top !== null && el.id.startsWith(`card-${TOC.who}-`) && top < bestTop) { best = el; bestTop = top; }
+  for (const [key, a] of Object.entries(TOC.items)) a.classList.toggle('on', Boolean(best) && best.dataset.organ === key);
+}
+function setTocWho(w) {
+  TOC.who = w;
+  for (const bt of document.querySelectorAll('.toc-tabs button')) bt.setAttribute('aria-pressed', String(bt.dataset.w === w));
+  markToc();
+}
+buildToc();
+
+// 剪影图：带令牌头取，用 blob 地址当形状
+async function loadSilhouette(who) {
+  const st = UI[who].stage;
+  try {
+    const res = await fetch(`/body/${who}-silhouette.png`, {headers: tokenHeaders()});
+    if (!res.ok) throw new Error(String(res.status));
+    const url = URL.createObjectURL(await res.blob());
+    st.style.setProperty('--silurl', `url("${url}")`);
+    st.classList.remove('nosil');
+  } catch { st.classList.add('nosil'); }
+}
+
+// ───────────────────────── 画数据 ─────────────────────────
+const TONE_CLASSES = ['t-ok', 't-warm', 't-warn', 't-hot', 't-sleep', 't-none'];
+const toneClass = (t) => `t-${TONE_CLASSES.includes('t-' + t) ? t : 'none'}`;
+function setTone(el, cls) { for (const c of TONE_CLASSES) el.classList.remove(c); el.classList.add(cls); }
+
+function paintDots(who, s) {
+  const u = UI[who];
+  const orgs = (s && s.organs) || {};
+  for (const o of ORGANS_ALL) {
+    const d = orgs[o.key];
+    const has = !!(d && d.ok);
+    const el = u.dots[o.key]; const chip = u.chips[o.key];
+    const cls = has ? toneClass(d.tone) : 't-none';
+    setTone(el, cls); setTone(chip, cls);
+    el.style.setProperty('--lv', has && Number.isFinite(+d.level) ? String(Math.max(0, Math.min(1, +d.level))) : '0.15');
+    el.classList.toggle('pulse', has && !!d.pulse);
+    el.classList.toggle('beat', has && o.key === 'heart' && s.heart && s.heart.ok && Number.isFinite(+s.heart.bpm));
+    if (o.key === 'heart' && has && s.heart && s.heart.ok) el.style.setProperty('--beat', `${Math.max(0.3, Math.min(1.6, 60 / Math.max(30, +s.heart.bpm)))}s`);
+    const note = has ? (d.note || '') : ((d && d.note) || (ORGANS_MORE.includes(o) ? '点进去看' : '还没有数据'));
+    const i = el.querySelector('.tip i'); if (i) i.textContent = note;
+    chip.title = note;
+    if (u.cards && u.cards[o.key]) u.cards[o.key].el.style.setProperty('--tone', has ? (TONE_VAR[d.tone] || 'var(--accent)') : 'var(--muted)');
+  }
+  // 全身淡光：不适越高越红；睡着时整个人暗一点、飘 z
+  const sick = orgs.sick && orgs.sick.ok ? Math.max(0, Math.min(1, +orgs.sick.level || 0)) : 0;
+  u.stage.style.setProperty('--sick', String(sick > 0.12 ? sick : 0));
+  u.stage.querySelector('.glow').classList.toggle('breathe', sick > 0.5);
+  u.el.classList.toggle('asleep', !!(s && s.state && s.state.awake === false));
+}
+
+const gauge = (v, tone) => {
+  const g = h('div', {class: 'gauge ' + toneClass(tone)}, h('span', {class: 'tr'}, h('span', {class: 'fl'})), h('span', {class: 'vl', text: pc(v)}));
+  g.querySelector('.fl').style.width = `${Math.max(0, Math.min(1, +v || 0)) * 100}%`;
+  return g;
+};
+const srow = (k, ...v) => h('div', {class: 'srow'}, h('span', {class: 'k', text: k}), h('div', {class: 'v'}, v));
+const none = (r) => h('span', {class: 'dim', text: '还没有数据', title: (r && r.reason) || ''}); // 具体原因放悬停里，卡上统一写「还没有数据」
+
+function paintCard(who, s) {
+  const u = UI[who];
+  const box = clear(u.status);
+  if (!s || s.ok === false) {
+    box.append(h('div', {class: 'sbody'}, none(s)));
+    return;
+  }
+  const st = s.state || {};
+  const orgs = s.organs || {};
+  const tn = (k) => (orgs[k] && orgs[k].ok ? orgs[k].tone : 'none');
+  const age = s.updatedAt ? Date.now() - s.updatedAt : 0;
+  box.append(h('div', {class: 'shead'}, h('b', {text: '身体状况'}),
+    st.label && st.label !== '—' ? h('span', {class: 'badge ' + (st.awake ? 'ok' : 'sleep'), text: st.label + (st.awake === false && st.sleepUntil ? `（到 ${fmtTime(st.sleepUntil)}）` : '')}) : h('span', {class: 'badge', text: '睡醒读不到'}),
+    st.live === false && st.ok ? h('span', {class: 'badge warn', text: '用的是存档'}) : null,
+    h('span', {class: 'meta', text: `${fmtTimeS(s.at)} 刷新${s.stale || age > 15 * 60e3 ? ' · 身体数据有点旧' : ''}`})));
+  const body = h('div', {class: 'sbody'});
+  // 此刻
+  body.append(srow('此刻', st.doing ? [st.doing, st.busy ? h('span', {class: 'badge warn', style: 'margin-left:6px', text: st.busyReason || '这一轮还没说完'}) : null] : none(s.state)));
+  // 心情
+  const m = s.mood || {};
+  body.append(srow('心情', m.ok ? [h('div', {style: 'display:flex;align-items:baseline;gap:8px;flex-wrap:wrap'}, h('span', {class: 'big', text: String(m.score)}), h('span', {text: m.word || ''}), m.base != null ? h('span', {class: 'dim small', text: `（平常 ${m.base}）`}) : null),
+    m.reason ? h('div', {class: 'felt', text: m.reason}) : null] : none(m)));
+  // 压力
+  const sr = s.stress || {};
+  body.append(srow('压力', sr.ok && sr.level !== null ? [gauge(sr.level, tn('hormone')), sr.cortisol != null ? h('div', {class: 'dim small', text: `皮质醇 ${pc(sr.cortisol)}`}) : null] : (sr.ok ? [h('span', {class: 'dim', text: '压力读不到'}), sr.cortisol != null ? h('div', {class: 'dim small', text: `皮质醇 ${pc(sr.cortisol)}`}) : null] : none(sr))));
+  // 心率
+  const ht = s.heart || {};
+  body.append(srow('心率', ht.ok ? [h('span', {class: 'big', style: 'font-size:20px', text: String(ht.bpm)}), h('span', {class: 'dim', text: ' 次/分'}), ht.felt ? h('div', {class: 'dim small', text: ht.felt}) : null] : none(ht)));
+  // 脑电波
+  const wv = s.wave || {};
+  body.append(srow('脑电波', wv.ok ? [wv.label, wv.minutes != null ? h('span', {class: 'dim small', text: `　这个状态 ${Math.round(wv.minutes)} 分钟`}) : null] : none(wv)));
+  // 精力 / 不适 / 长期负荷
+  const en = s.energy || {};
+  body.append(srow('精力', en.ok ? [gauge(en.value, tn('forehead')), en.tired ? h('div', {class: 'dim small', text: '累着'}) : null] : none(en)));
+  const sk = s.sick || {};
+  const PH = {well: '没事', onset: '正在起来', sick: '难受着', recovering: '在缓过来'};
+  body.append(srow('不适', sk.ok ? [gauge(sk.value, tn('sick')), h('div', {class: 'dim small', text: `${PH[sk.phase] || sk.phase || ''}${(sk.causes || []).length ? '　' + sk.causes.join('、') : ''}`})] : none(sk)));
+  const ld = s.load || {};
+  body.append(srow('长期负荷', ld.ok ? [gauge(ld.value, tn('adrenal')), h('div', {class: 'dim small', text: ld.bp ? `模拟血压 ${ld.bp.sys}/${ld.bp.dia}` : ''})] : none(ld)));
+  box.append(body, h('div', {class: 'sfoot'},
+    h('a', {href: `/daughters.html?who=${who}&view=now`, text: '此刻在干什么 →'}),
+    h('a', {href: `/daughters.html?who=${who}&view=vitals`, text: '身体细节 →'}),
+    h('a', {href: `/daughters.html?who=${who}`, text: '全部区块 →'})));
+}
+
+async function refreshWho(who) {
+  const s = await api(`/api/daughters/summary?who=${who}`);
+  UI[who].data = s;
+  paintDots(who, s);
+  paintCard(who, s);
+  const sub = $(`#sub-${who}`);
+  sub.textContent = s && s.ok && s.state && s.state.label && s.state.label !== '—' ? s.state.label : '';
+}
+async function refreshMeta() { const m = await api('/api/daughters/meta'); if (m && m.ok) SKEW = m.skewMs || 0; }
+
+// ───────────────────────── 器官详情（直接列出来，不用一个个点进去） ─────────────────────────
+// 数据用的接口和 daughters.html 里各块是同一批：/api/daughters/<vitals|body|causes|core|nerves|bonds|sleep|ear|tongue|voice|eyes|larynx|nose|hippocampus>?who=，
+// 一个人 10 个，分四批拉（每批最多 3 个）；收起了、或这个人没在看时不拉。大脑没有这类接口，用汇总里的一句话。
+const int0 = (v) => (v == null || !Number.isFinite(+v) ? '—' : String(Math.round(+v)));
+const cut = (t, n) => { const s = String(t == null ? '' : t); return s.length > n ? s.slice(0, n) + '…' : s; };
+const dl = (t, cls) => h('div', {class: 'dl' + (cls ? ' ' + cls : ''), text: t});
+const dfelt = (t) => (t ? h('div', {class: 'felt', text: t}) : null);
+function mbar(name, v, o = {}) { // 0～1 的小进度条
+  const r = h('div', {class: 'mbar'}, h('span', {class: 'k', text: name, title: name}), h('span', {class: 'tr'}, h('span', {class: 'fl'})), h('span', {class: 'vl', text: v == null ? '—' : (o.fmt ? o.fmt(v) : pc(v))}));
+  const f = r.querySelector('.fl'); f.style.width = `${v == null ? 0 : Math.max(0, Math.min(1, +v / (o.max || 1))) * 100}%`; if (o.color) f.style.background = o.color;
+  return r;
+}
+function dspark(vals, o = {}) { // 迷你曲线：不带坐标轴；点不够就写一句
+  const v = (vals || []).map((x) => (x == null ? null : +x)); const real = v.filter((x) => x != null && Number.isFinite(x));
+  if (real.length < 2) return h('div', {class: 'dim small', text: '曲线还没攒够'});
+  const lo = o.min != null ? o.min : Math.min(...real), hi = o.max != null ? o.max : Math.max(...real), span = hi - lo || 1, W = 200, H = 34;
+  let d = '', pen = false;
+  v.forEach((val, i) => { if (val == null || !Number.isFinite(val)) { pen = false; return; } d += `${pen ? 'L' : 'M'}${(2 + (W - 4) * i / (v.length - 1)).toFixed(1)},${(3 + (H - 6) * (1 - (val - lo) / span)).toFixed(1)}`; pen = true; });
+  const s = sv('svg', {class: 'spark', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img'});
+  s.append(sv('path', {d, fill: 'none', stroke: o.color || 'var(--accent)', 'stroke-width': 1.5, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke'}));
+  return s;
+}
+const SLEEP_ST = {W: '短暂醒来', N1: 'N1 入睡', N2: 'N2 浅睡', N3: 'N3 深睡', REM: 'REM 做梦'};
+const PHASE_CN = {well: '没事', onset: '正在起来', sick: '难受着', recovering: '在缓过来'};
+const TREND_CN = {rising: '在往上走', falling: '在往下降', steady: '平稳'};
+const BANDS = [['delta', 'δ 深睡'], ['theta', 'θ 犯困'], ['alpha', 'α 放松'], ['beta', 'β 专注'], ['gamma', 'γ 高频']];
+const TASTE = {sweet: '甜', sour: '酸', bitter: '苦', salty: '咸', umami: '鲜', spicy: '辣', numb: '麻', astringent: '涩', cool: '凉'};
+// 2026-11-05 眼睛、声带、鼻子（src/organs/；眼睛花、嗓子累 11-23 起进「身上」那句）
+const LOOK_CN = {image: '聊天的图', anim: '动图', video: '视频', file: '家里的文件'};
+const WHY_CN = {too_big: '太大', download: '下载失败', extract: '抽帧失败', format: '格式不对', empty: '没画面', other: '别的'};
+const MATCH_CN = {book: '对上梗本', library: '对上图书馆', search: '提醒去查'};
+const SRC_CN = {synth: '现场合成', cache: '合成过的', edge: '备用合成音', library: '语音库'};
+const BLOCK_CN = {hour: '一小时上限', minute: '一分钟上限', hold: '发前看一眼', peek: '发前看一眼', off: '语音关着'};
+const counts = (o, names) => Object.entries(o || {}).filter(([, n]) => n > 0).map(([k, n]) => `${names[k] || k} ${n}`).join(' · ');
+const smellFrom = (src) => { const [k, v] = String(src || '').split(':'); return {weather: '外面', fire: '壁炉', mouth: '嘴里', room: '屋里', food: v || '厨房', person: v === 'sister' ? '姐姐身上' : v === 'fish' ? '妹妹身上' : '身上'}[k] || ''; };
+const smellStrong = (f) => (f >= 4 ? '浓' : f >= 1.5 ? '明显' : '淡');
+const sysOf = (d, id) => ((d.now || {}).systems || {})[id] || null;
+const mseries = (d) => (d.minute || {}).series || {};
+const hhmm = (ms) => (ms ? fmtTime(ms) : '—');
+// 每个器官：[取哪块数据, 怎么画]；画法收到 (这块数据, 汇总, 这个人已拉到的全部块)，返回节点数组，返回 null = 这个器官还没开始记
+const DETAIL = {
+  brain: [null, (d, s) => { const o = (s && s.organs && s.organs.brain) || {}; return [dl(o.ok && o.note ? o.note : '大脑的内容在「大脑」页，点右上的链接进去看。', o.ok && o.note ? '' : 'dim')]; }],
+  forehead: ['vitals', (d) => { const e = d.energy || {}; if (e.energy == null) return null; return [mbar('精力', e.energy, {fmt: (v) => num(v, 2), color: e.energy < 0.25 ? 'var(--bad)' : 'var(--ok)'}), e.tired ? dl('精力偏低，累着') : null, dfelt((d.felt || {}).energy), dspark((d.recent || {}).energy, {min: 0, max: 1, color: 'var(--ok)'})]; }],
+  mood: ['body', (d) => {
+    const m = d.mood || {}; if (!m.ok) return null; const pts = (m.curve || []).map((p) => p.mood);
+    return [h('div', {class: 'dbig'}, h('b', {text: String(m.score)}), h('span', {text: m.word || ''}), m.base != null ? h('span', {class: 'dim small', text: `平常 ${m.base}`}) : null),
+      m.reason ? dfelt('为什么：' + cut(m.reason, 120)) : dl('现在没有写下原因', 'dim small'),
+      h('div', {class: 'two'}, (m.dims || []).map((x) => mbar(x.name, x.value, {max: 10, fmt: (v) => num(v, 1)}))),
+      dspark(pts, {min: 0, max: 100}),
+      ...(m.recent || []).slice(0, 3).map((r) => dl(`${hhmm(r.at)}　${r.mood}（${r.delta > 0 ? '+' : ''}${r.delta}）${r.reason ? '　' + cut(r.reason, 40) : ''}`, 'dim small'))];
+  }, 'wide'],
+  hormone: ['body', (d, s, all) => {
+    const hm = d.hormones || {}; if (!hm.ok) return null;
+    const keys = (hm.keys || []).filter((k) => (hm.now || {})[k.key] != null);
+    const cz = all.causes && usable(all.causes) ? all.causes : null;
+    const vars = cz ? (cz.vars || []).slice(0, 4) : [];
+    return [dfelt(hm.felt ? '她现在的感受：' + cut(hm.felt, 100) : ''),
+      h('div', {class: 'two'}, keys.map((k) => mbar(k.name, hm.now[k.key], {fmt: (v) => num(v, 2)}))),
+      vars.length ? dl('偏离平常最多的几项和原因：', 'dim small') : (cz ? dl('各项都在基线附近，没有要说的原因', 'dim small') : null),
+      ...vars.map((v) => dl(`${v.label} ${num(v.level, 2)}（基线 ${num(v.base, 2)}）${(v.causes || [])[0] ? '：' + cut(v.causes[0].text, 50) : ''}`, 'small')),
+      dl(hm.enabled ? '在用：想找人、犯困、自然醒都按它' : '激素关着', 'dim small')];
+  }, 'wide'],
+  nerves: ['nerves', (d) => {
+    const top = (d.top || []).slice(0, 4); if (!top.length && !(d.mods || []).length) return null;
+    const p = (d.pulses || [])[0];
+    return [...top.map((t) => mbar(t.name, t.a, {fmt: (v) => num(v, 2)})), dl(`学来的强连线 ${(d.learned || []).length} 条`, 'dim small'), p ? dl(`最近一次脉冲：${p.fromName} → ${p.toName}（${p.sign < 0 ? '抑制' : '兴奋'}）`, 'dim small') : null];
+  }],
+  ear: ['ear', (d) => {
+    const it = (d.list || [])[0]; if (!it) return null; const n = it.numbers || {}; const said = ((it.said || {}).list || [])[0];
+    return [dl(`共听过 ${d.total} 首，最近一首《${it.title || '—'}》`), dl(`${hhmm(it.at)}${it.sourceLabel ? ' · ' + it.sourceLabel : ''}${n.surprise ? ` · 意外度 ${n.surprise.mean}` : ''}${n.tension ? ` · 紧张度 ${n.tension.mean}` : ''}`, 'dim small'), said ? dfelt('她说：' + cut(said.text, 60)) : null];
+  }],
+  sleep: ['sleep', (d) => {
+    const st = d.stages || {}; const n = st.now || {}; const nt = st.night; const ln = st.lastNight; const dreams = ((d.dreams || {}).list || []).slice(0, 3);
+    if (!st.now && !nt && !ln && !dreams.length) return null;
+    const tot = (t) => `N1 ${int0(t.N1)} · N2 ${int0(t.N2)} · 深睡 ${int0(t.N3)} · REM ${int0(t.REM)} · 醒 ${int0(t.W)} 分钟`;
+    return [n.asleep ? h('div', {}, h('span', {class: 'badge sleep', text: '睡着'}), ` ${SLEEP_ST[n.stage] || n.label || '—'}，入睡后 ${int0(n.tMin)} 分钟（第 ${n.cycle == null ? '—' : n.cycle + 1} 个周期）`) : h('div', {}, h('span', {class: 'badge ok', text: '醒着'})),
+      nt ? dl(`今晚 ${nt.onsetBj || '—'} 入睡，已睡 ${num((nt.elapsedMin || 0) / 60, 1)} 小时：${tot(nt.totals || {})}`, 'small') : null,
+      n.melatonin != null ? mbar('褪黑素', n.melatonin, {fmt: (v) => num(v, 2), color: 'var(--sleepc)'}) : null, n.pressure != null ? mbar('睡眠压力', n.pressure, {fmt: (v) => num(v, 2), color: 'var(--warn)'}) : null,
+      ln ? dl(`上一晚 ${ln.onsetBj || '—'} → ${ln.endBj || '—'}，睡了 ${num((ln.sleptMin || 0) / 60, 1)} 小时，${ln.cycles || 0} 个周期：${tot(ln.totals || {})}`, 'small') : dl('还没有睡完一觉的记录（只存最近一晚的时间线）', 'dim small'),
+      st.stats && st.stats.nights ? dl(`统计共 ${st.stats.nights} 晚`, 'dim small') : null,
+      (st.nights || []).length ? h('div', {class: 'dim small'}, [dl(`最近 ${st.nights.length} 晚`, 'small'), ...st.nights.map((x) => dl(`${x.onsetBj || '—'} → ${x.endBj || '—'}，${num((x.sleptMin || 0) / 60, 1)} 小时：${tot(x.totals || {})}`, 'dim small'))]) : null,
+      ...dreams.map((x) => dl(`梦 ${x.atText || ''}：基调${x.toneText || '—'}${(x.emotions || []).length ? '，' + x.emotions.slice(0, 3).map((e) => e.label).join('、') : ''}${(x.elements || []).length ? '；' + x.elements.slice(0, 4).map((e) => e.word).join('、') : ''}`, 'small')),
+      dreams.length ? null : dl('最近没有记到梦', 'dim small')];
+  }, 'wide'],
+  wave: ['vitals', (d) => { const w = d.wave || {}; if (!w.label) return null; return [dl(`${w.label}${w.stageMin != null ? `　这个状态 ${int0(w.stageMin)} 分钟` : ''}`), ...BANDS.map(([k, nm]) => mbar(nm, (w.bands || {})[k], {color: k === w.stage ? 'var(--accent)' : 'var(--muted)'})), dfelt((d.felt || {}).wave)]; }],
+  heart: ['vitals', (d) => { const t = d.heart || {}; if (t.bpm == null) return null; return [h('div', {class: 'dbig'}, h('b', {text: String(t.bpm)}), h('span', {class: 'dim', text: '次/分'}), d.asleep ? h('span', {class: 'badge sleep', text: '睡着'}) : null), dl(`紧绷 ${pc(t.arousal)} · 心率变异 ${t.hrvMs == null ? '—' : t.hrvMs + ' 毫秒'} · 慢性紧张 ${pc(t.chronic)}`, 'dim small'), dfelt((d.felt || {}).heart), dspark((d.recent || {}).bpm, {color: 'var(--bad)'})]; }],
+  adrenal: ['vitals', (d) => { const l = d.load || {}; if (l.load == null) return null; return [mbar('长期负荷', l.load, {fmt: (v) => num(v, 2), color: l.load > 0.7 ? 'var(--bad)' : l.load > 0.45 ? 'var(--warn)' : 'var(--accent)'}), dl(`模拟血压 ${l.bp ? l.bp.sys + '/' + l.bp.dia : '—'} · 趋势${TREND_CN[(l.trend || {}).label] || '—'}`, 'dim small'), dfelt((d.felt || {}).load)]; }],
+  bonds: ['bonds', (d) => {
+    const ps = (d.people || []).slice(0, 3); if (!ps.length) return null;
+    return [dl(`最亲的 ${ps.length} 位（共 ${d.totalPeople == null ? '—' : d.totalPeople} 位）`, 'dim small'), ...ps.map((p) => mbar(p.name, p.closeness)), (d.groups || [])[0] ? dl(`群气氛：${d.groups[0].name} ${d.groups[0].label || '—'}`, 'dim small') : null];
+  }],
+  sick: ['vitals', (d) => { const k = d.sick || {}; if (k.discomfort == null) return null; return [mbar('不适', k.discomfort, {fmt: (v) => num(v, 2), color: k.discomfort > 0.5 ? 'var(--bad)' : k.discomfort > 0.2 ? 'var(--warn)' : 'var(--accent)'}), dl(`${PHASE_CN[k.phase] || k.phase || '—'}${(k.causes || []).length ? '　' + k.causes.map((x) => x.label).join('、') : '　没有病因'}`, 'dim small'), dfelt((d.felt || {}).sick)]; }],
+  practice: ['bonds', (d) => { const sk = (d.skills || []).slice(0, 3); if (!sk.length) return null; return sk.map((s) => mbar(s.label || s.skill, s.level)); }],
+  tongue: ['tongue', (d) => {
+    const r = (d.recent || [])[0]; if (!r) return null; const tk = Object.keys(TASTE).filter((k) => (r.taste || {})[k] >= 0.5).map((k) => `${TASTE[k]} ${num(r.taste[k], 1)}`).join(' · ');
+    return [dl(`最近一口：${r.what}（${hhmm(r.at)}）`), dfelt(cut(r.sentence, 60)), tk ? dl(tk, 'dim small') : null, dl(`网上查过 ${d.looked == null ? '—' : d.looked} 样`, 'dim small')];
+  }],
+  eyes: ['eyes', (d) => {
+    const t = d.today || {}; const b = d.body || {}; if (!d.last) return null; const sh = t.shadow; const rd = t.read || {};
+    return [dl(`今天看了 ${t.looks} 回 · 看清 ${pc(t.clearRate)}`), dl(counts(t.byKind, LOOK_CN) || '—', 'dim small'),
+      t.unclear ? dl('没看清：' + counts(t.blurred, WHY_CN), 'dim small') : null,
+      rd.tried ? dl(`认字 ${rd.tried} 张，认出 ${rd.gotText} 张${counts(rd.matched, MATCH_CN) ? '（' + counts(rd.matched, MATCH_CN) + '）' : ''}`, 'dim small') : null,
+      dl(`平均 ${t.avgMs == null ? '—' : num(t.avgMs / 1000, 1) + ' 秒'}${t.slow ? ` · ${t.slow} 回超过 5 秒` : ''}${sh ? ` · 新眼睛 ${sh.newTokens} / 老路 ${sh.oldTokens} token` : ''}`, 'dim small'),
+      b.closed ? dl('睡着了，闭着眼', 'dim small') : mbar('眼睛花', b.blur, {color: b.blur > 0.3 ? 'var(--warn)' : 'var(--accent)'}), (b.why || []).length ? dl('因为' + b.why.join('、'), 'dim small') : null];
+  }],
+  larynx: ['larynx', (d) => {
+    const t = d.today || {}; const b = d.body || {}; const lim = d.limit || {}; if (!d.last) return null;
+    return [dl(`今天说了 ${t.said} 句 · ${num(t.seconds, 0)} 秒`),
+      lim.perHour ? dl(`这一小时还能说 ${lim.remainingHour} / ${lim.perHour} 句${lim.scope === 'session' ? '（按会话，取最紧的）' : ''}${lim.perMinute ? ` · 这一分钟还能说 ${lim.remainingMinute}` : ''}`, 'small') : null,
+      dl(counts(t.bySource, SRC_CN) || '—', 'dim small'),
+      t.verified ? dl(`回读查到落地 ${t.verified.ok} / ${t.verified.checked}`, 'dim small') : null,
+      counts(t.blocked, BLOCK_CN) ? dl('被挡：' + counts(t.blocked, BLOCK_CN), 'dim small') : null, t.failed ? dl(`没发成 ${t.failed} 句`, 'dim small') : null,
+      t.avgWaitMs != null ? dl(`合成平均等 ${num(t.avgWaitMs / 1000, 1)} 秒，最久 ${num(t.maxWaitMs / 1000, 1)} 秒${t.coldStarts ? ` · 冷启动 ${t.coldStarts} 回` : ''}`, 'dim small') : null,
+      mbar('嗓子累', b.tired, {color: 'var(--warn)'}), mbar('嗓子哑', b.hoarse, {color: b.hoarse > 0.3 ? 'var(--bad)' : 'var(--accent)'}), (b.why || []).length ? dl('因为' + b.why.join('、'), 'dim small') : null];
+  }],
+  nose: ['nose', (d) => {
+    const n = d.now; if (!n) return null; const sm = n.smells || [];
+    const felt = sm.filter((x) => x.felt >= 0.3).slice(0, 4); const dull = sm.filter((x) => x.felt < 0.3).slice(0, 3);
+    return [dl(`${n.asleep ? '睡着 · ' : ''}${n.outdoors ? '在外面' : '在屋里'} · ${hhmm(n.at)}`, 'dim small'),
+      ...(felt.length ? felt.map((x) => dl(`${x.odor}（${smellStrong(x.felt)}）　${(x.from || []).map(smellFrom).filter(Boolean).join('、')}`)) : [dl('这会儿没闻到什么')]),
+      dull.length ? dl('闻久了淡了：' + dull.map((x) => x.odor).join('、'), 'dim small') : null,
+      d.today ? dl(`今天闻到过 ${d.today.kinds} 种味道`, 'dim small') : null];
+  }],
+  // 2026-11-06 海马体：/api/daughters/hippocampus（记忆服务 /hippocampus/status；服务没回应时是上次存下的样子，标出来）
+  hippocampus: ['hippocampus', (d) => {
+    if (!d || d.ok === false || d.from === 'files') return d && d.service && !d.service.up ? [dl('记忆服务没开，她这会儿想不起事', 'small'), dl(d.service.reason || '', 'dim small')] : null;
+    const e = d.encode || {}; const r = d.recall || {}; const c = d.consolidate || {}; const s = d.store || {}; const u = r.used; const ls = c.lastSleep;
+    const ex = (e.experiences || {}).today || {}; const fixed = (s.compare || {}).fixed || {}; const cmp = fixed.n ? fixed : (s.compare || {}).recent || {}; const use = (s.compare || {}).usage || {}; const db = s.db || {};
+    return [d.from !== 'service' ? dl('记忆服务没开，她这会儿想不起事（下面是上次存下的样子）', 'small') : null,
+      dl(`今天记了 瞬间 ${int0((e.moments || {}).today)} · 经历 新 ${int0(ex.add)} / 改 ${int0(ex.update)} / 并 ${int0(ex.merge)}`),
+      dl(`想起：递过去 ${int0((r.offered || {}).calls)} 回（${int0((r.offered || {}).picks)} 段）· 自己搜 ${int0((r.self || {}).calls)} 回`, 'small'),
+      u ? dl(`递过去的她用上 ${int0(u.used)} / ${int0(u.judged)} 段${u.waiting ? ` · ${u.waiting} 段还没判` : ''}`, 'dim small') : null,
+      ls ? dl(`最近一觉（${ls.sleepId}）加固 ${int0(ls.reinforced)} · 温习 ${int0(ls.reviewed)} · 可合并 ${int0(ls.mergeGroups)} 组 · 该淡化 ${int0(ls.fade)} · 梦 ${int0(ls.dreams)}`, 'dim small') : null,
+      c.strength ? mbar('平均记得牢', c.strength.avg) : null,
+      db.exists ? dl(`库 ${num((db.bytes || 0) / 1048576, 0)} MB${db.memories ? `（她的记忆 ${db.memories.active} 条）` : ''} · 本子 ${int0((s.notebooks || {}).files)} 本 ${num(((s.notebooks || {}).bytes || 0) / 1024, 0)} KB`, 'dim small') : null,
+      cmp.n ? dl(`双轨（${fixed.n ? '修过之后' : '两天'} ${cmp.n} 次）：第一条对上 ${pc(cmp.top1Same)} · 递过去的重合 ${pc(cmp.recallOverlap)}`, 'dim small') : null,
+      use.differ ? dl(`两边不一样 ${use.differ} 回，她用上：老的 ${int0(use.old.used)} 段 · 新的 ${int0(use.new.used)} 段`, 'dim small') : null];
+  }],
+  voice: ['voice', (d) => { const r = (d.list || [])[0]; if (!r) return null; return [dl(`${hhmm(r.at)}${r.seconds ? ` · ${r.seconds} 秒` : ''}${r.color ? ' · ' + r.color.replace(/（机器量的，不一定准）$/, '') : ''}`), dl('她看到的：' + cut(r.line, 50), 'dim small'), r.error ? dl('没听成：' + cut(r.error, 40), 'dim small') : ((r.facts || [])[0] ? dl(cut(r.facts[0], 60), 'dim small') : null)]; }],
+  endocrine: ['core', (d) => { const e = sysOf(d, 'endocrine'); if (!e) return null; const p = e.pineal || {}; return [dl(`松果体的困 ${pc(p.sleepy)} · 睡眠压力 ${pc(p.sleepPressure)}`), dl(`垂体：促肾上腺 ${pc((e.pituitary || {}).acth)} · 抗利尿 ${pc((e.pituitary || {}).adh)}`, 'dim small'), dspark(mseries(d).sleepy, {min: 0, max: 1, color: 'var(--sleepc)'})]; }],
+  respiration: ['core', (d) => { const e = sysOf(d, 'respiration'); if (!e) return null; return [dl(`呼吸 ${num(e.rate, 1)} 次/分 · 血氧 ${num(e.spo2, 1)}%`), dl(`一口气 ${pc(e.air)}${e.breathless ? '（喘）' : ''} · 今天叹气 ${int0(e.sighsToday)} 次`, 'dim small'), dspark(mseries(d).resp)]; }],
+  circulation: ['core', (d) => { const e = sysOf(d, 'circulation'); if (!e) return null; return [dl(`血压 ${int0(e.sys)}/${int0(e.dia)} · 体温 ${num(e.core, 2)}°C`), dl(`手 ${num(e.hand, 1)}°C · 脚 ${num(e.foot, 1)}°C${e.shiver > 0.05 ? ' · 发抖' : ''}${e.sweat > 0.1 ? ' · 出汗' : ''}`, 'dim small'), dspark(mseries(d).hr, {color: 'var(--bad)'})]; }],
+  skin: ['core', (d) => { const e = sysOf(d, 'skin'); if (!e) return null; return [dl(`被碰的暖 ${pc(e.warmTouch)} · 盖着 ${pc(e.covered)} · 今天被碰 ${int0(e.touchedToday)} 次`), mbar('冷', e.cold), mbar('热', e.hot, {color: 'var(--warn)'})]; }],
+  digestion: ['core', (d) => { const e = sysOf(d, 'digestion'); if (!e) return null; return [dl(`胃里 ${int0(e.stomachMl)} 毫升 · 饿 ${pc(e.hunger)} · 近一天 ${int0(e.kcalDay)} 千卡`), dl(`血糖 ${num((d.now || {}).glucose, 1)} mmol/L`, 'dim small'), dspark(mseries(d).glucose, {min: 3, max: 9, color: 'var(--ok)'})]; }],
+  urinary: ['core', (d) => { const e = sysOf(d, 'urinary'); if (!e) return null; return [dl(`缺水 ${int0(e.deficitMl)} 毫升 · 渴 ${pc(e.thirst)}`), dl(`膀胱 ${int0(e.bladderMl)} 毫升（想去 ${pc(e.urge)}）· 今天 ${int0(e.peeToday)} 次`, 'dim small'), dspark(mseries(d).bladder, {min: 0, max: 450, color: 'var(--warn)'})]; }],
+  immune: ['core', (d) => { const e = sysOf(d, 'immune'); if (!e) return null; return [dl(`${e.phase || '—'} · 感冒 ${pc(e.infection)} · 发炎 ${pc(e.inflammation)}${e.fever > 0.05 ? ` · 发烧 +${num(e.fever, 1)}°C` : ''}`), mbar('底子', e.reserve, {color: e.reserve < 0.7 ? 'var(--warn)' : 'var(--ok)'})]; }],
+  reproductive: ['core', (d) => { const e = sysOf(d, 'reproductive'); if (!e) return null; return [dl(`第 ${int0(e.day)} / ${int0(e.len)} 天 · ${e.phaseName || '—'}`), mbar('雌激素', e.estrogen, {color: 'var(--sis)'}), mbar('孕激素', e.progesterone, {color: 'var(--sleepc)'}), dl(`疼 ${pc(e.cramps)} · 经前不适 ${pc(e.pms)}`, 'dim small')]; }],
+  musculo: ['core', (d) => { const e = sysOf(d, 'musculo'); if (!e) return null; return [dl(`今天上下楼 ${int0(e.floorsToday)} 层 · 坐着 ${int0(e.sittingMin)} 分钟`), mbar('累', e.fatigue), mbar('酸', e.soreness, {color: 'var(--warn)'}), mbar('僵', e.stiff, {color: 'var(--muted)'})]; }],
+  core: ['core', (d) => {
+    const n = d.now || {}; if (!d.now) return null; const sl = n.sleep || {};
+    return [dl(`${sl.asleep ? '睡着' : '醒着'} · 血糖 ${num(n.glucose, 1)} · 体温 ${num((n.temp || {}).core, 2)}°C · 心率 ${int0(n.hr)}`), dl(`血压 ${int0((n.bp || {}).sys)}/${int0((n.bp || {}).dia)} · 呼吸 ${num((n.resp || {}).rate, 1)} · 缺水 ${int0((n.water || {}).deficit)} 毫升`, 'dim small'), dl(`睡眠债 ${num(sl.debtH, 1)} 小时 · 作息 ${num(sl.habitSleep, 1)} 点睡 ${num(sl.habitWake, 1)} 点起`, 'dim small'), ...coreExtras(d)];
+  }]
+};
+// 2026-11-10 体重、伤口、用药（跟 daughters.html 的卡同样的字段）
+function coreExtras(d) {
+  const ma = sysOf(d, 'mass'), wo = sysOf(d, 'wounds'), ca = sysOf(d, 'care'), kg = (v) => `${Number(v) >= 0 ? '+' : ''}${num(v, 2)} 公斤`, out = [];
+
+  if (ma) out.push(dl(`体重：比平常 ${kg(ma.deltaKg)} · 称出来 ${kg(ma.scaleDeltaKg)} · 这周走势 ${kg(ma.trendKg)}`));
+  if (wo) out.push(dl((wo.list || []).length ? `伤口：${int0(wo.open)} 处 · 疼 ${pc(wo.pain)} · ${wo.list.map((x) => `${x.site}${x.what}：${x.stage}`).join('；')}` : '伤口：现在没有'));
+  if (ca) out.push(dl(`用的：止痛 ${pc(ca.analgesic)} · 退烧 ${pc(ca.antipyretic)} · 肠胃药 ${pc(ca.gutMed)} · 暖水袋 ${pc(ca.hotpack)} · 护肤 ${pc(ca.lotion)}`, 'dim small'));
+
+  return out;
+}
+const DET_KINDS = ['vitals', 'body', 'causes', 'core', 'nerves', 'bonds', 'sleep', 'ear', 'tongue', 'voice', 'eyes', 'larynx', 'nose', 'hippocampus'];
+const DET = {fish: {}, sister: {}}; const detBusy = {};
+const TONE_VAR = {ok: 'var(--accent)', warm: 'var(--warm)', warn: 'var(--warn)', hot: 'var(--bad)', sleep: 'var(--sleepc)'};
+const detOn = () => !$('#people').classList.contains('det-off');
+const usable = (r) => !!r && r.ok !== false;
+function paintDetails(who) {
+  const u = UI[who]; const d = DET[who];
+  for (const o of ORGANS_ALL) {
+    const spec = DETAIL[o.key]; const body = clear(u.cards[o.key].body); u.cards[o.key].el.classList.toggle('wide', !!(spec && spec[2] === 'wide'));
+    if (!spec) { body.append(dl('点右上的链接看完整内容', 'dim small')); continue; }
+    const [kind, fn] = spec; const r = kind ? d[kind] : null;
+    if (kind && r === undefined) { body.append(dl('读取中…', 'dim small')); continue; }
+    if (kind && !usable(r)) { const why = (r && r.reason) || ''; body.append(h('div', {class: 'dim small', text: why.startsWith('暂时读不到') ? why : '还没开始记', title: why})); continue; }
+    let nodes = null;
+    try { nodes = fn(r, u.data, d); } catch { nodes = null; }
+    const list = (nodes || []).filter(Boolean);
+    if (!list.length) body.append(h('div', {class: 'dim small', text: '还没开始记'}));
+    else body.append(...list);
+  }
+}
+async function refreshDetails(who) {
+  if (detBusy[who] || !detOn()) return;
+  detBusy[who] = true;
+  try {
+    for (let i = 0; i < DET_KINDS.length; i += 3) { // 分批：每批最多 3 个接口
+      await Promise.all(DET_KINDS.slice(i, i + 3).map(async (k) => { DET[who][k] = await api(`/api/daughters/${k}?who=${who}`); }));
+      paintDetails(who);
+    }
+  } finally { detBusy[who] = false; }
+}
+const visWhos = () => { const m = (document.body.className.match(/mode-(\w+)/) || [])[1] || 'both'; return m === 'both' ? WHO : [m]; };
+const refreshVisibleDetails = () => { for (const who of visWhos()) refreshDetails(who); };
+function setDetails(on, persist = true) {
+  $('#people').classList.toggle('det-off', !on);
+  $('#detBtn').textContent = on ? '收起详情' : '展开详情';
+  $('#detBtn').setAttribute('aria-pressed', String(on));
+  if (persist) store.set('body-details', on ? '1' : '0');
+  if (on) refreshVisibleDetails();
+}
+
+// ───────────────────────── 顶栏 ─────────────────────────
+function setMode(m, persist = true) {
+  document.body.className = 'mode-' + m;
+  if (persist) store.set('body-mode', m);
+  for (const bt of document.querySelectorAll('#modeSeg button')) bt.setAttribute('aria-pressed', String(bt.dataset.m === m));
+  if (m === 'fish' || m === 'sister') setTocWho(m); // 只看一位时，目录跟着那一位
+}
+for (const bt of document.querySelectorAll('#modeSeg button')) bt.addEventListener('click', () => { setMode(bt.dataset.m); refreshVisibleDetails(); });
+(function(){
+  const qw = new URLSearchParams(location.search).get('who');
+  const saved = store.get('body-mode');
+  const fromLink = qw === 'fish' || qw === 'sister'; // 从别的页「返回人体」带 ?who= 回来：只看那一位，不改老大平时存下的「看谁」
+  setMode(fromLink ? qw : (['fish', 'sister', 'both'].includes(saved) ? saved : 'both'), !fromLink);
+})();
+function applyTheme(t) { if (t) document.documentElement.setAttribute('data-theme', t); else document.documentElement.removeAttribute('data-theme'); }
+(function(){ const saved = store.get('qq-console-theme'); applyTheme(saved === 'dark' || saved === 'light' ? saved : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')); })();
+$('#themeBtn').addEventListener('click', () => { const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; applyTheme(t); store.set('qq-console-theme', t); });
+setInterval(() => { $('#clockNote').textContent = `北京时间 ${fmtTimeS(Date.now())}`; }, 1000);
+
+// ───────────────────────── 开跑 ─────────────────────────
+async function start() {
+  for (const who of WHO) loadSilhouette(who);
+  await refreshMeta();
+  await Promise.all(WHO.map(refreshWho));
+  setDetails(store.get('body-details') !== '0', false);
+  $('#detBtn').addEventListener('click', () => setDetails(!detOn()));
+  const jump = /^#card-(fish|sister)-(\w+)$/.exec(location.hash); // 打开时带着 #card-… 就滚过去
+  if (jump) goCard(jump[1], jump[2]);
+  setInterval(() => { if (!document.hidden) { for (const who of WHO) refreshWho(who); refreshVisibleDetails(); } }, 30000);
+  setInterval(() => { if (!document.hidden) refreshMeta(); }, 300000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { for (const who of WHO) refreshWho(who); refreshVisibleDetails(); } });
+}
+start();
+</script>
+<script data-site-nav>
+// 控制台共用顶栏（2026-11-05，老大：各页顶栏不统一，有的全、有的缺东西）。
+//
+// 这一份是唯一的源头，样式在 public/theme-dark.css 的「共用顶栏」一节。
+// 不用外链脚本：桥接的令牌闸门要请求头，脚本请求带不了。改完跑 node scripts/sync-theme.mjs，脚本会把它原样抄进每个页面 body 末尾那段带 data-site-nav 标记的 script 里。
+//
+// 用法（新页面，比如 3D 家要接）：
+//   1. 把页面加进 scripts/sync-theme.mjs 的 THEME_PAGES，跑一遍脚本（主题和顶栏一起套上）；
+//   2. 页面自己的顶栏容器加 data-site-bar 属性（没有就找 .bar / header.topbar，再没有就在 body 最前面新建一条）；
+//   3. 页面特有的东西（看谁、按类型、收起详情……）照旧放在那个容器里，顶栏会把它们排在第二行（页内工具区）；
+//      想让它们自己再单独占一行，就把它们包进 <div data-site-tools>。
+//   4. 新页面要进全站入口，就在下面 PAGES 里按顺序加一行。
+// 它做的事：顶栏第一行放站名和全站入口（同一套、同一个顺序，当前页高亮），最右是北京时间；
+//   顶栏里原来那些指向全站页面的链接、页面标题、原来的时钟收起来（加 class，不删：页面脚本还在用它们的 id）。
+// 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
+(function () {
+  'use strict';
+  const SITE = '她们俩';
+  // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
+  let path = '', view = '', hash = '';
+  const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
+  where();
+  /** 全站入口，按这个顺序；match 认出当前页（同一页里有两个入口时，更具体的那个高亮） */
+  const PAGES = [
+    { label: '控制台', href: '/', match: () => path === '/' || path === '/console.html' },
+    { label: '人体', href: '/body.html', match: () => path === '/body.html' || path === '/organ.html' }, // 器官详情页算人体页底下的
+    { label: '全部区块', href: '/daughters.html', match: () => path === '/daughters.html' && view !== 'clinic' },
+    { label: '看病', href: '/daughters.html?view=clinic', match: () => path === '/daughters.html' && view === 'clinic' },
+    { label: '大脑', href: '/brain.html' },
+    { label: '3D 大脑', href: '/brain3d/index.html' },
+    { label: '灵魂', href: '/soul.html' },
+    { label: '开会', href: '/meeting.html' },
+    { label: '家', href: '/home.html', match: () => path === '/home.html' && hash !== '#wardrobeCard' },
+    { label: '衣柜', href: '/home.html#wardrobeCard', match: () => path === '/home.html' && hash === '#wardrobeCard' },
+    { label: '3D 家', href: '/home3d.html' },
+    { label: '图书馆', href: '/library.html' },
+    { label: '棋', href: '/chess.html' },
+    // 2026-12-01 老大：「在我们自家的控制网页里面增加候潮的按钮直接打开候潮」——服务器上的候潮家长页，新标签页打开（登录一次，令牌记在那边的浏览器里）
+    { label: '候潮', href: 'https://houchao.example.com/', external: true, match: () => false },
+  ];
+  const SITE_PATHS = new Set(['/', '/console.html', ...PAGES.filter((p) => !p.external).map((p) => new URL(p.href, location.origin).pathname), '/brain3d/']);
+  const isCurrent = (p) => (p.match ? p.match() : new URL(p.href, location.origin).pathname === path);
+
+  function el(tag, props, kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else e.setAttribute(k, v); }
+    for (const k of kids || []) e.append(k);
+    return e;
+  }
+  const isSiteLink = (a) => {
+    if (!a.getAttribute('href') || a.closest('#siteNav')) return false;
+    try { const u = new URL(a.href, location.href); return u.origin === location.origin && SITE_PATHS.has(u.pathname) && !u.hash.startsWith('#row-'); } catch { return false; }
+  };
+  const hide = (e) => e.classList.add('site-dup');
+
+  function mount() {
+    if (document.getElementById('siteNav')) return;
+    let host = document.querySelector('[data-site-bar]') || document.querySelector('body > .bar, #app > .bar, header.bar, .bar, header.topbar');
+    if (!host) { host = el('div', { class: 'bar', 'data-site-bar': '' }); document.body.prepend(host); }
+    host.classList.add('site-bar-host');
+
+    const links = PAGES.map((p) => el('a', { href: p.href, text: p.label, ...(p.external ? { target: '_blank', rel: 'noopener', title: '候潮（在服务器上，新标签页打开）' } : {}), ...(isCurrent(p) ? { 'aria-current': 'page' } : {}) }));
+    const nav = el('nav', { id: 'siteNav', 'aria-label': '全站页面' }, [el('span', { class: 'site-name', text: SITE }), el('span', { class: 'site-links' }, links)]);
+    host.prepend(nav);
+    nav.after(el('span', { class: 'site-gap', 'aria-hidden': 'true' }));
+    const clock = el('span', { id: 'siteClock', title: '北京时间' });
+    host.append(clock);
+
+    // 顶栏里原来的全站链接、页面标题、时钟、弹簧收起来；整组都是全站链接的那个容器也收起来
+    for (const a of host.querySelectorAll('a')) if (isSiteLink(a)) hide(a);
+    for (const box of host.querySelectorAll('nav, .seg')) {
+      if (box.id === 'siteNav' || box.closest('#siteNav')) continue;
+      const kids = [...box.children];
+      if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
+    }
+    for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
+    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
+    for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
+
+    // 2026-11-06：本机钟快约 3 小时，北京时间要扣掉桥接量的偏差（/api/daughters/meta 的 skewMs）。
+    // 请求头用页面自己的 tokenHeaders()（顶栏不碰令牌）；页面没有或读不到就按本机钟。
+    let skew = 0;
+    const loadSkew = async () => {
+      try {
+        let headers = {}; try { if (typeof tokenHeaders === 'function') headers = tokenHeaders() || {}; } catch { /* 页面没给 */ }
+        const r = await fetch('/api/daughters/meta', { headers });
+        const j = r.ok ? await r.json() : null;
+        if (j && Number.isFinite(Number(j.skewMs))) skew = Number(j.skewMs);
+      } catch { /* 读不到就按本机钟 */ }
+    };
+    const fmt = () => { const d = new Date(Date.now() - skew + 8 * 3600e3); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+    const tick = () => { clock.textContent = `北京时间 ${fmt()}`; };
+    tick(); setInterval(tick, 1000);
+    loadSkew(); setInterval(loadSkew, 10 * 60e3);
+    // 顶栏多高（会折行）：给固定定位的页面用，var(--site-bar-h)
+    const setH = () => document.documentElement.style.setProperty('--site-bar-h', `${Math.ceil(host.getBoundingClientRect().height)}px`);
+    setH(); if (globalThis.ResizeObserver) new ResizeObserver(setH).observe(host);
+    addEventListener('hashchange', () => { where(); PAGES.forEach((p, i) => { if (isCurrent(p)) links[i].setAttribute('aria-current', 'page'); else links[i].removeAttribute('aria-current'); }); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+})();
+</script>
+</body>
+</html>

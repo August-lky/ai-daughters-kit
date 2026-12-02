@@ -233,7 +233,7 @@ const tree = (dir) => {
   assert.match(sis, /import \{ novelWakeLine \} from '\.\.\/src\/novel-tools\.js';/);
   assert.match(sis, /novelWakeLine\(\{ root: BOOKS_ROOT \}\)/);
   assert.match(sis, /6 \* 3600e3\)\) \{ novelLine = nl; st\.novelHint/, '同一句 6 小时内不重复带');
-  assert.match(sis, /moodLine \+ sleepyLine \+ growLines \+ novelLine \+ feeds\.text/, '姐姐的唤醒里带上了（10-29 中间多了困意和成长循环两段）');
+  assert.match(sis, /moodLine \+ sleepyLine \+ growLines \+ (?:\w+ \+ )*novelLine \+ (?:\w+ \+ )*feeds\.text/, '姐姐的唤醒里带上了（10-29 中间多了困意和成长循环两段）');
   ok('唤醒里的书进度：48 小时内动过才提，只一句（写到第几节、共几句、谁写的最后一句、用 novel_open 打开），不带正文；两本时提最近的并说另一本；小鲸鱼（bridge.js freshOnly）和姐姐（sister.mjs 6 小时去重）都接上了');
 }
 

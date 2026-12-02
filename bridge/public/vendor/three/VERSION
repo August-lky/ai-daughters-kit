@@ -1,0 +1,6 @@
+0.170.0
+来源：npm 包 three@0.170.0（npm pack，2026-11-05）
+文件：build/three.module.min.js；examples/jsm/controls/OrbitControls.js → addons/controls/；examples/jsm/utils/BufferGeometryUtils.js → addons/utils/
+许可：MIT，见同目录 LICENSE
+用的页：3D 家（public/home3d/），3D 大脑共用这一份
+2026-11-05 3D 大脑补的（同一个 three@0.170.0 包，跟上面那份逐字节一致）：examples/jsm/postprocessing/{EffectComposer,RenderPass,UnrealBloomPass,OutputPass,ShaderPass,MaskPass,Pass}.js → addons/postprocessing/；examples/jsm/shaders/{CopyShader,LuminosityHighPassShader,OutputShader}.js → addons/shaders/（泛光用，手机上不开）

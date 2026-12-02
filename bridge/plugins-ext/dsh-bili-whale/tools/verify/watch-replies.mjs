@@ -6,6 +6,7 @@
 // 退出输出：
 //   REPLY_HIT uid=.. uname=.. rpid=.. parent=.. text=..
 //   REPLY_TIMEOUT
+import { bjFormat, bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 const argv = process.argv.slice(2)
 const args = new Map()
 for (let i = 0; i < argv.length; i += 1) {
@@ -24,7 +25,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 // ⚠️ 楼中楼一页只给 20 条：只读第 1 页会**静默漏报**（超过 20 条时新回复看不见）→ 翻页取全（2026-10-18 修）
 const BASE = `https://api.bilibili.com/x/v2/reply/reply?type=1&oid=${AID}&root=${ROOT}&ps=20`
 const MAX_PAGES = 10
-const stamp = () => new Date().toLocaleTimeString('zh-CN')
+const stamp = () => bjFormat(Date.now(), 'HH:mm:ss')
 
 async function snapshot() {
   const all = []
@@ -58,7 +59,7 @@ while (Date.now() < deadline) {
     if (fresh.length) {
       console.log(`[${stamp()}] ★ 收到新回复（第 ${ticks} 次轮询）★`)
       for (const c of fresh) {
-        console.log(`REPLY_HIT uid=${c.member?.mid} uname=${c.member?.uname} rpid=${c.rpid} parent=${c.parent} time=${new Date(c.ctime * 1000).toLocaleString('zh-CN')} text=${c.content?.message}`)
+        console.log(`REPLY_HIT uid=${c.member?.mid} uname=${c.member?.uname} rpid=${c.rpid} parent=${c.parent} time=${bjServer(c.ctime)} text=${c.content?.message}`)
       }
       process.exit(0)
     }

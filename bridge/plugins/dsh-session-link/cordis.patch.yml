@@ -1,0 +1,6 @@
+# 会话互通（2026-10-31）。tokenFile 是桥接写的令牌文件，插件每次请求都重读（桥接换令牌不用重启 DSH）。
+- insert:
+    - id: session-link
+      name: dsh-session-link
+      config:
+        tokenFile: E:/qq-bridge/state/session-link-token

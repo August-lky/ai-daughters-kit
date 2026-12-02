@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D 大脑</title>
+<script data-token-headers>/* 共用顶栏取北京时间偏差用（2026-11-06）：跟别的页一样的请求头 */function tokenHeaders(){try{var t=localStorage.getItem('consoleToken');return t?{'x-console-token':t}:{};}catch(e){return {};}}</script>
+<!--
+  3D 大脑页（2026-11-05，方案：workspace/妈妈/3D家与灵魂系统-方案-2026-11-03.md「一之二」）。
+  数据：/api/brain/graph（记忆服务 brain/graph.py 的 /graph，只读代理）、/api/brain/graph/node（点开一个点）、/api/daughters/summary（心情和身体）。
+  皮层网格：/brain3d/cortex/*（控制台从 third_party/dafeiyu-3d-brain/cortex/ 取，不进公开仓库）。Three.js：/vendor/three/（跟 3D 家共用的那一份）。
+  令牌：桥接的闸门要令牌，ES 模块的 import 带不了请求头，所以这里运行时生成 importmap，把每个模块的地址映射到带 ?token= 的地址
+  （addon 之间的相对 import 解析出来是不带参数的完整地址，也在表里，一样能映射上）。取数据用 x-console-token 头。
+-->
+<style>
+:root{--bg:#010810;--panel:rgba(6,18,32,.78);--line:rgba(80,190,255,.22);--ink:#d7ecff;--dim:#8fb3cf;--accent:#46dfff;--gold:#ffb43c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:13px/1.5 system-ui,"Microsoft YaHei",sans-serif;overflow:hidden}
+#cortex{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.bar{position:fixed;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;background:linear-gradient(#010810ee,#01081000);z-index:3}
+.bar h1{font-size:15px;margin:0 6px 0 2px;font-weight:600;letter-spacing:.08em}
+.bar a,.bar button{color:var(--ink);background:rgba(10,30,50,.7);border:1px solid var(--line);border-radius:14px;padding:3px 10px;font:inherit;cursor:pointer;text-decoration:none}
+.bar button[aria-pressed="true"]{border-color:var(--accent);color:#fff;background:rgba(0,120,170,.45)}
+.seg{display:inline-flex;gap:4px}
+#fps{margin-left:auto;color:var(--dim);font-variant-numeric:tabular-nums}
+.panel{position:fixed;top:calc(var(--site-bar-h, 44px) + 8px);bottom:34px;width:270px;overflow:auto;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;z-index:2;backdrop-filter:blur(4px)}
+#left{left:10px}#right{right:10px}
+.panel h2{font-size:12px;letter-spacing:.12em;color:var(--accent);margin:12px 0 6px;font-weight:600}
+.panel h2:first-child{margin-top:0}
+.big{font-size:22px;font-weight:600;color:#fff;font-variant-numeric:tabular-nums}
+.row{display:flex;align-items:center;gap:6px;margin:2px 0}
+.row .sw{width:9px;height:9px;border-radius:50%;flex:none}
+.row .n{margin-left:auto;color:var(--dim);font-variant-numeric:tabular-nums}
+.bar-in{height:4px;border-radius:2px;background:rgba(255,255,255,.08);flex:1;overflow:hidden}
+.bar-in i{display:block;height:100%;background:var(--accent)}
+.muted{color:var(--dim)}
+.card{border:1px solid var(--line);border-radius:8px;padding:8px;margin:6px 0;background:rgba(0,20,40,.5)}
+.card .t{color:#fff;font-weight:600;margin-bottom:4px}
+.belief{display:block;width:100%;text-align:left;font:inherit;color:var(--ink);background:rgba(0,20,40,.5);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:4px 0;cursor:pointer}
+.belief:hover{border-color:var(--accent)}
+.belief[aria-pressed="true"]{border-color:#ffd166;background:rgba(70,50,0,.4)}
+.belief .meta{display:block;color:var(--dim);font-size:11px;margin-top:2px}
+.bgroup{color:var(--dim);font-size:11px;margin:8px 0 2px;letter-spacing:.08em}
+.ev{border-left:2px solid #ffd166;padding:2px 0 2px 7px;margin:5px 0 5px 4px;font-size:12px}
+.ev.against{border-left-color:#ff6b6b}
+.ev button{all:unset;cursor:pointer;color:var(--accent);margin-right:6px;font-size:11px}
+.ev button:hover{text-decoration:underline}
+.ev .meta{display:block;color:var(--dim);font-size:11px}
+.card .txt{white-space:pre-wrap;word-break:break-word;max-height:40vh;overflow:auto}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:0 6px;margin:2px 4px 2px 0;font-size:12px;color:var(--dim)}
+.chip.priv{border-color:#ff9ad5;color:#ffc1e6}
+#tip{position:fixed;pointer-events:none;z-index:4;max-width:300px;padding:4px 8px;border-radius:6px;background:rgba(2,12,24,.92);border:1px solid var(--line);display:none}
+#status{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;padding:10px 16px;border-radius:8px;background:rgba(2,12,24,.9);border:1px solid var(--line);max-width:80vw}
+#status.err{border-color:#a04848;color:#ffc0c0}
+#credit{position:fixed;left:0;right:0;bottom:0;padding:6px 12px;font-size:11px;color:var(--dim);z-index:2;background:linear-gradient(#01081000,#010810ee)}
+#credit a{color:var(--dim)}
+#toggleL,#toggleR{display:none}
+@media (max-width:760px){
+  .panel{top:auto;bottom:30px;width:auto;left:8px;right:8px;max-height:42vh;display:none}
+  .panel.open{display:block}
+  #toggleL,#toggleR{display:inline-block}
+  .bar{padding:6px 8px;gap:5px}
+  .bar h1{display:none}
+  #credit{font-size:10px;padding:4px 8px}
+  #credit .long{display:none}
+}
+</style>
+<script>
+// 令牌：?token= 进来存起来并从地址栏抹掉（同 brain.html）；然后生成 importmap，再载入页面的模块
+(function(){
+  const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const qs = new URLSearchParams(location.search), t = qs.get('token');
+  if (t) { try { localStorage.setItem('consoleToken', t); } catch { /* 存不了也能用这一次 */ } qs.delete('token'); history.replaceState({}, '', location.pathname + (qs.toString() ? '?' + qs : '') + location.hash); }
+  const tok = t || get('consoleToken') || '';
+  const withTok = (u) => tok ? u + '?token=' + encodeURIComponent(tok) : u;
+  const files = ['/vendor/three/addons/controls/OrbitControls.js',
+    ...['EffectComposer', 'RenderPass', 'UnrealBloomPass', 'OutputPass', 'ShaderPass', 'MaskPass', 'Pass'].map((f) => '/vendor/three/addons/postprocessing/' + f + '.js'),
+    ...['CopyShader', 'LuminosityHighPassShader', 'OutputShader'].map((f) => '/vendor/three/addons/shaders/' + f + '.js'),
+    ...['main', 'scene', 'data', 'regions'].map((f) => '/brain3d/' + f + '.js')];
+  const imports = { three: withTok('/vendor/three/three.module.min.js') };
+  for (const f of files) imports[f] = withTok(f);
+  const map = document.createElement('script'); map.type = 'importmap'; map.textContent = JSON.stringify({ imports });
+  document.head.appendChild(map);
+  window.__brain3dToken = tok;
+  addEventListener('DOMContentLoaded', () => { const s = document.createElement('script'); s.type = 'module'; s.src = imports['/brain3d/main.js']; document.body.appendChild(s); });
+})();
+</script>
+<style data-theme-dark>
+/* 控制台统一深色主题（2026-11-05，老大看了 3D 大脑页喜欢它的深色，要所有控制台页面都换成同款）。
+   这一份是唯一的源头：改这里，再跑 node scripts/sync-theme.mjs，脚本把它原样抄进每个页面 head 末尾那段带 data-theme-dark 标记的 style 里。
+   （不用 link 引用：桥接的令牌闸门要请求头，样式表请求带不了，会 403。）
+   做法：每个页面原来都有自己的深色（data-theme="dark"），sync 脚本另在 head 最前面放一行脚本把主题固定成深色，
+   这里再把各页共用的颜色变量统一成 3D 大脑那一套（深海军蓝底、青色强调、金色点缀），并照顾按钮、输入框、表格、对话框这些。
+   只改样子，不动功能。:root:root:root 是为了压过各页自己的 :root[data-theme] 和媒体查询（特异性更高、又在最后）。 */
+
+:root:root:root {
+  color-scheme: dark;
+  /* 3D 大脑的那一套 */
+  --t-bg: #010810; --t-bg2: #041222; --t-panel: #071626; --t-panel2: #0a1d31; --t-sunken: #030d18;
+  --t-line: #173450; --t-line2: #22496b; --t-ink: #d7ecff; --t-ink-strong: #f2f9ff; --t-dim: #8fb3cf; --t-dim2: #6c8fac;
+  --t-accent: #46dfff; --t-accent-ink: #02131f; --t-accent-soft: rgba(70, 223, 255, .14); --t-gold: #ffb43c;
+  --t-ok: #4fd8a0; --t-bad: #ff7a7a; --t-warn: #ffc46b;
+
+  /* 各页通用的名字（daughters / body / library / brain / home / soul / chess） */
+  --bg: var(--t-bg); --card: var(--t-panel); --panel: rgba(7, 22, 38, .93); --ink: var(--t-ink); --muted: var(--t-dim);
+  --line: var(--t-line); --accent: var(--t-accent); --accent2: var(--t-gold); --chip: #0c2136;
+  --ok: var(--t-ok); --bad: var(--t-bad); --warn: var(--t-warn); --warm: var(--t-gold); --think: #b39bff; --sleepc: #9aa8ff;
+  --shadow: 0 0 0 1px rgba(80, 190, 255, .06), 0 8px 24px rgba(0, 0, 0, .45);
+  --add: #0f3324; --del: #3a1820; --fish: #6fc8ff; --sis: #ffae7a; --fishSoft: #0b2233; --sisSoft: #2a1a12; --warnBg: #3a1d14;
+  --grid: rgba(80, 190, 255, .06); --halo: var(--t-bg);
+
+  /* 控制台（console.html）自己的那一大套 */
+  --surface: var(--t-panel); --surface-subtle: #081a2c; --surface-sunken: var(--t-sunken); --surface-hover: #0d2540;
+  --surface-chip: #0c2136; --surface-chip-strong: #12304c; --surface-open: #081a2c;
+  --topbar-bg: rgba(1, 8, 16, .94); --save-bar-bg: rgba(4, 18, 34, .96); --overlay: rgba(0, 4, 10, .66);
+  --card-border: var(--t-line); --border: var(--t-line); --border-input: var(--t-line2); --border-chip: var(--t-line);
+  --border-strong: var(--t-line2); --border-dashed: var(--t-line2); --border-subtle: #0f2840;
+  --text: var(--t-ink); --text-strong: var(--t-ink-strong); --text-input: var(--t-ink); --text-secondary: var(--t-dim);
+  --label: var(--t-dim); --muted-soft: var(--t-dim2); --placeholder: #5f81a0; --icon: var(--t-dim); --eyebrow: var(--t-accent);
+  --code-fg: #9fd8ff; --code-fg-strong: #c4e8ff; --pre-fg: #a9c8e0;
+  --accent-hover: #7be9ff; --accent-border: var(--t-accent); --accent-soft-bg: var(--t-accent-soft); --accent-soft-bg-active: rgba(70, 223, 255, .2);
+  --accent-soft-fg: var(--t-accent); --accent-soft-fg-muted: #7fc6dd; --accent-border-soft: rgba(70, 223, 255, .35);
+  --accent-border-soft-hover: rgba(70, 223, 255, .5); --accent-border-active: var(--t-accent); --accent-border-hover: #7be9ff;
+  --accent-border-focus: var(--t-accent); --accent-ring: rgba(70, 223, 255, .12);
+  --danger: #2a1018; --danger-border: #6b2a35; --danger-hover-bg: #3a1622; --err: var(--t-bad);
+  --pill-blue-bg: rgba(70, 223, 255, .14); --pill-blue-fg: #7be9ff; --pill-green-bg: rgba(79, 216, 160, .14); --pill-green-fg: var(--t-ok);
+  --pill-red-bg: rgba(255, 122, 122, .14); --pill-red-fg: var(--t-bad);
+  --warn-bg: rgba(255, 180, 60, .1); --warn-border: rgba(255, 180, 60, .35); --warn-fg: var(--t-warn); --warn-fg-strong: var(--t-gold);
+  --dot-idle: #5fae9c; --dot-offline: #5a6f85; --focus-ring: var(--t-accent); --focus-ring-modal: var(--t-accent);
+  --toast-bg: #0c2136; --toast-fg: var(--t-ink);
+  --shadow-card: 0 0 0 1px rgba(80, 190, 255, .05), 0 10px 28px rgba(0, 0, 0, .4); --shadow-md: 0 4px 15px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 15px 45px rgba(0, 0, 0, .55); --shadow-modal: 0 24px 80px rgba(0, 0, 0, .7); --shadow-log: 0 6px 30px rgba(0, 0, 0, .5);
+  --decor-a: rgba(70, 223, 255, .06); --decor-b: rgba(213, 59, 255, .05);
+}
+
+/* 底色：深海军蓝，上面一层很淡的青、紫光晕（跟 3D 大脑的背景一样的意思） */
+html:root:root { background: var(--t-bg); }
+body {
+  background: radial-gradient(1200px 700px at 12% -10%, rgba(0, 150, 220, .10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(213, 59, 255, .06), transparent 55%), var(--t-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--t-ink);
+  font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+::selection { background: rgba(70, 223, 255, .32); color: #fff; }
+a { color: var(--t-accent); }
+a:hover { color: #7be9ff; }
+hr { border-color: var(--t-line); }
+
+/* 按钮：深底、细青边，按下 / 选中是青色 */
+button, .btn, input[type="button"], input[type="submit"] {
+  color: var(--t-ink);
+  background-color: rgba(10, 30, 50, .75);
+  border-color: var(--t-line2);
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--t-accent); color: #fff; }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { border-color: var(--t-accent); color: #fff; background-color: rgba(0, 120, 170, .45); }
+/* 各页「选中 / 主按钮」原来是强调色实底配白字；强调色换成亮青以后白字看不清，统一成 3D 大脑那种：半透明青底、青边、白字 */
+.seg button[aria-pressed="true"], .seg a[aria-current="page"], .tabs button[aria-pressed="true"], .btn, button.primary, button.active, .primary {
+  background: rgba(0, 120, 170, .5); border-color: var(--t-accent); color: #fff;
+}
+.btn:hover, button.primary:hover:not(:disabled), button.active:hover, .primary:hover { background: rgba(0, 140, 195, .62); }
+/* 小标签：实底改成同色淡底 + 同色字 */
+.badge.ok { background: rgba(79, 216, 160, .16); color: var(--t-ok); }
+.badge.warn { background: rgba(255, 196, 107, .16); color: var(--t-warn); }
+.badge.bad { background: rgba(255, 122, 122, .16); color: var(--t-bad); }
+.nums .chip.key { background: rgba(70, 223, 255, .16); color: var(--t-accent); }
+
+/* 输入框、下拉、多行 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea {
+  color: var(--t-ink);
+  background-color: var(--t-sunken);
+  border-color: var(--t-line2);
+}
+input::placeholder, textarea::placeholder { color: #5f81a0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--t-accent); box-shadow: 0 0 0 3px rgba(70, 223, 255, .16); }
+select option { background: var(--t-panel); color: var(--t-ink); }
+input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter { accent-color: var(--t-accent); }
+:focus-visible { outline-color: var(--t-accent); }
+
+/* 表格 */
+table { border-color: var(--t-line); }
+th { color: var(--t-dim); background-color: rgba(10, 30, 50, .6); border-color: var(--t-line); }
+td { border-color: var(--t-line); }
+tbody tr:hover td { background-color: rgba(70, 223, 255, .04); }
+
+/* 对话框、折叠块、代码 */
+dialog { color: var(--t-ink); background: var(--t-panel); border: 1px solid var(--t-line2); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .7); }
+dialog::backdrop { background: rgba(0, 4, 10, .66); }
+details > summary { color: var(--t-ink); }
+code, kbd, pre { color: #a9d8f5; }
+pre, code { background-color: rgba(3, 13, 24, .8); }
+mark { background: rgba(255, 180, 60, .28); color: #fff; }
+
+/* 滚动条 */
+* { scrollbar-color: #1d4566 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #16364f; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #22557a; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 主题固定成深色了，各页原来的「深浅色」开关就收起来（开关本身的代码没动） */
+#themeBtn, #themeToggle { display: none !important; }
+
+/* ── 共用顶栏（public/nav.js 放进各页顶栏）：第一行站名 + 全站入口（当前页高亮）+ 最右北京时间，第二行是这一页自己的工具 ── */
+.site-bar-host { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; padding-bottom: 8px; justify-content: flex-start; }
+.site-dup { display: none !important; }
+#siteNav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#siteNav .site-name { font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--t-ink-strong); white-space: nowrap; }
+#siteNav .site-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#siteNav .site-links a {
+  color: var(--t-ink); text-decoration: none; font-size: 13px; line-height: 1.4; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--t-line2); border-radius: 14px; background: rgba(10, 30, 50, .7);
+}
+#siteNav .site-links a:hover { border-color: var(--t-accent); color: #fff; }
+#siteNav .site-links a[aria-current="page"] { border-color: var(--t-accent); color: #fff; background: rgba(0, 120, 170, .5); }
+/* 第一行：站名 + 全站入口 ……… 北京时间；第二行：这一页自己的工具（site-gap 是换行用的空元素） */
+#siteNav { order: -3; }
+#siteClock { order: -2; margin-left: auto; color: var(--t-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-gap { order: -1; flex: 0 0 100%; height: 0; }
+[data-site-tools] { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+@media (max-width: 760px) {
+  #siteNav { gap: 6px; }
+  #siteNav .site-name { display: none; }
+  #siteNav .site-links a { padding: 2px 8px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<canvas id="cortex" aria-label="大脑的三维图：记忆点按脑区挂在皮层上，可以拖动旋转、滚轮缩放、点一个点看那段记忆"></canvas>
+<header class="bar">
+  <a href="/body.html" title="回到人体总览页">← 人体</a>
+  <a href="/brain.html" id="to2d" title="原来的 2D 大脑页（3D 太卡时用它）">2D 大脑</a>
+  <h1>3D 大脑</h1>
+  <span class="seg" role="group" aria-label="看谁的脑子">
+    <button type="button" data-brain="whale" aria-pressed="true">小鲸鱼</button>
+    <button type="button" data-brain="sister" aria-pressed="false">姐姐</button>
+  </span>
+  <span class="seg" role="group" aria-label="点的颜色">
+    <button type="button" data-color="type" aria-pressed="true">按类型</button>
+    <button type="button" data-color="emotion" aria-pressed="false">按心情</button>
+    <button type="button" data-color="strength" aria-pressed="false" title="记忆强度：青的牢，红的快淡了，灰的没有强度（经历、实体）">按牢不牢</button>
+  </span>
+  <button type="button" id="allBtn" aria-pressed="false" title="默认只给最近 30 天和重要的；点开把远的也加进来（点多了可能会卡）">远的也看</button>
+  <button type="button" id="bloomBtn" aria-pressed="true" title="泛光：手机上默认关">泛光</button>
+  <button type="button" id="toggleL">统计</button>
+  <button type="button" id="toggleR">信念</button>
+  <span id="fps" title="每秒画多少帧"></span>
+</header>
+<aside class="panel" id="left" aria-label="统计、节点类型、心情和身体">
+  <h2>记忆</h2>
+  <div class="row"><span class="big" id="nNodes">—</span><span class="muted">个点</span><span class="n" id="nLinks"></span></div>
+  <div class="muted" id="window"></div>
+  <h2>类型</h2><div id="types"></div>
+  <h2>脑区 · 现在亮不亮</h2><div id="regions"></div>
+  <h2>心情和身体</h2><div id="body"><span class="muted">读取中…</span></div>
+</aside>
+<aside class="panel" id="right" aria-label="信念、点开的那段记忆">
+  <h2>点开的记忆</h2>
+  <div id="detail" class="muted">点脑子上的一个点，看那段记忆。</div>
+  <h2>信念</h2>
+  <div id="beliefs" class="muted">读取中…</div>
+</aside>
+<div id="tip"></div>
+<div id="status">正在准备…</div>
+<footer id="credit">
+  皮层网格：Anderson Winkler，Brain for Blender（brainder.org），CC BY-SA 3.0（只在本机用）；画法改自 memory-brain 的 dafeiyu-3d-brain（MIT）；Three.js（MIT）。
+  <span class="long">记忆挂在对应脑区「皮层上最近的那一片」（海马、杏仁核这些在皮层下面，挂到离它最近的皮层），是示意，不是解剖。</span>
+</footer>
+<script data-site-nav>
+// 控制台共用顶栏（2026-11-05，老大：各页顶栏不统一，有的全、有的缺东西）。
+//
+// 这一份是唯一的源头，样式在 public/theme-dark.css 的「共用顶栏」一节。
+// 不用外链脚本：桥接的令牌闸门要请求头，脚本请求带不了。改完跑 node scripts/sync-theme.mjs，脚本会把它原样抄进每个页面 body 末尾那段带 data-site-nav 标记的 script 里。
+//
+// 用法（新页面，比如 3D 家要接）：
+//   1. 把页面加进 scripts/sync-theme.mjs 的 THEME_PAGES，跑一遍脚本（主题和顶栏一起套上）；
+//   2. 页面自己的顶栏容器加 data-site-bar 属性（没有就找 .bar / header.topbar，再没有就在 body 最前面新建一条）；
+//   3. 页面特有的东西（看谁、按类型、收起详情……）照旧放在那个容器里，顶栏会把它们排在第二行（页内工具区）；
+//      想让它们自己再单独占一行，就把它们包进 <div data-site-tools>。
+//   4. 新页面要进全站入口，就在下面 PAGES 里按顺序加一行。
+// 它做的事：顶栏第一行放站名和全站入口（同一套、同一个顺序，当前页高亮），最右是北京时间；
+//   顶栏里原来那些指向全站页面的链接、页面标题、原来的时钟收起来（加 class，不删：页面脚本还在用它们的 id）。
+// 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
+(function () {
+  'use strict';
+  const SITE = '她们俩';
+  // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
+  let path = '', view = '', hash = '';
+  const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
+  where();
+  /** 全站入口，按这个顺序；match 认出当前页（同一页里有两个入口时，更具体的那个高亮） */
+  const PAGES = [
+    { label: '控制台', href: '/', match: () => path === '/' || path === '/console.html' },
+    { label: '人体', href: '/body.html', match: () => path === '/body.html' || path === '/organ.html' }, // 器官详情页算人体页底下的
+    { label: '全部区块', href: '/daughters.html', match: () => path === '/daughters.html' && view !== 'clinic' },
+    { label: '看病', href: '/daughters.html?view=clinic', match: () => path === '/daughters.html' && view === 'clinic' },
+    { label: '大脑', href: '/brain.html' },
+    { label: '3D 大脑', href: '/brain3d/index.html' },
+    { label: '灵魂', href: '/soul.html' },
+    { label: '开会', href: '/meeting.html' },
+    { label: '家', href: '/home.html', match: () => path === '/home.html' && hash !== '#wardrobeCard' },
+    { label: '衣柜', href: '/home.html#wardrobeCard', match: () => path === '/home.html' && hash === '#wardrobeCard' },
+    { label: '3D 家', href: '/home3d.html' },
+    { label: '图书馆', href: '/library.html' },
+    { label: '棋', href: '/chess.html' },
+    // 2026-12-01 老大：「在我们自家的控制网页里面增加候潮的按钮直接打开候潮」——服务器上的候潮家长页，新标签页打开（登录一次，令牌记在那边的浏览器里）
+    { label: '候潮', href: 'https://houchao.example.com/', external: true, match: () => false },
+  ];
+  const SITE_PATHS = new Set(['/', '/console.html', ...PAGES.filter((p) => !p.external).map((p) => new URL(p.href, location.origin).pathname), '/brain3d/']);
+  const isCurrent = (p) => (p.match ? p.match() : new URL(p.href, location.origin).pathname === path);
+
+  function el(tag, props, kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else e.setAttribute(k, v); }
+    for (const k of kids || []) e.append(k);
+    return e;
+  }
+  const isSiteLink = (a) => {
+    if (!a.getAttribute('href') || a.closest('#siteNav')) return false;
+    try { const u = new URL(a.href, location.href); return u.origin === location.origin && SITE_PATHS.has(u.pathname) && !u.hash.startsWith('#row-'); } catch { return false; }
+  };
+  const hide = (e) => e.classList.add('site-dup');
+
+  function mount() {
+    if (document.getElementById('siteNav')) return;
+    let host = document.querySelector('[data-site-bar]') || document.querySelector('body > .bar, #app > .bar, header.bar, .bar, header.topbar');
+    if (!host) { host = el('div', { class: 'bar', 'data-site-bar': '' }); document.body.prepend(host); }
+    host.classList.add('site-bar-host');
+
+    const links = PAGES.map((p) => el('a', { href: p.href, text: p.label, ...(p.external ? { target: '_blank', rel: 'noopener', title: '候潮（在服务器上，新标签页打开）' } : {}), ...(isCurrent(p) ? { 'aria-current': 'page' } : {}) }));
+    const nav = el('nav', { id: 'siteNav', 'aria-label': '全站页面' }, [el('span', { class: 'site-name', text: SITE }), el('span', { class: 'site-links' }, links)]);
+    host.prepend(nav);
+    nav.after(el('span', { class: 'site-gap', 'aria-hidden': 'true' }));
+    const clock = el('span', { id: 'siteClock', title: '北京时间' });
+    host.append(clock);
+
+    // 顶栏里原来的全站链接、页面标题、时钟、弹簧收起来；整组都是全站链接的那个容器也收起来
+    for (const a of host.querySelectorAll('a')) if (isSiteLink(a)) hide(a);
+    for (const box of host.querySelectorAll('nav, .seg')) {
+      if (box.id === 'siteNav' || box.closest('#siteNav')) continue;
+      const kids = [...box.children];
+      if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
+    }
+    for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
+    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
+    for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
+
+    // 2026-11-06：本机钟快约 3 小时，北京时间要扣掉桥接量的偏差（/api/daughters/meta 的 skewMs）。
+    // 请求头用页面自己的 tokenHeaders()（顶栏不碰令牌）；页面没有或读不到就按本机钟。
+    let skew = 0;
+    const loadSkew = async () => {
+      try {
+        let headers = {}; try { if (typeof tokenHeaders === 'function') headers = tokenHeaders() || {}; } catch { /* 页面没给 */ }
+        const r = await fetch('/api/daughters/meta', { headers });
+        const j = r.ok ? await r.json() : null;
+        if (j && Number.isFinite(Number(j.skewMs))) skew = Number(j.skewMs);
+      } catch { /* 读不到就按本机钟 */ }
+    };
+    const fmt = () => { const d = new Date(Date.now() - skew + 8 * 3600e3); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+    const tick = () => { clock.textContent = `北京时间 ${fmt()}`; };
+    tick(); setInterval(tick, 1000);
+    loadSkew(); setInterval(loadSkew, 10 * 60e3);
+    // 顶栏多高（会折行）：给固定定位的页面用，var(--site-bar-h)
+    const setH = () => document.documentElement.style.setProperty('--site-bar-h', `${Math.ceil(host.getBoundingClientRect().height)}px`);
+    setH(); if (globalThis.ResizeObserver) new ResizeObserver(setH).observe(host);
+    addEventListener('hashchange', () => { where(); PAGES.forEach((p, i) => { if (isCurrent(p)) links[i].setAttribute('aria-current', 'page'); else links[i].removeAttribute('aria-current'); }); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+})();
+</script>
+</body>
+</html>

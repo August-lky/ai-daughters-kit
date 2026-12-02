@@ -25,7 +25,8 @@
           "kind": "聊天记录"
         }
       ],
-      "fishMemory": true
+      "fishMemory": true,
+      "heartRecall": "own"
     },
     "sister": {
       "name": "姐姐",
@@ -47,7 +48,8 @@
           "kind": "聊天记录"
         }
       ],
-      "fishMemory": false
+      "fishMemory": false,
+      "heartRecall": "all"
     }
   }
 }

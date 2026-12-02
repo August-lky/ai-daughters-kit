@@ -65,6 +65,8 @@ export class WatchMode {
   state() { const policy = this.policy(); return { protocol: 'watch-mode-v1', silent: policy.silent, source: this.source, configured: fs.existsSync(this.policyFile), lastApplied: this.lastApplied, capabilities: { headless: false, persistentMute: true, visibilityEmulation: false, minimizeManagedWindow: true, windowRestoreRequiresExplicit: true }, note: '静默模式保留真实视频播放和画面采样；是否能在后台持续播放以实际进度为准，不保证网站不暂停。' }; }
   acquireControl() {
     fs.mkdirSync(this.stateDir, { recursive: true }); const owner = { pid: process.pid, token: randomUUID() }; let descriptor;
+    // 本机补丁 2026-10-31：持有者崩了会留下这个 guard，又没有任何过期判断，抖音就一直「静默设置…正在处理」。超过 10 分钟当死锁放掉，重来一次。
+    try { if (Date.now() - fs.statSync(this.controlFile).mtimeMs > 10 * 60_000) fs.unlinkSync(this.controlFile); } catch { /* 没有 guard 或已被释放 */ }
     try { descriptor = fs.openSync(this.controlFile, 'wx', 0o600); } catch (error) { if (error.code === 'EEXIST') throw fail('静默设置或专用窗口操作正在处理，请稍后重试；设置尚未改变。', 'WATCH_MODE_BUSY'); throw error; }
     try { fs.writeFileSync(descriptor, JSON.stringify(owner)); } finally { fs.closeSync(descriptor); }
     let released = false;

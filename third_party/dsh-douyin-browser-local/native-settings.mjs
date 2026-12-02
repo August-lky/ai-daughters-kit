@@ -81,6 +81,15 @@ export function createNativeSettingsRoute({ getController, getComments, getRepor
           if (active((await getWatch()).state()) || active((await getSpark()).state()) || getChat && active((await getChat()).state())) throw Object.assign(new Error('请先停止自主观看、自动问候和私信回复，再修改音频密钥。'), { status: 409 });
           value = await (await getMedia()).saveCredentials(input, { explicit: true }); break;
         }
+        // ⚠ 本机补丁（2026-11-21，routes）：新层（E:/qq-bridge/src/video-tools.js 的 pluginRelay）发私信、分享视频走这两条，转给插件自己的工具
+        case '/tool/chat-send': {
+          if (Object.keys(input).sort().join() !== 'message,recipientId' || typeof input.recipientId !== 'string' || typeof input.message !== 'string') throw Object.assign(new Error('只接受 recipientId 和 message。'), { status: 400 });
+          value = await controller.execute('douyin_chat_send', { recipientId: input.recipientId, message: input.message }, { signal: AbortSignal.timeout(110_000) }); break;
+        }
+        case '/tool/forward': {
+          if (Object.keys(input).sort().join() !== 'recipientId,url' || typeof input.recipientId !== 'string' || typeof input.url !== 'string') throw Object.assign(new Error('只接受 recipientId 和 url。'), { status: 400 });
+          value = await controller.execute('douyin_forward_video', { recipientId: input.recipientId, url: input.url }, { signal: AbortSignal.timeout(170_000), humanAuthorized: true }); break;
+        }
         default: return send(res, 404, { error: '设置地址不存在。' });
       }
       return send(res, 200, value);

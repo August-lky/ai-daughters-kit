@@ -46,14 +46,15 @@ export function safeName(name, max = 40) {
  *   owner（老大私聊）| sister（姐姐私聊）| group（群，name 是群名）| friend（别的私聊，name 是昵称）
  *   douyin-owner | douyin-friend（抖音私信，name 是对方名字）
  */
-export function sessionInfo({ type, name = '' } = {}, selfName = '小鲸鱼') {
+// ownerName：标题里怎么写老大（2026-11-05 起跟着她自己定的叫法；文件名照旧是 -老大，旧文件才接得上）
+export function sessionInfo({ type, name = '' } = {}, selfName = '小鲸鱼', ownerName = '老大') {
   const n = safeName(name);
 
   switch (type) {
-    case 'owner': return { suffix: '-老大', title: `${selfName}和老大` };
+    case 'owner': return { suffix: '-老大', title: `${selfName}和${ownerName}` };
     case 'sister': return { suffix: '-姐姐', title: `${selfName}和姐姐` };
     case 'group': return { suffix: `-群${n || '未知'}`, title: `${selfName}在群「${n || '未知'}」` };
-    case 'douyin-owner': return { suffix: '-抖音老大', title: `${selfName}和老大的抖音私信` };
+    case 'douyin-owner': return { suffix: '-抖音老大', title: `${selfName}和${ownerName}的抖音私信` };
     case 'douyin-friend': return { suffix: `-抖音${n || '朋友'}`, title: `${selfName}和${n || '朋友'}的抖音私信` };
     default: return { suffix: `-私聊${n || '朋友'}`, title: `${selfName}和${n || '朋友'}` };
   }
@@ -78,18 +79,18 @@ export function chatLogLine(hm, who, text) {
 /**
  * 一条消息在聊天记录里署谁的名字：她自己 → 小鲸鱼，老大 → 老大，姐姐 → 姐姐（认 knownPeople 里名字带「姐姐」的），
  * 认得的人用 knownPeople 里的名字，别人用群名片 / 昵称（去掉桥接加的「（不是你老大）」之类注释），都没有就用 QQ 号。
- * key / ownerQQ：老大的私聊里不是她说的就是老大说的。
+ * key / ownerQQ：老大的私聊里不是她说的就是老大说的。ownerName：老大署什么名（2026-11-05 起跟着她自己定的叫法）。
  */
-export function whoLabel({ isOwner = false, isSelf = false, userId = '', sender = '', knownPeople = {}, selfName = '小鲸鱼', key = '', ownerQQ = '' } = {}) {
+export function whoLabel({ isOwner = false, isSelf = false, userId = '', sender = '', knownPeople = {}, selfName = '小鲸鱼', key = '', ownerQQ = '', ownerName = '老大' } = {}) {
   if (isSelf) return selfName;
-  if (isOwner || (ownerQQ && key === `private:${ownerQQ}`)) return '老大';
+  if (isOwner || (ownerQQ && key === `private:${ownerQQ}`)) return ownerName;
 
   const uid = String(userId ?? '');
   const known = String(knownPeople?.[uid] ?? '').trim();
 
   if (known) return /姐姐/.test(known) ? '姐姐' : known;
 
-  const name = String(sender ?? '').replace(/（(?:不是你老大|引用的是[^）]*)）\s*$/, '').trim();
+  const name = String(sender ?? '').replace(/（(?:不是你[^）]*|引用的是[^）]*)）\s*$/, '').trim();
 
   if (/姐姐/.test(name)) return '姐姐';
   if (name && !['私聊', '群', '对方', '系统', '我'].includes(name)) return name;
@@ -108,7 +109,7 @@ export function parseChatLogLine(line) {
  * 聊天记录目录。dir：家/小鲸鱼/聊天记录；skewMs：() => 本机比真实时间快多少毫秒。
  * append({ session:{type,name}, who, text, at }) → { ok, file?, error? }；at 是本机毫秒（不传就是现在）。
  */
-export function createChatLog({ dir, selfName = '小鲸鱼', skewMs = () => 0, onError = () => {} } = {}) {
+export function createChatLog({ dir, selfName = '小鲸鱼', ownerName = () => '老大', skewMs = () => 0, onError = () => {} } = {}) {
   if (!dir) throw new Error('createChatLog 需要 dir');
 
   const skew = () => { try { return Number(skewMs()) || 0; } catch { return 0; } };
@@ -118,7 +119,7 @@ export function createChatLog({ dir, selfName = '小鲸鱼', skewMs = () => 0, o
     selfName,
     fileFor(session, hostMs = Date.now()) {
       const parts = bjParts(hostMs, skew());
-      const info = sessionInfo(session, selfName);
+      const info = sessionInfo(session, selfName, ownerName());
 
       return { file: path.join(dir, chatLogFileName(parts.day, info)), parts, info };
     },

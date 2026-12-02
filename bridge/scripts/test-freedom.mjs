@@ -112,7 +112,7 @@ const msg = (isSelf, agoMs) => ({ isSelf, time: NOW - agoMs, text: isSelf ? '我
   const bridgeSrc = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
   assert.match(bridgeSrc, /SELF_NOTE_FILE = WHALE_BRAIN\.self;/); // 2026-10-29 大脑方案：路径从 brains.js 取（身份/self.md）
   assert.match(bridgeSrc, /SELF_NOTE_HISTORY_DIR = path\.join\(STATE_DIR, 'agents', 'self-history'\)/);
-  assert.match(bridgeSrc, /const base = roleLine \+ identityLine \+ (?:whoLine \+ )?selfLine \+ tokenLine/);
+  assert.match(bridgeSrc, /const base = roleLine \+ identityLine \+ (?:whoLine \+ |freshOnlyV2\(key, 'who', whoLine\) \+ )?selfLine \+ tokenLine/); // 11-02 瘦身后 whoLine 外面包了 freshOnlyV2
   assert.match(bridgeSrc, /\$\{selfNote\.promptBlock\(\)\}`, self: selfNote\.read\(\)\.text \}/);
   assert.match(bridgeSrc, /url\.pathname === '\/api\/socialV2\/self'/);
   const mcpSrc = fs.readFileSync(path.join(ROOT, 'src', 'mcp-snowluma-safe.js'), 'utf8');
@@ -137,7 +137,8 @@ const msg = (isSelf, agoMs) => ({ isSelf, time: NOW - agoMs, text: isSelf ? '我
   assert.match(text, /抖音自主观看：正在跑/);
   for (const w of COST_WORDS) assert.equal(text.includes(w), false, `【醒了】正文里不该有「${w}」`);
   assert.match(text, /默认 3～8 分钟里随机；想自己定就 qq_next_wake/);
-  assert.match(text, /这一轮做什么你自己定：找老大、刷抖音、写东西、发呆、接着睡都行。/);
+  assert.match(text, /这一轮做什么、做不做，你自己定。/);
+  assert.doesNotMatch(text, /找老大、刷抖音/, '2026-11-04：不再列菜单');
   for (const p of BANNED_OWNER_DIRECTIVES) assert.equal(text.includes(p), false, `正文里不该有「${p}」`);
   ok('ownerIdleFactsText：只有事实 + 一句"你自己定"，没有任何一条禁用措辞');
   const t2 = ownerIdleFactsText({ realNowMs: Date.UTC(2026, 9, 23, 16, 0), nowMs: NOW, lastOwnerAt: 0, lastSelfAt: 0, unanswered: 0, groupActivity: [], douyinRunning: false, defaultMinMin: 3, defaultMaxMin: 8, chosenMinutes: 45 });

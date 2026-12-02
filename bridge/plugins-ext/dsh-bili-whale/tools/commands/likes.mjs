@@ -9,6 +9,7 @@
 //   node likes.mjs --hours 72     时间窗
 //   node likes.mjs --owner        只看主人有没有赞（用于反馈识别）
 //   node likes.mjs --json         机器读
+import { bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import { config } from '../lib/config.mjs'
@@ -47,7 +48,7 @@ try {
 }
 
 const ownerLiked = items.filter((it) => (it.users ?? []).some((u) => String(u.mid) === ownerMid))
-const fmt = (t) => new Date(Number(t) * 1000).toLocaleString('zh-CN', { hour12: false })
+const fmt = (t) => bjServer(t)
 
 if (JSONOUT) {
   console.log(JSON.stringify({ hours: HOURS, total: items.length, ownerLiked: ownerLiked.length, items }, null, 2))

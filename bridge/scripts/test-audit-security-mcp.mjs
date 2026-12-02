@@ -5,17 +5,40 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { test } from 'node:test';
 import { z } from 'zod';
+import { createBrains, canonicalBookName } from '../src/brains.js'; // 纯路径计算，真的用（桩给不出字符串路径）
+
+// 源文件里被去掉的 import 名：自动收集，给万能桩（可取属性、可调用、可转字符串），显式注入的优先。
+function stubImports(source, provided) {
+  const stub = () => new Proxy(function () {}, {
+    get: (_t, key) => (key === Symbol.toPrimitive ? () => 'stub' : key === 'then' ? undefined : stub()),
+    apply: () => stub(),
+    construct: () => stub(),
+  });
+  const names = new Set();
+  for (const m of source.matchAll(/^import (.*?) from '[^']+';?/gm)) {
+    const clause = m[1];
+    for (const part of clause.replace(/[{}]/g, ',').split(',')) {
+      const name = part.trim().split(/\s+as\s+/).pop().trim();
+      if (name && !name.startsWith('*')) names.add(name);
+    }
+  }
+  const out = {};
+  for (const n of names) out[n] = stub();
+  return { ...out, ...provided };
+}
 
 function loadWebTools({ safeFetch, webSearch }) {
   const tools = new Map();
-  const source = fs.readFileSync(new URL('../src/mcp-web-search-safe.js', import.meta.url), 'utf8')
-    .replace(/^import .*;\r?\n/gm, '')
+  const raw = fs.readFileSync(new URL('../src/mcp-web-search-safe.js', import.meta.url), 'utf8');
+  const source = raw
+    .replace(/^import [^\n]*\n/gm, '').replace(/^export (?=async function|function|const|let|class)/gm, '')
+    .replace("new URL('../state/bili-watch.jsonl', import.meta.url)", "new URL('file:///fixture/state/bili-watch.jsonl')") // vm 里没有 import.meta
     .replace('await server.connect(new StdioServerTransport());', 'server.connect(new StdioServerTransport());');
   class McpServer {
     tool(name, description, schema, callback) { tools.set(name, { schema, callback }); }
     connect() {}
   }
-  vm.runInNewContext(source, {
+  vm.runInNewContext(source, stubImports(raw, {
     safeFetch,
     webSearch,
     McpServer,
@@ -24,7 +47,7 @@ function loadWebTools({ safeFetch, webSearch }) {
     URL,
     path,
     process,
-  });
+  }));
   return async (name, arguments_) => {
     const tool = tools.get(name);
     return tool.callback(z.object(tool.schema).parse(arguments_));
@@ -78,8 +101,9 @@ test('empty searches are rejected without calling the transport', async () => {
 function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
   const tools = new Map();
   // vm 里没有 ESM 的 import.meta，把模块顶部的 __dirname 推导整段替换成固定值。
-  const source = fs.readFileSync(new URL('../src/mcp-snowluma-safe.js', import.meta.url), 'utf8')
-    .replace(/^import .*;\r?\n/gm, '')
+  const raw = fs.readFileSync(new URL('../src/mcp-snowluma-safe.js', import.meta.url), 'utf8');
+  const source = raw
+    .replace(/^import [^\n]*\n/gm, '').replace(/^export (?=async function|function|const|let|class)/gm, '')
     .replace("const __dirname = path.dirname(fileURLToPath(import.meta.url));", "const __dirname = '/fixture/src';")
     .replace('await server.connect(new StdioServerTransport());', 'server.connect(new StdioServerTransport());');
   class McpServer {
@@ -95,7 +119,7 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
       return fs.readFileSync(file, ...args);
     },
   };
-  vm.runInNewContext(source, {
+  vm.runInNewContext(source, stubImports(raw, {
     McpServer,
     StdioServerTransport: class {},
     z,
@@ -113,7 +137,10 @@ function loadSnowlumaTools(fetchImpl, fixtureConfig = null, httpImpl = null) {
     fs: fixtureFs,
     SENSITIVE_RE: { test: () => false },
     serializeModelData: (value) => JSON.stringify(value),
-  });
+    createBrains,
+    canonicalBookName,
+    albumDir: () => '/fixture/共享/相册', // 模块顶层要拿它算路径，万能桩给不出字符串
+  }));
   return async (name, arguments_ = {}) => {
     const tool = tools.get(name);
     assert.ok(tool, `tool ${name} should be registered`);
@@ -226,6 +253,8 @@ test('denied legacy group reads never reveal the group allowlist', async () => {
       assert.equal(result.isError, true, `${name} in ${mode} must fail`);
       assert.doesNotMatch(result.content[0].text, /111111|222222/);
     }
-    assert.equal(calls.length, 2, 'only the two authorization checks should reach the bridge');
+    // 启动时的校时探测（baidu/qq）不算；授权检查只许碰桥接的 /api/status，绝不能走到 OneBot。
+    const bridgeCalls = calls.filter((u) => !/baidu.com|www.qq.com/.test(u));
+    assert.ok(bridgeCalls.length <= 2 && bridgeCalls.every((u) => u.includes('/api/status')), `only authorization checks may reach the bridge: ${bridgeCalls}`);
   }
 });

@@ -22,6 +22,13 @@
   技能、工具 → 小脑；习惯、做事方法 → 基底节     看图、刷抖音、B 站 → 枕叶；听声、语音、音乐 → 颞叶听觉区
   说出去的话 → 布洛卡区；听到的话 → 韦尼克区     作息、睡眠 → 脑干 / 丘脑
 
+2026-11-06 全身打通检查 记#6、#10：
+  经历 experience   L1 经历（<脑子>/经历/经历.jsonl）本身也是点，id 就是经历号，放在海马；不占记忆点的名额。信念的证据都在 L1 里，所以都有点可亮。
+  出处 source 边    经历 — 它出处所在的聊天块、瞬间。共用键是「文件 + 行」：块号按位置算，不能当编号，这里现对行号范围；瞬间走 经历/瞬间出处.json（按 epId）。
+                    轮回那部分没有块，经历点还在，只是没有这种线。
+  点上的 strength、usedCount：记忆强度（.索引/记忆强度.json，算法在 sleep.py），只读，十分钟缓存一次。
+  都是只读：不写任何东西，不进提示。
+
 边：记忆 — 它提到的实体（提到）；记忆 — 记忆：同一会话里时间相邻（相邻）、共有两个以上不常见的实体（同一件事）、
   意思很近（语义，取 top-k，跨区的门槛更高所以长线少）；想起过的 — 被想起的那几条（想起）；身份核心 — 它的各页 / 老大 / 对方（核心）。
 
@@ -44,6 +51,7 @@ import re
 import threading
 import time
 from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -58,6 +66,10 @@ RECENT_RECALL_MIN = 30          # 这么近想起来的算「刚想起」
 RECENCY_HALF_LIFE_DAYS = 21     # 越新越靠表层：recency = 0.5 ** (天数 / 21)
 CHATLOG_SHARE = 0.30            # 聊天记录最多占这么多名额（原话太多，不压一压会把别的挤没）
 REGION_SHARE = 0.38             # 一个脑区最多占这么多名额
+# 2026-11-05 老大：妹妹的布洛卡区（说出去的话）、韦尼克区（听到、读到的话）是空的——她提炼过的记忆多，聊天原话分数低、一条也挤不进名额，
+# 看着像她不说话。这两个语言区各留一点保底名额，先从这一区里挑最近、最有分量的放进来（原话也算在聊天记录的上限里）
+LANG_FLOOR_REGIONS = ("broca", "wernicke")
+LANG_FLOOR_SHARE = 0.035        # 每区保底占名额的比例（1500 的图约 40 个）
 GRAPH_CACHE_TTL = 45.0          # 秒：同一份图 45 秒内不重算（刚想起的标记每次请求另算，不受影响）
 FULL_CACHE_TTL = 120.0          # 全量图建一次要几秒，缓存久一点（索引或状态文件变了照样重算）
 DEFAULT_EDGE_K = 8              # 每个点至少保留自己权重最高的这么多条边；0 = 不修剪
@@ -88,6 +100,7 @@ REGION_BY_ID = {r["id"]: r for r in REGIONS}
 # 记忆类型：id、中文名、页面上用的颜色（图例）
 TYPES = [
     {"id": "event", "label": "事件", "color": "#e8833a"},
+    {"id": "experience", "label": "经历", "color": "#ffd166"},
     {"id": "fact", "label": "事实", "color": "#5a9e3c"},
     {"id": "reflection", "label": "反思", "color": "#7b61c9"},
     {"id": "skill", "label": "技能", "color": "#1f9aa8"},
@@ -127,6 +140,17 @@ SKILL_RE = re.compile(r"怎么(做|用|弄)|用法|步骤|做法|方法|技巧|�
 SLEEP_RE = re.compile(r"作息|睡眠|熬夜|早睡|晚睡|失眠|午睡|打盹|入睡|睡觉")
 VISUAL_RE = re.compile(r"抖音|B站|b站|bilibili|哔哩|视频|直播|截图|看图|刷到")
 AUDIO_RE = re.compile(r"语音|听(了|着|到|见)?.{0,6}(歌|曲|音乐|声音)|歌词|旋律|读谱|音频|电台")
+# 笔记/ 里的本子按名字分区（2026-11-05）：先对上的先算；都对不上的，像操作方法的进小脑，其余是事实（颞叶）
+NOTE_STEM_RE = re.compile(r"\s*·.*$")
+NOTE_RULES = [
+    (re.compile(r"^(工具集|怎么做到)"), ("skill", "cereb")),                       # 工具怎么用、事情怎么做到
+    (re.compile(r"^(我是什么样的|我自己|卡的来历|说话)"), ("fact", "core")),        # 写自己的：我是谁、怎么说话、卡是怎么来的
+    (re.compile(r"^我身边的人"), ("fact", "tpj")),                                  # 写身边的人
+    (re.compile(r"^(妈妈的信|.*的信)"), ("fact", "wernicke")),                       # 读到的信：听到、读到的话
+    (re.compile(r"^(回信|.*草稿)"), ("fact", "broca")),                             # 自己写出去的
+    (re.compile(r"^我的日子"), ("reflection", "pfc")),                              # 写自己的日子
+    (re.compile(r"^我是怎么做出来的"), ("fact", "temporal")),                       # 自己是怎么来的：事实
+]
 CHAT_LINE_RE = re.compile(r"^- \d{1,2}:\d{2} \*\*(.+?)\*\*[：:]", re.M)
 
 MASK = recall.mask_digits
@@ -390,9 +414,17 @@ def classify(row, brain, pressed_ids=()):
             return "lesson", "pfc"
         return "reflection", "pfc"
     if kind == "笔记":
+        # 2026-11-05 3D 大脑：原来笔记一律算技能进小脑。姐姐的 笔记/ 里还放着写自己、写身边人、写日子的本子（妹妹那几样在 身份/、人/、日子/），
+        # 两人也都有妈妈的信——全挤进小脑，姐姐那份小脑一大团。按本子分：规则两人一样
+        note = NOTE_STEM_RE.sub("", src.split("/", 1)[-1]).strip()
+        for pattern, typed in NOTE_RULES:
+            if pattern.search(note):
+                return typed
         if LESSON_RE.search(text) and not SKILL_RE.search(text):
             return "lesson", "pfc"
-        return "skill", "cereb"
+        if SKILL_RE.search(text):
+            return "skill", "cereb"
+        return "fact", "temporal"
     # 长期、记过的事（她 remember 的）
     if LESSON_RE.search(text):
         return "lesson", "pfc"
@@ -494,6 +526,251 @@ def make_node(nid, ntype, region, *, label, summary, text, source="", at_ms=0.0,
     }
     node.update(extra)
     return node
+
+
+# ───────────────────────────── 经历（L1）和它的出处 ─────────────────────────────
+# 2026-11-06 记#6、#3、#7、#11。只读 <脑子>/经历/，不写。scope 的算法跟 src/experience-scope.js 一样（测试里对同一张表）。
+
+SOURCE_PER_ITEM = 4             # 一条经历最多连这么多个块和瞬间（一件事的原话可能有十几行，都在几个块里）
+EXP_SHARE = 0.25                # 默认图里，不撑信念的经历最多占这么多名额；撑信念的一个都不少
+SOURCE_SHARE = 0.25             # 默认图里，经历的出处最多占这么多名额
+STRENGTH_TTL = 600.0
+SCOPE_RANK = {"self": 0, "group": 1, "private": 2, "friend": 3}
+CHAT_FILE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?:-\d{4})?(?:-(.+))?\.md$")
+LIFE_KEY_RE = re.compile(r"^<!-- key: (\S+) -->$", re.M)
+_people_cache = {}
+_strength_cache = {}
+_strength_lock = threading.Lock()
+
+
+def _people_aliases():
+    """人名对照（src/experience-people.json，记#7）：{ 写法: 'owner' | 'fish' | 'sister' }。读不到就只认老大。"""
+    if _people_cache:
+        return _people_cache
+    data = _read_json(Path(__file__).resolve().parent.parent / "src" / "experience-people.json", {}) or {}
+    for pid in ("owner", "fish", "sister"):
+        for a in (data.get(pid) or {}).get("aliases") or []:
+            _people_cache[a] = pid
+    for a in OWNER_ALIASES:
+        _people_cache.setdefault(a, "owner")
+    return _people_cache
+
+
+def _read_versioned(path, key):
+    """一行一个版本的文件（经历、信念）：同 id 最后一行为准。"""
+    items = {}
+    try:
+        lines = Path(path).read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return []
+    for ln in lines:
+        try:
+            j = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and j.get("id") and isinstance(j.get(key), dict):
+            items[j["id"]] = j[key]
+    return list(items.values())
+
+
+def scope_of_session(tail):
+    t = str(tail or "")
+    if t.startswith("群"):
+        return "group"
+    if t == "抖音老大":
+        return "private"
+    return "friend" if t.startswith("抖音") else "private"      # 老大、姐姐、私聊某某、认不出来的：宁严勿松
+
+
+def scope_of_file(rel, root=None):
+    """一处出处的 scope：friend（抖音朋友）> private > group > self（五感这类，没有对方）。"""
+    rel = str(rel or "").replace("\\", "/")
+    if rel.endswith((".jsonl", ".json")):
+        return "self"
+    m = CHAT_FILE_RE.match(rel.rsplit("/", 1)[-1])
+    if "/轮回/" in rel and root is not None:
+        try:
+            head = (Path(root) / rel).read_text(encoding="utf-8-sig")[:400]
+        except OSError:
+            head = ""
+        km = LIFE_KEY_RE.search(head)
+        if km:
+            k = km.group(1)
+            return "group" if k.startswith("group:") else "friend" if k.startswith("douyin:friend:") else "private"
+    return scope_of_session(m.group(1) or "") if m else "private"
+
+
+def _bj_ms(t):
+    """'YYYY-MM-DD HH:MM'（北京时间）→ 真实毫秒。"""
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})", str(t or ""))
+    if not m:
+        return 0.0
+    y, mo, d, h, mi = (int(x) for x in m.groups())
+    return datetime(y, mo, d, h, mi, tzinfo=timezone(timedelta(hours=8))).timestamp() * 1000.0
+
+
+def _other_shared_ids(brain):
+    """对方有哪些姐妹共用事件号（记#21）：只读 共用号.json，里面只有号和条数，没有她写的字。"""
+    try:
+        others = [b for b in memindex.config().brains.values() if b.id != brain.id]
+        return {k for b in others for k in ((_read_json(Path(b.dir) / "经历" / "共用号.json", {}) or {}).get("ids") or {})}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _experience_nodes(brain, now_ms):
+    """L1 每一条一个点（内部字段 _refs 留给算出处）。"""
+    root = Path(brain.root)
+    aliases = _people_aliases()
+    other_ids = _other_shared_ids(brain)
+    out = []
+    for it in _read_versioned(Path(brain.dir) / "经历" / "经历.jsonl", "item"):
+        summary = str(it.get("summary") or "").strip()
+        if not summary:
+            continue
+        times = sorted(str(t) for t in (it.get("times") or []))
+        refs = [r for r in (it.get("refs") or []) if isinstance(r, dict) and r.get("file")]
+        scope = max((scope_of_file(r["file"], root) for r in refs), key=lambda s: SCOPE_RANK[s], default="self")
+        who = [str(w) for w in (it.get("who") or [])]
+        emo, st = detect_emotion(summary)
+        people = sorted({aliases[w] for w in who if w in aliases})
+        n = make_node(it["id"], "experience", "hippo", label=summary, summary=summary,
+                      text=summary + (f"\n涉及：{'、'.join(who)}" if who else "") + (f"\n发生过 {len(times)} 回：{'；'.join(t[5:] for t in times[-6:])}" if times else ""),
+                      source=f"经历 · {it.get('type') or '事'}", at_ms=_bj_ms(times[-1]) if times else 0.0, importance=_num(it.get("weight"), 30.0) / 100.0,
+                      private=scope in ("private", "friend"), place="经历", emotion=emo, emotion_strength=st, now_ms=now_ms, origin="经历",
+                      scope=scope, people=people, occurrences=len(times))
+        sid = str(it.get("sharedId") or "")
+        if sid:
+            n["sharedId"] = sid              # 共用号：对方也有才算对得上（sharedBoth），内容各记各的
+            n["sharedBoth"] = sid in other_ids
+            if n["sharedBoth"]:
+                n["text"] += f"\n这段两边都记着（共用号 {sid}），内容各记各的"
+        n["_refs"] = refs
+        out.append(n)
+    return out
+
+
+def chat_line_ranges(lines, chunks):
+    """一个聊天文件的块 → [(第一行, 最后一行, 块 id)]（行号从 1 起）。块的字必须一行行对得上才算，对不上的块不给范围（不猜）。
+    lines：文件的所有行；chunks：[(块 id, 块的文字)]。"""
+    at = defaultdict(list)
+    stripped = [ln.strip() for ln in lines]
+    for i, s in enumerate(stripped):
+        if s:
+            at[s].append(i)
+    used = set()
+    out = []
+    for cid, text in chunks:
+        parts = [p.strip() for p in str(text or "").splitlines() if p.strip()]
+        if not parts:
+            continue
+        for start in at.get(parts[0], []):
+            if start in used:
+                continue
+            i, k = start, 0
+            while k < len(parts) and i < len(stripped):
+                if not stripped[i]:
+                    i += 1
+                    continue
+                if stripped[i] != parts[k]:
+                    break
+                i += 1
+                k += 1
+            if k == len(parts):
+                used.add(start)
+                out.append((start + 1, i, cid))
+                break
+    return out
+
+
+def _source_targets(exp_nodes, rows, ep_of_id, brain):
+    """每条经历的出处落到哪些块和瞬间：{ 经历号: [点 id…] }，另返回 { 块 id: (第一行, 最后一行) }。"""
+    root = Path(brain.root)
+    by_source = defaultdict(list)
+    for r in rows:
+        if r.get("kind") == "聊天记录":
+            by_source[r["source"]].append((r["id"], r["text"]))
+    ranges = {}
+
+    def ranges_of(rel):
+        if rel not in ranges:
+            lst = []
+            stem = str(rel).rsplit("/", 1)[-1]
+            chunks = by_source.get("聊天记录/" + stem[:-3]) if stem.endswith(".md") else None
+            if chunks:
+                try:
+                    lst = chat_line_ranges((root / rel).read_text(encoding="utf-8-sig").splitlines(), chunks)
+                except OSError:
+                    lst = []
+            ranges[rel] = lst
+        return ranges[rel]
+
+    refs_table = _read_json(Path(brain.dir) / "经历" / "瞬间出处.json", {}) or {}
+    moments_at = defaultdict(list)
+    for ep, r in (refs_table.get("items") or {}).items():
+        for line in r.get("lines") or []:
+            moments_at[(r.get("file"), int(line))].append(ep)
+    out = {}
+    line_range = {}
+    for n in exp_nodes:
+        ids = []
+        for r in n.get("_refs") or []:
+            line = int(_num(r.get("line")))
+            for ep in moments_at.get((r["file"], line), []):
+                cid = ep_of_id.get(ep)
+                if cid and cid not in ids:
+                    ids.append(cid)
+            for lo, hi, cid in ranges_of(r["file"]):
+                if lo <= line <= hi:
+                    line_range[cid] = (lo, hi)
+                    if cid not in ids:
+                        ids.append(cid)
+                    break
+        out[n["id"]] = ids[:SOURCE_PER_ITEM]
+    return out, line_range
+
+
+def _belief_evidence(brain):
+    """现在的信念（没退下的）撑它、反它的经历号：这些经历一定要在图上。"""
+    ids = set()
+    for b in _read_versioned(Path(brain.dir) / "经历" / "信念.jsonl", "belief"):
+        if not b.get("retired"):
+            ids.update(str(x) for x in (b.get("support") or []))
+            ids.update(str(x) for x in (b.get("against") or []))
+    return ids
+
+
+def _strength_map(brain, now, ids=None):
+    """{ 块 id: (强度, 用上几回) }（ids 给了就只算这些）。算法和数据都是 sleep.py 的，这里只读（递过去还没吸收的只在内存里算，不写盘）。
+    不用 StrengthView：它一上来给所有块算情绪，妹妹 3 万块要好几秒，图只要其中一千多块。加固历史十分钟读一次。"""
+    if not brain.db.exists():
+        return {}
+    try:
+        import sleep as brain_sleep        # sleep.py 引了 graph.py，只能用到时才引
+        with _strength_lock:
+            ctx = _strength_cache.get(brain.id)
+        if not ctx or now - ctx["at"] >= STRENGTH_TTL:
+            corpus = recall.load_corpus(brain.db)
+            store = brain_sleep.load_strength_store(brain)
+            brain_sleep.absorb_recall_log(brain, store, corpus, now=now)
+            ctx = {"at": now, "corpus": corpus, "items": store.get("items") or {}, "demoted": brain_sleep.load_demoted(brain),
+                   "pos": {r["id"]: i for i, r in enumerate(corpus.rows)}, "memo": {}}
+            with _strength_lock:
+                _strength_cache[brain.id] = ctx
+        out = {}
+        for nid in (ctx["pos"] if ids is None else ids):
+            i = ctx["pos"].get(nid)
+            if i is None:
+                continue
+            if nid not in ctx["memo"]:
+                row, th = ctx["corpus"].rows[i], ctx["corpus"].ths[i]
+                events = (ctx["items"].get(th) or {}).get("events") or []
+                st = brain_sleep.strength_at(row, events, now, ctx["demoted"].get(th), brain_sleep.emotion_of(row)[1])
+                ctx["memo"][nid] = (st["strength"], sum(1 for e in events if len(e) > 1 and e[1] == "recall"))
+            out[nid] = ctx["memo"][nid]
+        return out
+    except Exception:  # noqa: BLE001
+        return {}                          # 强度算不出来，图照样给，只是点上没有这两个字段
 
 
 # ───────────────────────────── 收集候选的点 ─────────────────────────────
@@ -954,7 +1231,7 @@ def _entities(brain, nodes, people, budget, other_brain, global_texts=None):
 # ───────────────────────────── 建图 ─────────────────────────────
 
 def _select(cands, limit, entity_budget):
-    """按「重要度 × 新鲜度」挑出最多 limit - entity_budget 个记忆点；聊天记录、单个脑区各有名额上限。身份和身体、心情的点优先留。"""
+    """按「重要度 × 新鲜度」挑出最多 limit - entity_budget 个记忆点；聊天记录、单个脑区各有名额上限。身份和身体、心情的点优先留；语言区（布洛卡、韦尼克）各有保底。"""
     cap = max(MIN_LIMIT // 2, limit - entity_budget)
     chat_cap = max(1, int(cap * CHATLOG_SHARE))
     region_cap = max(3, int(cap * REGION_SHARE))
@@ -970,9 +1247,25 @@ def _select(cands, limit, entity_budget):
     counts = Counter(n["region"] for n in chosen)
     chat = 0
     rest.sort(key=score, reverse=True)
+    # 语言区保底：先把这两区各自分数最高的几个放进来
+    floor = max(3, int(cap * LANG_FLOOR_SHARE))
+    taken = set()
+    for region in LANG_FLOOR_REGIONS:
+        for n in rest:
+            if counts[region] >= floor or len(chosen) >= cap:
+                break
+            if n["region"] != region or (n.get("origin") == "聊天记录" and chat >= chat_cap):
+                continue
+            chosen.append(n)
+            taken.add(n["id"])
+            counts[region] += 1
+            if n.get("origin") == "聊天记录":
+                chat += 1
     for n in rest:
         if len(chosen) >= cap:
             break
+        if n["id"] in taken:
+            continue
         if n.get("origin") == "聊天记录":
             if chat >= chat_cap:
                 continue
@@ -1012,7 +1305,7 @@ def norm_edge_k(edge_k):
         return DEFAULT_EDGE_K
 
 
-LINK_TYPE_ORDER = {"core": 0, "recall": 1, "shared": 2, "mention": 3, "semantic": 4, "adjacent": 5}
+LINK_TYPE_ORDER = {"core": 0, "source": 1, "recall": 2, "shared": 3, "mention": 4, "semantic": 5, "adjacent": 6}
 
 
 def prune_links(links, k):
@@ -1080,23 +1373,46 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
                 text=f"{name}：{note['text']}", source="印象 · " + name, at_ms=note["at"], importance=min(0.85, 0.5 + 0.05 * min(5, d["count"])),
                 emotion=emo, emotion_strength=st, now_ms=now_ms, machine_time=True, skew_ms=skew, origin="印象"))
 
-    # 名额：limit 是总数上限。实体最多 entity_budget 个，身份核心 1 个，想起过的最多 12 个，其余给记忆点
-    if full_mode:
-        entity_budget = max(40, min(FULL_ENTITY_BUDGET, len(cands) // 12))      # 实体数跟着记忆块数走：小脑子别给一堆话题
-        recall_slots = 12
-        chosen = list(cands)                    # 全量：一个不挑
-    else:
-        entity_budget = min(130, max(5, limit // 10))
-        recall_slots = min(12, max(0, limit // 40))
-        chosen = _select(cands, limit - 1 - recall_slots, entity_budget)
-
-    # 刚被想起的：recall-log 最近 N 分钟里出现过的
-    recent_ids, log_entries = _recall_log(brain, recent_min, now_ms, skew)
     ep_of_id = {}
     for rid, i in row_pos.items():
         m = rows[i].get("meta") or {}
         if m.get("epId"):
             ep_of_id[m["epId"]] = rid
+
+    # 经历（L1）和它的出处（记#6）：撑信念的经历一个都不少，它们的出处也放进图，线才连得上
+    exp_nodes = _experience_nodes(brain, now_ms)
+    exp_targets, chunk_lines = _source_targets(exp_nodes, rows, ep_of_id, brain)
+
+    # 名额：limit 是总数上限。实体最多 entity_budget 个，身份核心 1 个，想起过的最多 12 个，经历和它的出处单算，其余给记忆点
+    if full_mode:
+        entity_budget = max(40, min(FULL_ENTITY_BUDGET, len(cands) // 12))      # 实体数跟着记忆块数走：小脑子别给一堆话题
+        recall_slots = 12
+        chosen = list(cands) + exp_nodes        # 全量：一个不挑
+    else:
+        entity_budget = min(130, max(5, limit // 10))
+        recall_slots = min(12, max(0, limit // 40))
+        evidence = _belief_evidence(brain)
+        ranked = sorted(exp_nodes, key=lambda n: (n["id"] not in evidence, -n["importance"], -n["at"], n["id"]))
+        exp_cap = max(sum(1 for n in exp_nodes if n["id"] in evidence), int(limit * EXP_SHARE))
+        exp_kept = ranked[:exp_cap]
+        cand_by_id = {n["id"]: n for n in cands}
+        src_ids = []
+        for n in exp_kept:
+            for cid in exp_targets.get(n["id"], []):
+                if cid in cand_by_id and cid not in src_ids:
+                    src_ids.append(cid)
+        src_ids = src_ids[:int(limit * SOURCE_SHARE)]
+        src_set = set(src_ids)
+        room = limit - 1 - recall_slots
+        if exp_kept or src_ids:
+            room = max(MIN_LIMIT, room - len(exp_kept) - len(src_ids))
+        chosen = _select([n for n in cands if n["id"] not in src_set], room, entity_budget) + [cand_by_id[c] for c in src_ids] + exp_kept
+    for n in chosen:
+        if n["id"] in chunk_lines:
+            n["lines"] = list(chunk_lines[n["id"]])
+
+    # 刚被想起的：recall-log 最近 N 分钟里出现过的
+    recent_ids, log_entries = _recall_log(brain, recent_min, now_ms, skew)
     recent_node_ids = set()
     for x in recent_ids:
         if x in row_pos:
@@ -1240,6 +1556,15 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
             tid = pid if pid in nodes_by_id else ep_of_id.get(pid)
             if tid:
                 link(n["id"], tid, "recall", 0.7)
+    # 出处：经历 — 它出处所在的块、瞬间（文件 + 行现对出来的，记#6）；经历 — 涉及的人（人名对照，记#7）
+    person_of = {"owner": "ent:person:owner", "sister": "ent:person:sister", "fish": "ent:person:whale"}
+    for n in chosen:
+        if n["type"] != "experience":
+            continue
+        for tid in exp_targets.get(n["id"], []):
+            link(n["id"], tid, "source", 0.85)
+        for pid in n.get("people") or []:
+            link(n["id"], person_of[pid], "mention", 0.5)
     # 身份核心：各页连到中心；中心连老大、对方、此刻的心情和作息
     for n in ident:
         link(self_id, n["id"], "core", 0.9)
@@ -1265,6 +1590,13 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
         if str(n["id"]).startswith("recall:") and _num(n["at"]) >= now_ms - recent_min * 60000.0:
             n["recentlyRecalled"] = True
 
+    # 记忆强度（记#10）：索引块才有；经历、实体这些没有
+    strength = _strength_map(brain, now, [n["id"] for n in chosen])
+    for n in chosen:
+        st = strength.get(n["id"])
+        if st:
+            n["strength"], n["usedCount"] = round(float(st[0]), 3), int(st[1])
+
     # 清内部字段，整理输出
     counts = Counter(n["region"] for n in chosen)
     t_layout = time.time()
@@ -1284,6 +1616,7 @@ def build_graph(brain, limit=DEFAULT_LIMIT, now=None, recent_min=RECENT_RECALL_M
         n = dict(n)
         n.pop("_src", None)
         n.pop("_picks", None)
+        n.pop("_refs", None)
         n["x"], n["y"] = pos[n["id"]]
         full[n["id"]] = n
         light = {k: v for k, v in n.items() if k != "text"}
@@ -1316,7 +1649,8 @@ def _sig(brain, coarse=False, now=None):
     """缓存指纹：这些文件一变，图就该重算。coarse=True（全量图用）：激素 / 心情文件几分钟就写一次，按 5 分钟一格算；再加一个 30 分钟的
     时间格（新鲜度会慢慢变），这样全量图（要好几秒才能算好）不会因为激素每动一下就重算。"""
     aux = _aux(brain)
-    files = [brain.db, brain.pressed]
+    exp_dir = Path(brain.dir) / "经历"
+    files = [brain.db, brain.pressed, exp_dir / "经历.jsonl", exp_dir / "信念.jsonl", exp_dir / "瞬间出处.json"]
     volatile = []
     for k in ("hormones", "mood", "social"):
         if aux.get(k):
@@ -1334,7 +1668,10 @@ def _sig(brain, coarse=False, now=None):
 
 
 STALE_MAX_S = 6 * 3600          # 全量图旧了也先给（后台重算），旧到这个程度才让请求等着新的
-MIN_BG_AGE_S = 20.0             # 后台重算之间至少隔这么久
+MIN_BG_AGE_S = 20.0             # 后台重算之间至少隔这么久（页面打开着时）
+# 2026-11-23：没人看的时候（服务自己预热）全量图至少隔 30 分钟才后台重算。全量图指纹带激素 / 心情 5 分钟一格，
+# 原来每 4 分钟预热一次就重算一次（妹妹的图 6.5 万个点，一次 82 秒、约 3 个核），记忆服务常年占 1.3～1.5 个核。
+WARM_BG_MIN_AGE_S = 1800.0
 _build_locks = {}
 _bg_running = set()
 
@@ -1352,7 +1689,7 @@ def _bg_rebuild(brain, key, limit, edge_k, recent_min, sig):
             _bg_running.discard(key)
 
 
-def _entry(brain, key, limit, edge_k, recent_min, now, ttl):
+def _entry(brain, key, limit, edge_k, recent_min, now, ttl, bg_min_age=None):
     """取缓存里的图（没有 / 过期就算）。全量图（要好几秒）用「先给旧的、后台悄悄重算」：页面随时秒开。"""
     full_mode = limit == 0
     sig = _sig(brain, coarse=full_mode, now=now)
@@ -1362,7 +1699,7 @@ def _entry(brain, key, limit, edge_k, recent_min, now, ttl):
         if fresh:
             return ent
         if ent and full_mode and now - ent["at"] < STALE_MAX_S:
-            if key not in _bg_running and now - ent["at"] >= MIN_BG_AGE_S:
+            if key not in _bg_running and now - ent["at"] >= (MIN_BG_AGE_S if bg_min_age is None else bg_min_age):
                 _bg_running.add(key)
                 threading.Thread(target=_bg_rebuild, args=(brain, key, limit, edge_k, recent_min, sig), daemon=True, name="graph-rebuild").start()
             return ent
@@ -1379,7 +1716,7 @@ def _entry(brain, key, limit, edge_k, recent_min, now, ttl):
         return ent
 
 
-def get_graph(brain, limit=DEFAULT_LIMIT, recent_min=RECENT_RECALL_MIN, recent_only=False, now=None, ttl=None, edge_k=DEFAULT_EDGE_K, compact=False):
+def get_graph(brain, limit=DEFAULT_LIMIT, recent_min=RECENT_RECALL_MIN, recent_only=False, now=None, ttl=None, edge_k=DEFAULT_EDGE_K, compact=False, bg_min_age=None):
     """带缓存的图：结构 45 秒内不重算（索引或状态文件变了就重算）；「刚想起」的标记每次另算，所以 30 秒一刷也不重。
     compact=True：线用 [源点序号, 终点序号, 类型序号, 权重] 的数组表示（序号 = nodes 里的位置，类型名在 linkTypes 里），全量时能少三分之一的体积。
     limit=0 = 全量：缓存按指纹（索引 / 印象 / 看过的文件变了，或激素心情隔了几分钟）失效，失效后先给旧的、后台重算。"""
@@ -1390,7 +1727,7 @@ def get_graph(brain, limit=DEFAULT_LIMIT, recent_min=RECENT_RECALL_MIN, recent_o
         ttl = GRAPH_CACHE_TTL
     now = time.time() if now is None else now
     key = (brain.id, limit, edge_k)
-    ent = _entry(brain, key, limit, edge_k, recent_min, now, ttl)
+    ent = _entry(brain, key, limit, edge_k, recent_min, now, ttl, bg_min_age=bg_min_age)
     graph = ent["graph"]
     # 刚想起的标记：每次按 recall-log 重算（很便宜）
     skew = memindex.clock_skew_ms(brain)
@@ -1435,7 +1772,7 @@ def warm(brain_ids=None, limit=0):
             if not b.db.exists():
                 ok_all = False
                 continue
-            get_graph(b, limit=limit)
+            get_graph(b, limit=limit, bg_min_age=WARM_BG_MIN_AGE_S)
         except Exception:  # noqa: BLE001
             ok_all = False
     return ok_all
@@ -1474,6 +1811,12 @@ def node_detail(brain, nid, now=None):
                 node.pop("_src")
                 node["neighbors"] = []
                 break
+    if node is None and nid.startswith("e_"):       # 经历：图里没缓存到时现读
+        for n in _experience_nodes(brain, (time.time() if now is None else now) * 1000.0 - memindex.clock_skew_ms(brain)):
+            if n["id"] == nid:
+                node = {k: v for k, v in n.items() if k != "_refs"}
+                node["neighbors"] = []
+                break
     if node is None:
         return None
     node = dict(node)
@@ -1486,5 +1829,7 @@ def node_detail(brain, nid, now=None):
 def clear_cache():
     with _lock:
         _cache.clear()
+    with _strength_lock:
+        _strength_cache.clear()
     with _layout_lock:
         _layout_cache.clear()

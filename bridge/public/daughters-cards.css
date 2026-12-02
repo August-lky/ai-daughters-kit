@@ -1,0 +1,171 @@
+/* 全部区块页（daughters.html）和器官详情页（organ.html）共用的样式。唯一源头是这个文件：改完跑 node scripts/sync-daughters-cards.mjs，原样抄进两页的 <style data-daughters-cards>。 */
+:root{
+  --bg:#f5f6f2; --card:#ffffff; --ink:#26312c; --muted:#6b776f; --line:#dde2da; --accent:#2a9d8f; --accent2:#c0562b;
+  --chip:#eef2ec; --ok:#2f9e5b; --bad:#c0392b; --warn:#b7791f; --think:#7b61c9; --shadow:0 1px 3px rgba(30,50,40,.08);
+  --add:#e3f4e6; --del:#fbe4e1; --fish:#2a7fb8; --sis:#b0643a;
+}
+:root[data-theme="dark"]{
+  --bg:#0f1514; --card:#162120; --ink:#dce6e0; --muted:#8a9a92; --line:#2b3935; --accent:#4cc3b3; --accent2:#ef8a5b;
+  --chip:#1d2927; --ok:#58c98a; --bad:#ef6f61; --warn:#e5b25d; --think:#a591e8; --shadow:none;
+  --add:#17341f; --del:#3d1d1a; --fish:#6fb6e8; --sis:#e0956a;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.55 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--accent)}
+.bar{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.bar h1{font-size:17px;margin:0;letter-spacing:.1em}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:4px 14px;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--accent);color:#fff}
+.sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);border-radius:6px;padding:3px 10px}
+.ghost:hover{border-color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:5px;background:var(--chip);border-radius:999px;padding:1px 10px;font-size:12.5px;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block}
+.dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)} .dot.warn{background:var(--warn)}
+nav.jump{display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 14px;font-size:13px;background:var(--bg);border-bottom:1px solid var(--line)}
+nav.jump a{text-decoration:none;color:var(--muted)} nav.jump a:hover{color:var(--accent)}
+#banner{display:none;margin:10px 14px 0;padding:8px 12px;border:1px solid var(--bad);border-radius:8px;color:var(--bad);background:var(--card)}
+main{padding:12px 14px 60px;max-width:1700px;margin:0 auto}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;align-items:start}
+body.mode-fish .row,body.mode-sister .row{grid-template-columns:1fr;max-width:900px;margin-left:auto;margin-right:auto}
+body.mode-fish .cell[data-who="sister"],body.mode-sister .cell[data-who="fish"]{display:none}
+@media (max-width:1000px){.row{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);min-width:0}
+.chead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.chead h2{font-size:15px;margin:0}
+.chead .who-fish{color:var(--fish)} .chead .who-sister{color:var(--sis)}
+.chead .meta{margin-left:auto;font-size:12px;color:var(--muted)}
+.cbody{padding:10px 12px}
+.dim{color:var(--muted)}
+.small{font-size:12.5px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin:0 0 6px}
+.kv dt{color:var(--muted)} .kv dd{margin:0}
+.badge{display:inline-block;border-radius:6px;padding:0 8px;font-size:12.5px;background:var(--chip)}
+.badge.ok{background:var(--ok);color:#fff} .badge.sleep{background:#5b6fb7;color:#fff} .badge.bad{background:var(--bad);color:#fff} .badge.warn{background:var(--warn);color:#fff}
+.sub{font-weight:600;margin:12px 0 4px;font-size:13.5px}
+.sub:first-child{margin-top:0}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500}
+pre.txt,.txt{white-space:pre-wrap;word-break:break-word;margin:0}
+.box{background:var(--chip);border-radius:8px;padding:6px 10px;margin:4px 0;max-height:300px;overflow:auto}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
+.tabs button{border:1px solid var(--line);background:transparent;border-radius:6px;padding:1px 9px;font-size:13px}
+.tabs button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.scroll{max-height:380px;overflow:auto}
+.bars{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:3px 12px}
+.bar1{display:flex;align-items:center;gap:6px;font-size:12.5px}
+.bar1 .nm{width:4.4em;color:var(--muted);flex:none}
+.bar1 .tr{flex:1;height:7px;background:var(--chip);border-radius:4px;overflow:hidden}
+.bar1 .fl{height:100%;background:var(--accent)}
+.bar1 .vl{width:3em;text-align:right;font-variant-numeric:tabular-nums}
+.felt{border-left:3px solid var(--accent);padding:2px 10px;margin:6px 0;color:var(--ink)}
+.big{font-size:30px;font-weight:600;line-height:1}
+.ctx{margin:4px 0}
+.ctx .tr{height:8px;background:var(--chip);border-radius:4px;overflow:hidden}
+.ctx .fl{height:100%;background:var(--accent)} .ctx .fl.hot{background:var(--warn)} .ctx .fl.hotter{background:var(--bad)}
+svg.chart{width:100%;height:auto;display:block}
+svg.chart text{fill:var(--muted);font-size:10px}
+.chart-tip{position:fixed;z-index:50;display:none;max-width:320px;padding:4px 8px;border-radius:6px;background:var(--ink);color:var(--bg);font-size:12px;line-height:1.4;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.legend{display:flex;flex-wrap:wrap;gap:3px 8px;margin:4px 0}
+.legend button{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:transparent;border-radius:999px;padding:0 8px;font-size:12px}
+.legend button.off{opacity:.4}
+.legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
+.diff div{font-family:Consolas,monospace;font-size:12.5px;white-space:pre-wrap;word-break:break-word;padding:0 6px}
+.diff .a{background:var(--add)} .diff .d{background:var(--del)}
+/* 实时区 */
+.live{border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.livehead{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:4px 8px;border-bottom:1px solid var(--line);font-size:12.5px}
+.livelist{height:360px;overflow:auto;padding:6px 8px;scroll-behavior:auto}
+.ent{margin:3px 0;font-size:13px;word-break:break-word}
+.ent .t{color:var(--muted);font-size:11.5px;margin-right:6px;font-variant-numeric:tabular-nums}
+.ent.div{color:var(--muted);font-size:12px;border-top:1px dashed var(--line);padding-top:3px;margin-top:8px}
+.ent.think{color:var(--think)} .ent.think .txt{display:block;font-style:italic;max-height:9.5em;overflow:auto;border-left:2px solid var(--think);padding-left:8px;margin:2px 0}
+.ent.thinking{color:var(--think)}
+.ent.thinking.open .thk::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--think);margin-left:6px;animation:pl 1s infinite}
+@keyframes pl{50%{opacity:.2}}
+.ent.text .txt{display:inline}
+.ent.tool{color:var(--ink)} .ent.tool .nm{font-family:Consolas,monospace;background:var(--chip);border-radius:4px;padding:0 5px}
+.ent.tool .args{color:var(--muted);font-family:Consolas,monospace;font-size:12px}
+.ent.tool .st{font-size:12px;margin-left:6px}
+.st.okc{color:var(--ok)} .st.badc{color:var(--bad)} .st.run{color:var(--warn)}
+.ent.sent{border-left:3px solid var(--ok);padding-left:8px;background:var(--card)}
+.ent.unsaid{border-left:3px solid var(--warn);padding-left:8px;background:var(--card)}
+.ent.note{color:var(--warn)}
+.ent.err{color:var(--bad);font-size:12px;padding-left:1.5em}
+.pins{display:grid;gap:4px;margin:6px 0}
+.pin{border-left:3px solid var(--line);padding:1px 8px;font-size:13px}
+.pin.s{border-color:var(--ok)} .pin.u{border-color:var(--warn)}
+/* 操作 */
+.acts{display:grid;gap:10px}
+.acts fieldset{border:1px solid var(--line);border-radius:8px;margin:0;padding:8px 10px}
+.acts legend{padding:0 6px;color:var(--muted);font-size:12.5px}
+.acts textarea{width:100%;min-height:58px;resize:vertical;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:4px 6px}
+.acts select{border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:2px 6px}
+.acts .line{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:6px}
+.btn{border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:6px;padding:3px 14px}
+.btn.alt{background:transparent;color:var(--accent)}
+.btn.danger{border-color:var(--accent2);background:transparent;color:var(--accent2)}
+.btn:disabled{opacity:.45;cursor:default}
+.res{font-size:12.5px;margin-top:4px;min-height:1.2em}
+.res.ok{color:var(--ok)} .res.bad{color:var(--bad)}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);max-width:420px;padding:16px 18px}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+dialog .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+/* 器官块（耳朵……） */
+.organ-item{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;background:var(--bg)}
+.organ-item:first-child{margin-top:0}
+.organ-head{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.organ-head b{font-size:14px}
+.organ-main{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;align-items:flex-start}
+.thumb{width:150px;flex:none;border:1px solid var(--line);border-radius:6px;background:var(--card);overflow:hidden;cursor:zoom-in}
+.thumb img{display:block;width:100%;height:auto}
+.thumb.none{cursor:default;min-height:60px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12.5px;padding:6px;text-align:center}
+.organ-side{flex:1;min-width:200px}
+.nums{display:flex;flex-wrap:wrap;gap:4px 6px;margin:2px 0 6px}
+.nums .chip b{font-variant-numeric:tabular-nums}
+.nums .chip.key{background:var(--accent);color:#fff}
+.said{border-left:3px solid var(--accent);padding:2px 10px;margin:4px 0;background:var(--card)}
+.said .who{color:var(--muted);font-size:12px;margin-right:6px}
+/* 新器官块：身体 / 神经 / 关系 / 睡眠和梦 */
+.org-cols{display:flex;flex-wrap:wrap;gap:6px 24px}
+.org-col{flex:1 1 240px;min-width:0}
+.bar1.wide .nm{width:6.6em}
+.bars.w2{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.bar1 .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hist{display:flex;gap:6px;align-items:flex-end;margin:6px 0 4px;max-width:360px}
+.hcol{flex:1;text-align:center;font-size:11.5px;min-width:0}
+.hbar{background:var(--accent);border-radius:3px 3px 0 0;margin:0 auto;width:70%}
+.hn{font-variant-numeric:tabular-nums}
+.ngbox{max-width:620px}
+svg.ngraph{width:100%;height:auto;display:block;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+svg.ngraph .ng-t{fill:var(--muted);font-size:2.6px}
+@media (max-width:600px){main{padding:10px 8px 60px}.cbody{padding:8px}.bar1.wide .nm{width:5.6em}.big{font-size:26px}.bars,.bars.w2{grid-template-columns:1fr}}
+/* 只看一块（从人体页点进来）：隐藏别的行和跳转条 */
+body.view-one .row,body.view-one nav.jump{display:none}
+body.view-one .row.is-target{display:grid}
+/* 2026-11-05 老大：器官 / 身体类的块归到「人体」页签，不在「全部区块」长页面里显示（只能从人体页 ?view= 进来单看） */
+body:not(.view-one) .row.organ-only{display:none}
+.viewbar{display:none;margin:10px 14px 0;gap:6px 14px;align-items:center;flex-wrap:wrap}
+body.view-one .viewbar{display:flex}
+/* 2026-11-05 老大：从人体页「完整页 →」进来的是这个器官的详细状态页：顶上只有一个「← 返回身体」，全站顶栏、看谁切换、跳转条、「显示全部区块」都收起来 */
+body.from-body .bar,body.from-body #viewName,body.from-body #showAll{display:none !important}
+body.from-body .viewbar{position:sticky;top:0;z-index:20;margin:0;padding:10px 14px;background:var(--bg);border-bottom:1px solid var(--line)}
+body.from-body [data-sec]{scroll-margin-top:60px}
+.viewbar a.back{font-weight:600;text-decoration:none;border:1px solid var(--accent);border-radius:6px;padding:2px 12px}
+[data-sec]{scroll-margin-top:72px}
+@media (max-width:640px){[data-sec]{scroll-margin-top:210px}}
+[data-sec].hl{animation:hl 2.4s ease-out 1}
+@keyframes hl{0%,35%{box-shadow:0 0 0 3px var(--accent);border-radius:6px}100%{box-shadow:0 0 0 3px transparent}}
+.seg a{border:0;background:transparent;padding:4px 14px;border-right:1px solid var(--line);text-decoration:none;color:inherit;display:inline-block}
+.seg a:last-child{border-right:0}
+.seg a[aria-current="page"]{background:var(--accent);color:#fff}
+.seg a:not([aria-current]):hover{color:var(--accent)}
+#imgDlg{max-width:96vw;padding:8px}
+#imgDlg img{display:block;max-width:92vw;max-height:80vh;height:auto}

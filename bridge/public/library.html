@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>图书馆 · 她们俩</title>
+<!--
+  2026-10-30 老大：图书馆独立在她们身体之外，控制台单独一页，从人体总览（body.html）进。这一页只给老大看（女儿们不知道有控制台）。
+  两个标签页：
+    · 梗百科（2026-11-11 老大：梗标签换成梗百科；手搓的那本热梗 11-09 起就退役了，接口和数据留着、页面不再用）：
+      读的是妹妹梗百科插件里那份 memes.db（姐姐的 search_meme_wiki、看图对梗也读它），她们查到的就是这里看到的。只读：搜、看详情；
+      看详情时可以勾「教给她们」——写进她们各自脑子里的梗本（来源写「梗百科」、第一次碰到写「老大教的」），意思可以先改成自己的话再教。
+      梗百科本身一个字不改；不经图书馆服务，图书馆服务没在跑也能看。
+    · 书架（只读）：每本书、她们各自想读 / 在读 / 读完了、读到哪、每天读了多少字（上限只在这里看得到），以及放书的目录（老大送的书）。
+  后端是 src/library-console.js（书架代理到图书馆自己的小服务 127.0.0.1:3212，图书馆服务的令牌不会到这个页面里；梗百科直接读词库）。
+  令牌和其它页一样：?token= 进来存起来并从地址栏抹掉，请求带 x-console-token。原生 JS，不依赖外网，所有数据用 textContent 写进页面（不拼 HTML）。
+-->
+<style>
+:root{
+  --bg:#f5f6f2; --card:#ffffff; --ink:#26312c; --muted:#6b776f; --line:#dde2da; --accent:#2a9d8f; --accent2:#c0562b;
+  --chip:#eef2ec; --ok:#2f9e5b; --bad:#c0392b; --warn:#b7791f; --shadow:0 1px 3px rgba(30,50,40,.08);
+  --fish:#2a7fb8; --sis:#b0643a;
+}
+:root[data-theme="dark"]{
+  --bg:#0f1514; --card:#162120; --ink:#dce6e0; --muted:#8a9a92; --line:#2b3935; --accent:#4cc3b3; --accent2:#ef8a5b;
+  --chip:#1d2927; --ok:#58c98a; --bad:#ef6f61; --warn:#e5b25d; --shadow:none;
+  --fish:#6fb6e8; --sis:#e0956a;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.55 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px 9px}
+button{cursor:pointer}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button.warn{color:var(--bad);border-color:var(--bad)}
+button:disabled{opacity:.5;cursor:default}
+textarea{width:100%;min-height:60px}
+a{color:var(--accent)}
+.bar{position:sticky;top:0;z-index:30;background:var(--card);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.bar h1{font-size:17px;margin:0;letter-spacing:.1em}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button,.seg a{border:0;border-radius:0;background:transparent;padding:4px 14px;border-right:1px solid var(--line);text-decoration:none;color:inherit;display:inline-block}
+.seg button:last-child,.seg a:last-child{border-right:0}
+.seg button[aria-pressed="true"],.seg a[aria-current="page"]{background:var(--accent);color:#fff}
+.seg a:not([aria-current]):hover{color:var(--accent)}
+.sp{flex:1}
+.ghost{background:transparent;border:1px solid var(--line);border-radius:6px;padding:3px 10px}
+.ghost:hover{border-color:var(--accent)}
+.dim{color:var(--muted)} .small{font-size:12.5px}
+#banner{display:none;margin:10px 14px 0;padding:8px 12px;border:1px solid var(--bad);border-radius:8px;color:var(--bad);background:var(--card)}
+main{padding:14px 14px 40px;max-width:1400px;margin:0 auto}
+.cols{display:grid;grid-template-columns:minmax(300px,1fr) minmax(320px,1.2fr);gap:14px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;min-width:0}
+.card h2{font-size:15px;margin:0 0 8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chip{display:inline-block;background:var(--chip);border-radius:999px;padding:0 9px;font-size:12.5px;color:var(--muted);margin-right:4px}
+.chip.flag{color:var(--bad)} .chip.ok{color:var(--ok)}
+ul.list{list-style:none;margin:10px 0 0;padding:0}
+li.item{padding:7px 8px;border-radius:6px;cursor:pointer;border-bottom:1px solid var(--line)}
+li.item:hover,li.item.on{background:var(--chip)}
+li.item b{margin-right:6px}
+li.item .b{color:var(--muted);font-size:13px;display:block;overflow-wrap:anywhere}
+li.dimmed{opacity:.55}
+label.f{display:block;margin:8px 0 2px;color:var(--muted);font-size:12.5px}
+.hist{font-size:12.5px;color:var(--muted);margin:4px 0;overflow-wrap:anywhere}
+#msg{min-height:1.4em;color:var(--ok);font-size:13px}
+#msg.err{color:var(--bad)}
+.teach{margin-top:12px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px}
+.teach label{margin-right:14px;white-space:nowrap}
+.hide{display:none!important}
+table{border-collapse:collapse;width:100%}
+th,td{border-bottom:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{color:var(--muted);font-weight:400;font-size:12.5px}
+.who-fish{color:var(--fish)} .who-sister{color:var(--sis)}
+.tablewrap{overflow-x:auto}
+@media (max-width:820px){ .cols{grid-template-columns:1fr} }
+@media (max-width:640px){ main{padding:10px 8px 30px} .bar{padding:6px 8px} }
+</style>
+<style data-theme-dark>
+/* 控制台统一深色主题（2026-11-05，老大看了 3D 大脑页喜欢它的深色，要所有控制台页面都换成同款）。
+   这一份是唯一的源头：改这里，再跑 node scripts/sync-theme.mjs，脚本把它原样抄进每个页面 head 末尾那段带 data-theme-dark 标记的 style 里。
+   （不用 link 引用：桥接的令牌闸门要请求头，样式表请求带不了，会 403。）
+   做法：每个页面原来都有自己的深色（data-theme="dark"），sync 脚本另在 head 最前面放一行脚本把主题固定成深色，
+   这里再把各页共用的颜色变量统一成 3D 大脑那一套（深海军蓝底、青色强调、金色点缀），并照顾按钮、输入框、表格、对话框这些。
+   只改样子，不动功能。:root:root:root 是为了压过各页自己的 :root[data-theme] 和媒体查询（特异性更高、又在最后）。 */
+
+:root:root:root {
+  color-scheme: dark;
+  /* 3D 大脑的那一套 */
+  --t-bg: #010810; --t-bg2: #041222; --t-panel: #071626; --t-panel2: #0a1d31; --t-sunken: #030d18;
+  --t-line: #173450; --t-line2: #22496b; --t-ink: #d7ecff; --t-ink-strong: #f2f9ff; --t-dim: #8fb3cf; --t-dim2: #6c8fac;
+  --t-accent: #46dfff; --t-accent-ink: #02131f; --t-accent-soft: rgba(70, 223, 255, .14); --t-gold: #ffb43c;
+  --t-ok: #4fd8a0; --t-bad: #ff7a7a; --t-warn: #ffc46b;
+
+  /* 各页通用的名字（daughters / body / library / brain / home / soul / chess） */
+  --bg: var(--t-bg); --card: var(--t-panel); --panel: rgba(7, 22, 38, .93); --ink: var(--t-ink); --muted: var(--t-dim);
+  --line: var(--t-line); --accent: var(--t-accent); --accent2: var(--t-gold); --chip: #0c2136;
+  --ok: var(--t-ok); --bad: var(--t-bad); --warn: var(--t-warn); --warm: var(--t-gold); --think: #b39bff; --sleepc: #9aa8ff;
+  --shadow: 0 0 0 1px rgba(80, 190, 255, .06), 0 8px 24px rgba(0, 0, 0, .45);
+  --add: #0f3324; --del: #3a1820; --fish: #6fc8ff; --sis: #ffae7a; --fishSoft: #0b2233; --sisSoft: #2a1a12; --warnBg: #3a1d14;
+  --grid: rgba(80, 190, 255, .06); --halo: var(--t-bg);
+
+  /* 控制台（console.html）自己的那一大套 */
+  --surface: var(--t-panel); --surface-subtle: #081a2c; --surface-sunken: var(--t-sunken); --surface-hover: #0d2540;
+  --surface-chip: #0c2136; --surface-chip-strong: #12304c; --surface-open: #081a2c;
+  --topbar-bg: rgba(1, 8, 16, .94); --save-bar-bg: rgba(4, 18, 34, .96); --overlay: rgba(0, 4, 10, .66);
+  --card-border: var(--t-line); --border: var(--t-line); --border-input: var(--t-line2); --border-chip: var(--t-line);
+  --border-strong: var(--t-line2); --border-dashed: var(--t-line2); --border-subtle: #0f2840;
+  --text: var(--t-ink); --text-strong: var(--t-ink-strong); --text-input: var(--t-ink); --text-secondary: var(--t-dim);
+  --label: var(--t-dim); --muted-soft: var(--t-dim2); --placeholder: #5f81a0; --icon: var(--t-dim); --eyebrow: var(--t-accent);
+  --code-fg: #9fd8ff; --code-fg-strong: #c4e8ff; --pre-fg: #a9c8e0;
+  --accent-hover: #7be9ff; --accent-border: var(--t-accent); --accent-soft-bg: var(--t-accent-soft); --accent-soft-bg-active: rgba(70, 223, 255, .2);
+  --accent-soft-fg: var(--t-accent); --accent-soft-fg-muted: #7fc6dd; --accent-border-soft: rgba(70, 223, 255, .35);
+  --accent-border-soft-hover: rgba(70, 223, 255, .5); --accent-border-active: var(--t-accent); --accent-border-hover: #7be9ff;
+  --accent-border-focus: var(--t-accent); --accent-ring: rgba(70, 223, 255, .12);
+  --danger: #2a1018; --danger-border: #6b2a35; --danger-hover-bg: #3a1622; --err: var(--t-bad);
+  --pill-blue-bg: rgba(70, 223, 255, .14); --pill-blue-fg: #7be9ff; --pill-green-bg: rgba(79, 216, 160, .14); --pill-green-fg: var(--t-ok);
+  --pill-red-bg: rgba(255, 122, 122, .14); --pill-red-fg: var(--t-bad);
+  --warn-bg: rgba(255, 180, 60, .1); --warn-border: rgba(255, 180, 60, .35); --warn-fg: var(--t-warn); --warn-fg-strong: var(--t-gold);
+  --dot-idle: #5fae9c; --dot-offline: #5a6f85; --focus-ring: var(--t-accent); --focus-ring-modal: var(--t-accent);
+  --toast-bg: #0c2136; --toast-fg: var(--t-ink);
+  --shadow-card: 0 0 0 1px rgba(80, 190, 255, .05), 0 10px 28px rgba(0, 0, 0, .4); --shadow-md: 0 4px 15px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 15px 45px rgba(0, 0, 0, .55); --shadow-modal: 0 24px 80px rgba(0, 0, 0, .7); --shadow-log: 0 6px 30px rgba(0, 0, 0, .5);
+  --decor-a: rgba(70, 223, 255, .06); --decor-b: rgba(213, 59, 255, .05);
+}
+
+/* 底色：深海军蓝，上面一层很淡的青、紫光晕（跟 3D 大脑的背景一样的意思） */
+html:root:root { background: var(--t-bg); }
+body {
+  background: radial-gradient(1200px 700px at 12% -10%, rgba(0, 150, 220, .10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(213, 59, 255, .06), transparent 55%), var(--t-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--t-ink);
+  font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+::selection { background: rgba(70, 223, 255, .32); color: #fff; }
+a { color: var(--t-accent); }
+a:hover { color: #7be9ff; }
+hr { border-color: var(--t-line); }
+
+/* 按钮：深底、细青边，按下 / 选中是青色 */
+button, .btn, input[type="button"], input[type="submit"] {
+  color: var(--t-ink);
+  background-color: rgba(10, 30, 50, .75);
+  border-color: var(--t-line2);
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--t-accent); color: #fff; }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { border-color: var(--t-accent); color: #fff; background-color: rgba(0, 120, 170, .45); }
+/* 各页「选中 / 主按钮」原来是强调色实底配白字；强调色换成亮青以后白字看不清，统一成 3D 大脑那种：半透明青底、青边、白字 */
+.seg button[aria-pressed="true"], .seg a[aria-current="page"], .tabs button[aria-pressed="true"], .btn, button.primary, button.active, .primary {
+  background: rgba(0, 120, 170, .5); border-color: var(--t-accent); color: #fff;
+}
+.btn:hover, button.primary:hover:not(:disabled), button.active:hover, .primary:hover { background: rgba(0, 140, 195, .62); }
+/* 小标签：实底改成同色淡底 + 同色字 */
+.badge.ok { background: rgba(79, 216, 160, .16); color: var(--t-ok); }
+.badge.warn { background: rgba(255, 196, 107, .16); color: var(--t-warn); }
+.badge.bad { background: rgba(255, 122, 122, .16); color: var(--t-bad); }
+.nums .chip.key { background: rgba(70, 223, 255, .16); color: var(--t-accent); }
+
+/* 输入框、下拉、多行 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea {
+  color: var(--t-ink);
+  background-color: var(--t-sunken);
+  border-color: var(--t-line2);
+}
+input::placeholder, textarea::placeholder { color: #5f81a0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--t-accent); box-shadow: 0 0 0 3px rgba(70, 223, 255, .16); }
+select option { background: var(--t-panel); color: var(--t-ink); }
+input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter { accent-color: var(--t-accent); }
+:focus-visible { outline-color: var(--t-accent); }
+
+/* 表格 */
+table { border-color: var(--t-line); }
+th { color: var(--t-dim); background-color: rgba(10, 30, 50, .6); border-color: var(--t-line); }
+td { border-color: var(--t-line); }
+tbody tr:hover td { background-color: rgba(70, 223, 255, .04); }
+
+/* 对话框、折叠块、代码 */
+dialog { color: var(--t-ink); background: var(--t-panel); border: 1px solid var(--t-line2); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .7); }
+dialog::backdrop { background: rgba(0, 4, 10, .66); }
+details > summary { color: var(--t-ink); }
+code, kbd, pre { color: #a9d8f5; }
+pre, code { background-color: rgba(3, 13, 24, .8); }
+mark { background: rgba(255, 180, 60, .28); color: #fff; }
+
+/* 滚动条 */
+* { scrollbar-color: #1d4566 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #16364f; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #22557a; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 主题固定成深色了，各页原来的「深浅色」开关就收起来（开关本身的代码没动） */
+#themeBtn, #themeToggle { display: none !important; }
+
+/* ── 共用顶栏（public/nav.js 放进各页顶栏）：第一行站名 + 全站入口（当前页高亮）+ 最右北京时间，第二行是这一页自己的工具 ── */
+.site-bar-host { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; padding-bottom: 8px; justify-content: flex-start; }
+.site-dup { display: none !important; }
+#siteNav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#siteNav .site-name { font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--t-ink-strong); white-space: nowrap; }
+#siteNav .site-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#siteNav .site-links a {
+  color: var(--t-ink); text-decoration: none; font-size: 13px; line-height: 1.4; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--t-line2); border-radius: 14px; background: rgba(10, 30, 50, .7);
+}
+#siteNav .site-links a:hover { border-color: var(--t-accent); color: #fff; }
+#siteNav .site-links a[aria-current="page"] { border-color: var(--t-accent); color: #fff; background: rgba(0, 120, 170, .5); }
+/* 第一行：站名 + 全站入口 ……… 北京时间；第二行：这一页自己的工具（site-gap 是换行用的空元素） */
+#siteNav { order: -3; }
+#siteClock { order: -2; margin-left: auto; color: var(--t-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-gap { order: -1; flex: 0 0 100%; height: 0; }
+[data-site-tools] { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+@media (max-width: 760px) {
+  #siteNav { gap: 6px; }
+  #siteNav .site-name { display: none; }
+  #siteNav .site-links a { padding: 2px 8px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>图书馆</h1>
+  <nav class="seg" aria-label="页面">
+    <a href="/body.html">人体</a><a href="/daughters.html">全部区块</a><a href="/brain.html">大脑</a><a href="/library.html" aria-current="page">图书馆</a>
+  </nav>
+  <div class="seg" id="tabSeg" role="group" aria-label="看什么">
+    <button type="button" data-t="memes" aria-pressed="true">梗百科</button><button type="button" data-t="shelf" aria-pressed="false">书架</button>
+  </div>
+  <span class="chip" id="svc">图书馆服务：看看…</span>
+  <span id="msg"></span>
+  <span class="sp"></span>
+  <button class="ghost" id="themeBtn" type="button">深浅色</button>
+</div>
+<div id="banner"></div>
+<main>
+  <div id="tab-memes">
+    <div class="dim small" id="stats" style="margin-bottom:8px"></div>
+    <div class="cols">
+      <section class="card">
+        <div class="row">
+          <input id="q" type="search" placeholder="搜梗（名字、别名、标签、半句都行）" style="flex:1;min-width:140px">
+        </div>
+        <div class="row" style="margin-top:8px">
+          <span id="total" class="chip"></span>
+          <button id="prev" type="button">上一页</button><button id="next" type="button">下一页</button>
+        </div>
+        <ul class="list" id="list"></ul>
+      </section>
+      <section class="card" id="detail">
+        <div class="dim">点左边的一条，在这里看详情；想让她们记住，可以在详情里教给她们。梗百科是只读的，这里不改它。</div>
+      </section>
+    </div>
+  </div>
+  <div id="tab-shelf" class="hide">
+    <section class="card" style="margin-bottom:14px">
+      <h2>放书的地方</h2>
+      <div class="hist" id="giftInfo"></div>
+    </section>
+    <section class="card" style="margin-bottom:14px">
+      <h2>书架上的书</h2>
+      <div class="tablewrap"><table id="shelfTable"><thead><tr><th>书</th><th>来源</th><th>字数</th><th>小鲸鱼</th><th>姐姐</th><th>一起读</th><th>书签</th></tr></thead><tbody></tbody></table></div>
+      <div class="hist" id="shelfEmpty"></div>
+    </section>
+    <section class="card">
+      <h2>每天读了多少字（原文，读书笔记和聊书不算）</h2>
+      <div class="tablewrap"><table id="logTable"><thead><tr><th>日期</th><th>小鲸鱼</th><th>姐姐</th></tr></thead><tbody></tbody></table></div>
+      <div class="hist" id="limitInfo"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+'use strict';
+const store = {
+  get(k){ try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v){ try { localStorage.setItem(k, v); } catch { /* 读不到存储也能用 */ } }
+};
+(function(){ // ?token= 进来存起来并从地址栏抹掉（同 body.html）
+  const qs = new URLSearchParams(location.search);
+  const t = qs.get('token');
+  if (t) { store.set('consoleToken', t); qs.delete('token'); history.replaceState({}, '', location.pathname + (qs.toString() ? '?' + qs : '') + location.hash); }
+})();
+const tokenHeaders = () => { const t = store.get('consoleToken'); return t ? {'x-console-token': t} : {}; };
+
+const $ = (s, r = document) => r.querySelector(s);
+const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+const h = (tag, a, ...kids) => {
+  const el = document.createElement(tag);
+  if (a) for (const [k, v] of Object.entries(a)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'text') el.textContent = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(3)) { if (kid == null || kid === false) continue; el.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return el;
+};
+
+const READ = {want: '想读', reading: '在读', done: '读完了'};
+const RIGHTS = {'public-domain': '公版', 'user-owned': '老大送的 / 自己有的', 'open-license': '开放许可'};
+const PEOPLE = {fish: '小鲸鱼', sister: '姐姐'};
+const state = {offset: 0, limit: 30, total: 0, current: null, started: false};
+
+function say(text, bad) { const m = $('#msg'); m.textContent = text || ''; m.className = bad ? 'err' : ''; }
+function banner(msg, tokenLink = true) { const b = $('#banner'); if (!msg) { b.style.display = 'none'; return; } b.style.display = 'block'; clear(b).append(msg + ' ', tokenLink ? h('a', {href: '#', text: '重新填令牌', onclick: (e) => { e.preventDefault(); askToken(); }}) : ''); }
+function askToken() { const t = prompt('请输入访问令牌：'); if (t) { store.set('consoleToken', t.trim()); location.reload(); } }
+
+async function api(path, body) {
+  const init = {method: body ? 'POST' : 'GET', headers: tokenHeaders()};
+  if (body) { init.headers = {...init.headers, 'Content-Type': 'application/json'}; init.body = JSON.stringify({confirm: true, ...body}); }
+  let res;
+  try { res = await fetch(path, init); } catch { throw new Error('连不上控制台'); }
+  const j = await res.json().catch(() => null);
+  if (res.status === 403 || res.status === 401) { banner('令牌没填或不对。'); throw new Error('令牌不对'); }
+  if (res.status === 503) { if (!path.startsWith('/api/memewiki/')) setService(false); throw new Error(j?.error || '图书馆服务没在跑'); }
+  banner('');
+  if (!res.ok || (j && j.ok === false)) throw new Error(j?.error || ('出错 ' + res.status));
+  return j;
+}
+
+function setService(running) {
+  const c = $('#svc');
+  c.textContent = running ? '图书馆服务：在跑' : '图书馆服务：没在跑';
+  c.className = 'chip ' + (running ? 'ok' : 'flag');
+}
+
+
+// ───────────── 梗百科（只读）─────────────
+// 2026-11-11 老大：梗标签换成梗百科，跟她们查梗用的是同一份词库；这里只搜、只看，想让她们记住就教给她们（写她们的梗本）。
+async function enter() {
+  const info = await api('/api/memewiki/info');
+  $('#stats').textContent = '梗百科 共 ' + info.count + ' 条' + (info.builtAt ? ' · 词库建于 ' + info.builtAt : '') + ' · 她们查梗读的就是这一份（只读）';
+  state.started = true;
+  await refresh();
+}
+
+let searchSeq = 0; // 打字快的时候，只认最后一次搜索的结果（早发的晚回来不能盖掉新的）
+async function refresh() {
+  const p = new URLSearchParams({q: $('#q').value.trim(), offset: state.offset, limit: state.limit});
+  const seq = ++searchSeq;
+  try {
+    const j = await api('/api/memewiki/search?' + p);
+    if (seq !== searchSeq) return;
+    state.total = j.total;
+    $('#total').textContent = '找到 ' + j.total + ' 条' + (j.total > state.limit ? '（第 ' + (Math.floor(state.offset / state.limit) + 1) + ' / ' + Math.ceil(j.total / state.limit) + ' 页）' : '');
+    const ul = clear($('#list'));
+    for (const e of j.items) ul.append(row(e));
+    if (!j.items.length) ul.append(h('li', {class: 'hist', text: '梗百科里没找到。她们查也会是「没收录」。'}));
+  } catch (e) { say(e.message, true); }
+}
+
+const splitList = (v) => String(v || '').split(/[、,，]/).map((x) => x.trim()).filter(Boolean);
+function row(e) {
+  const head = h('span', null, h('b', {text: e.title}));
+  for (const t of splitList(e.tags).slice(0, 3)) head.append(h('span', {class: 'chip', text: t}));
+  return h('li', {class: 'item' + (state.current === e.title ? ' on' : ''), onclick: () => show(e.title)}, head, h('span', {class: 'b', text: e.summary || ''}));
+}
+
+const field = (label, node) => h('div', null, h('label', {class: 'f', text: label}), node);
+const splitAliases = (v) => v.split(/[、,，]/).map((x) => x.trim()).filter(Boolean);
+const para = (label, text) => (text ? h('div', {style: 'margin-top:8px'}, h('label', {class: 'f', text: label}), h('div', {class: 'wiki-text', style: 'white-space:pre-wrap;overflow-wrap:anywhere', text: text})) : null);
+
+/** 「教给她们」：两个复选框，返回 { node, picked() }。 */
+function teachBox(hint) {
+  const boxes = {};
+  // 2026-10-31：小作文梗（别人说了上句，接的是一整段固定的文字，比如别人说「我坐好了」）——几版小作文只进她们的梗本
+  const texts = [1, 2, 3].map(() => h('textarea', {rows: 4, style: 'width:100%'}));
+  const pref = h('select', null, ...[1, 2, 3].map((n) => h('option', {value: String(n), text: '第 ' + n + ' 版'})));
+  const recite = h('details', {style: 'margin-top:6px'}, h('summary', {text: '接法是一整段小作文（可选）'}),
+    h('div', {class: 'hist', text: '别人说了上句，她们要整段原样发出去的那种。最多三版，空着的不算；她们认出来时会用「最常用」那版。'}),
+    ...texts.map((t, i) => field('第 ' + (i + 1) + ' 版', t)), field('最常用', pref));
+  // 2026-10-31：什么场合用（when）+ 那种场合里常说的话（cues）——别人没说触发的那句、但场合对上了，她们旁边会被轻轻提一句
+  const when = h('input', {type: 'text', style: 'width:100%', maxlength: 80, placeholder: '比如：看到抽象过头、完全看不懂的东西'});
+  const cues = h('input', {type: 'text', style: 'width:100%', placeholder: '比如：看不懂、好抽象、什么鬼（用顿号隔开，最多 6 个）'});
+  const scene = h('details', {style: 'margin-top:6px'}, h('summary', {text: '什么场合用（可选）'}),
+    h('div', {class: 'hist', text: '别人没说触发的那句，但聊到这种场合时，她们旁边会轻轻提一句「这种场合你会一个梗」，用不用她们自己定。'}),
+    field('什么场合用', when), field('那种场合里常说的话', cues));
+  const node = h('div', {class: 'teach'}, h('div', {class: 'hist', text: hint}),
+    ...Object.entries(PEOPLE).map(([who, nm]) => h('label', null, boxes[who] = h('input', {type: 'checkbox'}), ' ' + nm)), scene, recite);
+  const extra = () => {
+    const out = {};
+    if (when.value.trim()) out.when = when.value.trim();
+    const cueList = splitAliases(cues.value);
+    if (cueList.length) out.cues = cueList.slice(0, 6);
+    const filled = texts.map((t, i) => ({n: i + 1, v: t.value.trim()})).filter((x) => x.v);
+    if (!filled.length) return out;
+    const want = Number(pref.value);
+    const at = filled.findIndex((x) => x.n === want);
+    return {...out, texts: filled.map((x) => x.v), preferred: at >= 0 ? at + 1 : 1};
+  };
+  return {node, boxes, extra, picked: () => Object.keys(boxes).filter((k) => boxes[k].checked)};
+}
+const taughtText = (j) => (j.taught || []).map((t) => PEOPLE[t.who] + (t.created ? '学会了' : '改好了') + '「' + t.trigger + '」').concat((j.teachErrors || []).map((t) => PEOPLE[t.who] + '没记上：' + t.error)).join('；');
+
+/** 教给她们时默认写进梗本的意思：「怎么用」优先（摘要多半只是出处的开头），跟后端 memePayloadOfWiki 同一个口径。 */
+const defaultMeaning = (e) => [...String(e.usage || String(e.summary || '').replace(/^来源\s*/, '')).replace(/\s+/g, ' ').trim()].slice(0, 400).join('');
+
+async function show(title) {
+  try {
+    const j = await api('/api/memewiki/entry?title=' + encodeURIComponent(title));
+    const e = j.entry; state.current = e.title;
+    const d = clear($('#detail'));
+    d.append(h('h2', {text: e.title, style: 'margin:0 0 4px'}));
+    const tags = splitList(e.tags);
+    if (tags.length) d.append(h('div', null, ...tags.map((t) => h('span', {class: 'chip', text: t}))));
+    const aliases = splitList(e.aliases).filter((a) => a !== e.title);
+    d.append(...[para('别名', aliases.join('、')), para('怎么用', e.usage), para('出处', e.origin), para('其他', e.other), !e.usage && !e.origin ? para('摘要', e.summary) : null].filter(Boolean));
+
+    const meaning = h('textarea', {rows: 4, style: 'width:100%', maxlength: 400}); meaning.value = defaultMeaning(e);
+    const tb = teachBox('把这一条教给她们：写进她们各自脑子里的梗本（她们以后听到就认得，来源记「梗百科」，第一次碰到记「老大教的」）。已经会了的再教一次就是改。梗百科本身不改。');
+    tb.node.insertBefore(field('写进梗本的意思（400 字以内，可以改成自己的话）', meaning), tb.node.children[1]);
+    const teachBtn = h('button', {type: 'button', class: 'primary', text: '教给她们', onclick: async () => {
+      const who = tb.picked(); if (!who.length) { say('先勾上要教给谁', true); return; }
+      try { const r = await api('/api/memewiki/teach', {title: e.title, teach: who, meaning: meaning.value.trim(), ...tb.extra()}); say(taughtText(r) || '已教'); } catch (er) { say(er.message, true); }
+    }});
+    tb.node.append(h('div', {style: 'margin-top:6px'}, teachBtn));
+    d.append(h('div', {style: 'margin-top:12px'}, tb.node));
+    for (const li of document.querySelectorAll('#list li.item')) li.classList.toggle('on', li.querySelector('b') && li.querySelector('b').textContent === e.title);
+  } catch (er) { say(er.message, true); }
+}
+
+// ───────────── 书架（只读）─────────────
+const pct = (pos, chars) => (chars > 0 ? Math.min(100, Math.round(100 * (pos || 0) / chars)) + '%' : '—');
+function readerCell(b, who) {
+  const st = b.status && b.status[who];
+  const pos = b.progress && b.progress[who];
+  if (!st && !pos) return '—';
+  return (READ[st] || '') + (pos ? '（' + pct(pos, b.chars) + '）' : '');
+}
+async function loadShelf() {
+  try {
+    const [st, sh] = await Promise.all([api('/api/library/status'), api('/api/shelf/list')]);
+    setService(!!st.running);
+    const gi = clear($('#giftInfo'));
+    gi.append('老大送的书，放进这个文件夹：' + st.giftDir, h('br'), '现在在等姐姐收的：' + (st.giftFiles.length ? st.giftFiles.join('、') : '没有'));
+    if (st.ownIntake) gi.append(h('br'), '姐姐自己放的公版书：' + (st.ownIntake.files.length ? st.ownIntake.files.join('、') : '没有'));
+    gi.append(h('br'), '只放自己有的、公版的或开放许可的电子书（txt / md / epub / html）；不放盗版。放进去之后，姐姐看到会收上书架。');
+    const tb = clear($('#shelfTable tbody'));
+    for (const b of sh.books || []) {
+      tb.append(h('tr', null, h('td', {text: '《' + b.title + '》' + (b.author ? ' ' + b.author : '')}), h('td', {text: RIGHTS[b.rights] || b.rights || ''}), h('td', {text: String(b.chars || 0)}),
+        h('td', {class: 'who-fish', text: readerCell(b, 'fish')}), h('td', {class: 'who-sister', text: readerCell(b, 'sister')}), h('td', {text: readerCell(b, 'together')}), h('td', {text: String(b.bookmarks || 0)})));
+    }
+    $('#shelfEmpty').textContent = (sh.books || []).length ? '' : '书架上还没有书。';
+    const lg = clear($('#logTable tbody'));
+    const days = Object.keys(sh.log || {}).sort().reverse();
+    for (const day of days) lg.append(h('tr', null, h('td', {text: day}), h('td', {class: 'who-fish', text: String((sh.log[day] || {}).fish || 0)}), h('td', {class: 'who-sister', text: String((sh.log[day] || {}).sister || 0)})));
+    if (!days.length) lg.append(h('tr', null, h('td', {colspan: '3', class: 'dim', text: '这几天还没人读过。'})));
+    const lim = st.dailyChars;
+    const limText = lim === null || lim === undefined ? '不限' : (typeof lim === 'object' ? Object.entries(lim).map(([k, v]) => (k === 'default' ? '默认' : (PEOPLE[k] || k)) + ' ' + v).join('，') : String(lim));
+    $('#limitInfo').textContent = '每人每天最多读（原文）：' + limText + '。一起读的字算在读的那个人头上；到了上限，她们只会收到一句「今天读得不少了，明天接着读吧」，看不到这个数。改的话在图书馆数据目录的 library.config.json 里（shelf.dailyChars）。';
+  } catch (e) { say(e.message, true); }
+}
+
+// ───────────── 页面骨架 ─────────────
+function setTab(t) {
+  for (const b of document.querySelectorAll('#tabSeg button')) b.setAttribute('aria-pressed', b.dataset.t === t ? 'true' : 'false');
+  $('#tab-memes').classList.toggle('hide', t !== 'memes');
+  $('#tab-shelf').classList.toggle('hide', t !== 'shelf');
+  store.set('library-tab', t);
+  if (t === 'shelf') loadShelf();
+}
+for (const b of document.querySelectorAll('#tabSeg button')) b.addEventListener('click', () => setTab(b.dataset.t));
+let timer = null;
+$('#q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { state.offset = 0; refresh(); }, 250); });
+$('#prev').addEventListener('click', () => { state.offset = Math.max(0, state.offset - state.limit); refresh(); });
+$('#next').addEventListener('click', () => { if (state.offset + state.limit < state.total) { state.offset += state.limit; refresh(); } });
+
+function applyTheme(t) { if (t) document.documentElement.setAttribute('data-theme', t); else document.documentElement.removeAttribute('data-theme'); }
+(function(){ const saved = store.get('qq-console-theme'); applyTheme(saved === 'dark' || saved === 'light' ? saved : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')); })();
+$('#themeBtn').addEventListener('click', () => { const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; applyTheme(t); store.set('qq-console-theme', t); });
+
+(async function start() {
+  // 梗百科直接读词库，不等图书馆服务；书架那边才要图书馆服务
+  try { await enter(); } catch (e) { say(e.message, true); }
+  try { const st = await api('/api/library/status'); setService(!!st.running); } catch { /* 书架页自己会报 */ }
+  if (store.get('library-tab') === 'shelf') setTab('shelf');
+})();
+</script>
+<script data-site-nav>
+// 控制台共用顶栏（2026-11-05，老大：各页顶栏不统一，有的全、有的缺东西）。
+//
+// 这一份是唯一的源头，样式在 public/theme-dark.css 的「共用顶栏」一节。
+// 不用外链脚本：桥接的令牌闸门要请求头，脚本请求带不了。改完跑 node scripts/sync-theme.mjs，脚本会把它原样抄进每个页面 body 末尾那段带 data-site-nav 标记的 script 里。
+//
+// 用法（新页面，比如 3D 家要接）：
+//   1. 把页面加进 scripts/sync-theme.mjs 的 THEME_PAGES，跑一遍脚本（主题和顶栏一起套上）；
+//   2. 页面自己的顶栏容器加 data-site-bar 属性（没有就找 .bar / header.topbar，再没有就在 body 最前面新建一条）；
+//   3. 页面特有的东西（看谁、按类型、收起详情……）照旧放在那个容器里，顶栏会把它们排在第二行（页内工具区）；
+//      想让它们自己再单独占一行，就把它们包进 <div data-site-tools>。
+//   4. 新页面要进全站入口，就在下面 PAGES 里按顺序加一行。
+// 它做的事：顶栏第一行放站名和全站入口（同一套、同一个顺序，当前页高亮），最右是北京时间；
+//   顶栏里原来那些指向全站页面的链接、页面标题、原来的时钟收起来（加 class，不删：页面脚本还在用它们的 id）。
+// 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
+(function () {
+  'use strict';
+  const SITE = '她们俩';
+  // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
+  let path = '', view = '', hash = '';
+  const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
+  where();
+  /** 全站入口，按这个顺序；match 认出当前页（同一页里有两个入口时，更具体的那个高亮） */
+  const PAGES = [
+    { label: '控制台', href: '/', match: () => path === '/' || path === '/console.html' },
+    { label: '人体', href: '/body.html', match: () => path === '/body.html' || path === '/organ.html' }, // 器官详情页算人体页底下的
+    { label: '全部区块', href: '/daughters.html', match: () => path === '/daughters.html' && view !== 'clinic' },
+    { label: '看病', href: '/daughters.html?view=clinic', match: () => path === '/daughters.html' && view === 'clinic' },
+    { label: '大脑', href: '/brain.html' },
+    { label: '3D 大脑', href: '/brain3d/index.html' },
+    { label: '灵魂', href: '/soul.html' },
+    { label: '开会', href: '/meeting.html' },
+    { label: '家', href: '/home.html', match: () => path === '/home.html' && hash !== '#wardrobeCard' },
+    { label: '衣柜', href: '/home.html#wardrobeCard', match: () => path === '/home.html' && hash === '#wardrobeCard' },
+    { label: '3D 家', href: '/home3d.html' },
+    { label: '图书馆', href: '/library.html' },
+    { label: '棋', href: '/chess.html' },
+    // 2026-12-01 老大：「在我们自家的控制网页里面增加候潮的按钮直接打开候潮」——服务器上的候潮家长页，新标签页打开（登录一次，令牌记在那边的浏览器里）
+    { label: '候潮', href: 'https://houchao.example.com/', external: true, match: () => false },
+  ];
+  const SITE_PATHS = new Set(['/', '/console.html', ...PAGES.filter((p) => !p.external).map((p) => new URL(p.href, location.origin).pathname), '/brain3d/']);
+  const isCurrent = (p) => (p.match ? p.match() : new URL(p.href, location.origin).pathname === path);
+
+  function el(tag, props, kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else e.setAttribute(k, v); }
+    for (const k of kids || []) e.append(k);
+    return e;
+  }
+  const isSiteLink = (a) => {
+    if (!a.getAttribute('href') || a.closest('#siteNav')) return false;
+    try { const u = new URL(a.href, location.href); return u.origin === location.origin && SITE_PATHS.has(u.pathname) && !u.hash.startsWith('#row-'); } catch { return false; }
+  };
+  const hide = (e) => e.classList.add('site-dup');
+
+  function mount() {
+    if (document.getElementById('siteNav')) return;
+    let host = document.querySelector('[data-site-bar]') || document.querySelector('body > .bar, #app > .bar, header.bar, .bar, header.topbar');
+    if (!host) { host = el('div', { class: 'bar', 'data-site-bar': '' }); document.body.prepend(host); }
+    host.classList.add('site-bar-host');
+
+    const links = PAGES.map((p) => el('a', { href: p.href, text: p.label, ...(p.external ? { target: '_blank', rel: 'noopener', title: '候潮（在服务器上，新标签页打开）' } : {}), ...(isCurrent(p) ? { 'aria-current': 'page' } : {}) }));
+    const nav = el('nav', { id: 'siteNav', 'aria-label': '全站页面' }, [el('span', { class: 'site-name', text: SITE }), el('span', { class: 'site-links' }, links)]);
+    host.prepend(nav);
+    nav.after(el('span', { class: 'site-gap', 'aria-hidden': 'true' }));
+    const clock = el('span', { id: 'siteClock', title: '北京时间' });
+    host.append(clock);
+
+    // 顶栏里原来的全站链接、页面标题、时钟、弹簧收起来；整组都是全站链接的那个容器也收起来
+    for (const a of host.querySelectorAll('a')) if (isSiteLink(a)) hide(a);
+    for (const box of host.querySelectorAll('nav, .seg')) {
+      if (box.id === 'siteNav' || box.closest('#siteNav')) continue;
+      const kids = [...box.children];
+      if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
+    }
+    for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
+    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
+    for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
+
+    // 2026-11-06：本机钟快约 3 小时，北京时间要扣掉桥接量的偏差（/api/daughters/meta 的 skewMs）。
+    // 请求头用页面自己的 tokenHeaders()（顶栏不碰令牌）；页面没有或读不到就按本机钟。
+    let skew = 0;
+    const loadSkew = async () => {
+      try {
+        let headers = {}; try { if (typeof tokenHeaders === 'function') headers = tokenHeaders() || {}; } catch { /* 页面没给 */ }
+        const r = await fetch('/api/daughters/meta', { headers });
+        const j = r.ok ? await r.json() : null;
+        if (j && Number.isFinite(Number(j.skewMs))) skew = Number(j.skewMs);
+      } catch { /* 读不到就按本机钟 */ }
+    };
+    const fmt = () => { const d = new Date(Date.now() - skew + 8 * 3600e3); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+    const tick = () => { clock.textContent = `北京时间 ${fmt()}`; };
+    tick(); setInterval(tick, 1000);
+    loadSkew(); setInterval(loadSkew, 10 * 60e3);
+    // 顶栏多高（会折行）：给固定定位的页面用，var(--site-bar-h)
+    const setH = () => document.documentElement.style.setProperty('--site-bar-h', `${Math.ceil(host.getBoundingClientRect().height)}px`);
+    setH(); if (globalThis.ResizeObserver) new ResizeObserver(setH).observe(host);
+    addEventListener('hashchange', () => { where(); PAGES.forEach((p, i) => { if (isCurrent(p)) links[i].setAttribute('aria-current', 'page'); else links[i].removeAttribute('aria-current'); }); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+})();
+</script>
+</body>
+</html>

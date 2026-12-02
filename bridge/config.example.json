@@ -275,5 +275,31 @@
   "chatLog": {
     "_说明": "每条收到、发出的消息写进 家/小鲸鱼/聊天记录/，给她的索引用：false 就不写。",
     "enabled": true
+  },
+  "speechQueue": {
+    "_说明": "说话用队列（2026-10-30）：同一时间说话的路数有上限，多出来的叫醒先排着，轮到时再叫；老大私聊优先、默认留一路给它；她在 qq_wait_for_messages 里干等时把这一路让出来；老大私聊来了而她正在别处说话，回合中途递一句。enabled=false 就是老样子；maxConcurrent 想收紧到 1 就改成 1（看过等待数据再说）。其余键（maxHoldSec / maxIdleSec / staleWakeSec / waitIdleMinSec / nudgeGapSec / maxQueue）缺项用默认。",
+    "enabled": true,
+    "maxConcurrent": 2,
+    "ownerReserve": 1,
+    "ownerFirst": true,
+    "waitReleasesSlot": true,
+    "nudge": true
+  },
+  "stateCenter": {
+    "_说明": "统一状态中心「此刻的我」（2026-10-30）：各处发生的要紧事（老大在别处说的话、她答应的事、新记下的、心情大起伏）带版本号，所有会话共享一份；叫醒时给自上次看过之后的变化，长回合中途递关键的，发消息之前再看一眼（preSend，提醒一次就放行）。enabled=false 就不记不给。其余键（windowMin / midWindowMin / wakeMax / midMax / midGapSec / preSendGapSec / clip / maxEntries / maxAgeH）缺项用默认。",
+    "enabled": true,
+    "preSend": true
+  },
+  "imageText": {
+    "_说明": "梗图自动对梗（2026-10-31）：别人发的图里的字在本地认出来（RapidOCR，常驻的小 Python 助手 brain/ocr_worker.py，不联网），对上她梗本 / 图书馆里的梗，就在那张图旁边附一句「（这张图里的字像是「X」那个梗：……）」，没对上什么都不附。enabled=false 就是老样子。可选键：perImageSec（单张限时，默认 3）、totalSec（一条消息总限时，默认 4）、maxImages（一条消息最多认几张，默认 4）、cooldownMin（同一张图同一个会话多久内不重复附，默认 30）。识别库没装上会自己静默关掉。",
+    "enabled": true
+  },
+  "meeting": {
+    "enabled": true,
+    "writeBack": false,
+    "everyMin": 30,
+    "maxPerDay": 60,
+    "dailyCap": true,
+    "_note": "开会（src/meeting.js）：主会话「她自己」把各会话的纪要放一起想；影子期 writeBack=false 只记进 共享/开会/妹妹.jsonl 和 workspace/妈妈/开会影子/，11-14 校准后再定开不开；dailyCap=false 去掉每天开会次数上限；enabled=false 全关"
   }
 }

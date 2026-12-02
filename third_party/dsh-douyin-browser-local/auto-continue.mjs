@@ -47,7 +47,9 @@ export class AutoContinue {
     const state = this.read();
     if (!state.enabled || !state.wanted) return;
     if (status === 'stopped' && /用户停止/.test(message)) return this.markStopped();
-    if (status === 'stopped' && message === ASLEEP_STOP_MESSAGE) return this.schedule(this.now() + ASLEEP_RECHECK_MS, 'asleep');
+    // 2026-11-05 晚（chatkeep，备份 auto-continue.mjs.bak-chatkeep-1105）：老大「醒来不自动开刷，刷不刷她自己调工具开」。
+    // 睡着停下的这一轮不再排「醒了接上」，记成不续；她醒了想刷自己 douyin_watch_start。
+    if (status === 'stopped' && message === ASLEEP_STOP_MESSAGE) { this.cancel(); return void this.write({ wanted: false, nextAt: null, lastReason: 'asleep-stopped' }); }
     if (status !== 'limited') return void this.write({ nextAt: null, lastReason: `${status}:${String(message).slice(0, 120)}` });
     if (/今天/.test(message)) return void this.write({ nextAt: null, lastReason: 'daily-limit' });
     // ⚠ 2026-10-22 主人：「抖音这边如果她到上限了，就自己想自己接下来是继续刷抖音还是去玩别的」。
@@ -58,6 +60,8 @@ export class AutoContinue {
   resume() {
     this.startSleepWatch();
     const state = this.read();
+    // 2026-11-05 晚（chatkeep）：旧版本排下的「醒了接上」（lastReason asleep）不再接
+    if (state.lastReason === 'asleep') return void this.write({ wanted: false, nextAt: null, lastReason: 'asleep-stopped' });
     if (state.enabled && state.wanted && state.nextAt) this.schedule(Math.max(this.now() + 90_000, state.nextAt), 'resume');
   }
   schedule(at, why) {
@@ -78,11 +82,33 @@ export class AutoContinue {
     this.sleepWatch = setInterval(() => { this.checkAsleep().catch(() => {}); }, SLEEP_WATCH_MS);
     this.sleepWatch.unref?.();
   }
+  // ⚠ 本机补丁 2026-10-31（备份 auto-continue.mjs.bak-autoplay-1031；插件更新会覆盖，要重打，见 E:\qq-bridge\workspace\问题清单.md）：
+  // 她睡着时，专用页上的视频要停着，别让抖音合集 / 连播自己往下放（页面上视频号一直在变，姐姐的陪看会误以为她在刷）。
+  // 一轮自主观看结束时 autonomous-watch.mjs 的 finally 本来就会 pauseForLimits()，这里补的是「她睡着了但这会儿没有一轮在跑」
+  // 的情况（刚睡着、一轮早就结束但没停住、手动在聊天里开的页）：每次睡眠只停一次，复用同一个 pauseForLimits（和 douyin_pause 一样只暂停 <video>，不点不滚不换页）。
+  async pauseForSleep() {
+    const since = readJson(path.join(this.bridgeStateDir, 'sleep-state.json'), {})?.since ?? 0;
+    if (this.sleepPausedFor === since) return false;
+    let result;
+    try { result = await (await this.getController())?.pauseForLimits?.(); } catch (error) { this.log(`她睡着了，暂停专用页视频没成（稍后再试）：${error?.message ?? error}`); return false; }
+    if (result?.existingPage) this.sleepPausedFor = since; // 专用页不在就下一分钟再看一眼
+    if (result?.paused > 0) this.log(`她睡着了，把专用页上还在放的 ${result.paused} 个视频暂停了`);
+    return Boolean(result?.paused);
+  }
+  // ⚠ 本机补丁 2026-10-31（sleep-offline，备份 auto-continue.mjs.bak-sleepoffline-1031）：老大：「妹妹睡着了之后，抖音上的她好像还没睡」。
+  // 停完视频再把抖音页签都换成空白页（core.mjs 的 leaveForSleep），抖音上就不挂着在线了；私信那边睡着也不查（chat-service.mjs）。
+  // 睡着期间每分钟都看一眼（已经是空白页的不动）：刚重启时私信服务起来会把页面重新打开，所以不能只做一次。醒来后谁先用页面，connect() 会自己回抖音。
+  async leaveForSleep() {
+    let result;
+    try { result = await (await this.getController())?.leaveForSleep?.(); } catch (error) { this.log(`她睡着了，关刷视频页没成（稍后再试）：${error?.message ?? error}`); return false; }
+    if (result?.left > 0) this.log(`她睡着了，把刷视频页关了（${result.left} 个），私信页留着；醒了想刷她自己开`);
+    return Boolean(result?.left);
+  }
   async checkAsleep() {
-    if (!this.asleep()) return false;
+    if (!this.asleep()) { this.sleepPausedFor = null; return false; }
     const watch = await this.peekWatch();
     const state = watch?.state();
-    if (!state?.running || !state.owned) return false;
+    if (!state?.running || !state.owned) { await this.pauseForSleep(); await this.leaveForSleep(); return false; }
     this.log('她睡着了，停下当前这轮自主观看');
     watch.cancel(Object.assign(new Error(ASLEEP_STOP_MESSAGE), { watchStatus: 'stopped' }));
     return true;
@@ -92,7 +118,7 @@ export class AutoContinue {
     this.timer = null;
     const state = this.read();
     if (!state.enabled || !state.wanted) return;
-    if (this.asleep()) return this.schedule(this.now() + ASLEEP_RECHECK_MS, 'asleep');
+    if (this.asleep()) return void this.write({ wanted: false, nextAt: null, lastReason: 'asleep-stopped' }); // 2026-11-05 晚（chatkeep）：睡着了不排醒来接上
     let watch;
     try { watch = await this.getWatch(); } catch (error) { this.log(`自动续轮：观看服务未就绪（${error?.message ?? error}）`); return this.schedule(this.now() + RECHECK_MS, 'unavailable'); }
     if (watch.state().running) return void this.write({ nextAt: null, lastReason: 'already-running' });

@@ -15,9 +15,10 @@
 接口（只监听 127.0.0.1）：
   GET  /health            → {"ok":true,"ready":bool,"chunks":n,"building":bool,"error":"...","brains":{...}}
                             （ready / chunks 是缺省 brain 的，兼容老调用；各 brain 的在 brains 里）
-  POST /search            → {"brain":"whale"|"sister"（缺省小鲸鱼）,"query":"...","k":5,"person":null,"explain":false}
+  POST /search            → {"brain":"whale"|"sister"（缺省小鲸鱼）,"query":"...","k":5,"person":null,"explain":false,"self":false}
+                            self=true：是她自己搜的（memory_recall），前 3 条记进 .索引/search-log.jsonl 算想起（2026-11-05）
                             打分：关键词 0.46 + 语义 0.18 + 重要度 + 新鲜度 + 同源邻居，乘降权表，本地去重（recall.py）
-  POST /recall            → {"brain":...,"query":"这句","prev":["前两句…"],"mode":"private"|"group","viewer":"会话key","explain":false,"log":true}
+  POST /recall            → {"brain":...,"query":"这句","prev":["前两句…"],"mode":"private"|"group","viewer":"会话key","viewerLog":"本会话聊天记录文件名里的会话段（群小房子 / 老大，可省）","explain":false,"log":true,"purpose":"heart"（可省，心翻旧事：范围按人，不带压着，不写日志）}
                             按话题想起：私聊最多 2 条，群里 1 条且门槛更高；排除小说 / 身份 / 眼前的事；结果带出处，
                             私聊来源标「（私聊里的）」；压着的事相近时按概率作为第 3 条；写 .索引/recall-log.jsonl
   POST /demote            → {"brain":...,"maxAgeMin":30} 老大说「记错了」：把最近一次想起的条目写进 .索引/降权.json
@@ -29,6 +30,32 @@
                           → 3D 大脑页面用的图：{nodes, links, regions, types, emotions, generatedAt, recent}（brain/graph.py，不调模型、只读）；
                             默认最多约 1500 个点，按重要度和新鲜度挑；recent 是「多少分钟内被想起的算刚想起」；recentOnly=1 只回刚想起的 id（页面 30 秒一刷用）
   GET  /graph/node?brain=...&id=...  → 单个点的全文、出处、时间、相邻的点（2026-10-29 大脑页面）
+  ── 2026-10-30 睡眠回放 + 做梦（海马体 → 新皮层；brain/sleep.py）。全是影子：只写 .索引/ 下的 记忆强度.json、睡眠整理/、梦/，
+     不碰任何记忆文件；强度 10-30 起接进 /recall 打分（recall.USE_STRENGTH）。11-05 起想起只算她真用上的，回放是主要的加固途径（七之九）──
+  POST /sleep-replay      → {"brain":...,"dryRun":true,"phases":["deep","rem"],"sleepId":"2026-10-30"(可省),"save":true}
+                            跑一次「睡了一觉」的整理，返回报告。dryRun 只能是 true（真的合并 / 归档还没开放，传 false 报 400）；
+                            save=false 连 .索引/ 下的影子文件也不写，只返回报告。phases 可以只传一段（给以后的脑电波状态机分两次调）
+  ── 2026-10-30 见闻整理（brain/digest.py）。**这一步是真写**，所以不放在 /sleep-replay 里（那边 dryRun 只能是 true）──
+  POST /digest-day        → {"brain":...,"day":"2026-10-30"(可省),"days":2(可省),"dryRun":false(可省)}
+                            把当天随便逛 / 刷抖音 / 读谱留下的印象里「有话说」的那些，用她当时自己写的原话（不改写、不调模型）
+                            整理进 脑子/日子/见闻/<日期>.md，会进索引、能被想起来。同一天重复跑只重写当天那一份，内容没变就不动文件；
+                            每天最多 6 条、每条最多 180 字；分享出去的标「（私聊）」。dryRun=true 只算不写。默认真写。
+  GET  /strength?brain=...[&top=10][&ids=a,b]  → 强度概况：平均、分布、各层、最强 / 最弱 / 加固最多的；ids 给出这几块的强度（大脑页上色用）
+                                               wiredIntoRecall 读 recall.USE_STRENGTH；usage = 用上 / 自己搜 / 递过去没用上 / 回放 的次数；byLayer 按快慢层
+  GET  /dreams?brain=...[&n=5]                 → 最近的梦（新的在前）：从哪几段记忆拼的、元素、情绪（也收 POST {brain,n}）
+  ── 2026-10-30 记忆库（SQLite，brain/store.py）。第一阶段双轨并行：.md 仍是真相来源，库是镜像 + 事件日志；不改任何现有接口的返回 ──
+  POST /events            → {"who":"fish"|"sister"（或 owner:"whale"|"sister"）,"kind":"msg_in","chat":"private:xx","at":毫秒,"text":"…","meta":{…},"hormone":{…},"eid":"…"}
+                            也收 {"events":[…]}（≤2000 条）。只进内存队列，由写者线程批量串行写；eid 相同的算一条（spool 补发安全）
+  GET  /store/stats       → 事件 / 记忆条数、live 事件数、写者状态、最近一次同步
+  POST /store/sync        → {"brain":...,"force":false,"wait":true} 回填事件 + 镜像记忆（按内容指纹只动变了的）；重建索引 / 睡眠整理后服务自己也会请求
+  POST /store/recall-compare → {"brain":...,"query":"…","n":5} 影子对比：FTS5 + 现有向量 + 强度的前 N 条 vs 现有 recall，追加写 state/store-recall-compare.jsonl
+  ── 2026-11-06 海马体（brain/hippocampus.py）：记、存、想起、睡觉整理收成一个器官；第一步只看状态，不搬文件、不改记忆 ──
+  GET  /hippocampus/status?brain=whale|sister[&deep=0]
+                          → 今天记了几件（瞬间、经历库）、想起了几次（递过去的 / 她自己搜的）、递过去她真用上了几段（deep）、
+                            最近一觉加固 / 淡化了多少、本子和库各多大、双轨对得上多少、服务自己在不在（ready / building / 块数）。
+                            只读；deep 版同一个脑子 60 秒算一回。store.compare 里 fixed = 修过的管线量的，usage = 两边不一样时她用上了哪一边（deep 才有）
+  POST /hippocampus/recall → 同 /recall；POST /hippocampus/search → 同 /search（2026-11-06 第二步：同一段代码，返回一字不差；老路由留着）
+  GET  /hippocampus/store?brain=whale|sister → /store/stats 原样的字段 + brain + part（这个人的本子 / 库 / 向量各多大、双轨对比、用上了哪一边）
 
 用法：
   python service.py            # 前台跑（调试用）
@@ -42,6 +69,8 @@ import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from ocr_shared import SharedOcr
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -53,9 +82,22 @@ sys.path.insert(0, str(ROOT))
 import graph as brain_graph  # noqa: E402
 import index as memindex  # noqa: E402
 import recall  # noqa: E402
+import sleep as brain_sleep  # noqa: E402  2026-10-30 睡眠回放 + 做梦（影子）
+import digest as brain_digest  # noqa: E402  2026-10-30 见闻整理（真写 日子/见闻/<日期>.md，单独一个接口）
+import hippocampus as brain_hippo  # noqa: E402  2026-11-06 海马体：记、存、想起、睡觉整理的状态收在一处（只读）
+try:
+    import store as brain_store  # noqa: E402  2026-10-30 记忆库（SQLite：事件日志 + 记忆镜像，brain/store.py）；导不进来服务照常跑
+except Exception:  # noqa: BLE001
+    brain_store = None
 
 PORT = int(os.environ.get("MEMORY_PORT", "3210"))
 WATCH_INTERVAL = 5.0
+# 2026-11-02：群里每来一句，今天的聊天记录就变一次，以前 5 秒一看、一变就整个重建（22k 块、90MB 向量库整份重写），
+# 10 秒一次，记忆服务内存一天涨过 1.5G 两回被桥接重启。现在重建只动变了的块（index.build，一次零点几秒），
+# 节奏：本子、remember、瞬间、哪个群的聊天记录都一样——有变化，离上次建满 30 秒就建。
+REBUILD_MIN_GAP = 30.0
+# 2026-11-07：重建失败后歇十分钟。一轮可能算一两分钟，比上面的间隔还长，失败了不退避就是算完立刻重算（姐姐的索引这样空转过，常年占两个核）。
+REBUILD_FAIL_BACKOFF = 600.0
 
 _build_lock = threading.Lock()      # 一次只建一个 brain（共用一个模型，内存也省）
 _model_state = {"model": None}
@@ -125,6 +167,7 @@ def rebuild(brain, force=False):
         n = memindex.build(brain, model=model)
         st.update(ready=True, chunks=int(n or 0), built_at=time.time(), signature=sig, error="")
         log(f"[{brain.id}] 索引已更新：{n} 块")
+        store_sync(brain)
         return True
     except Exception as exc:  # noqa: BLE001 - 任何异常都不能让服务退出
         st["error"] = f"{type(exc).__name__}: {exc}"
@@ -134,6 +177,16 @@ def rebuild(brain, force=False):
     finally:
         st["building"] = False
         _build_lock.release()
+
+
+def store_sync(brain):
+    """2026-10-30 记忆库：重建索引或睡眠整理之后顺手请求一次同步（回填事件 + 镜像记忆）。排进记忆库的写线程，不阻塞、出错不影响索引。"""
+    if brain_store is None:
+        return
+    try:
+        brain_store.get_writer(log=log).request_sync(brain)
+    except Exception as exc:  # noqa: BLE001
+        log(f"[{brain.id}] 记忆库同步请求失败：{exc}")
 
 
 def build_all():
@@ -151,19 +204,78 @@ def graph_warm_loop():
         except Exception as exc:  # noqa: BLE001
             log(f"大脑图预热失败：{exc}")
             done = False
+        # 2026-11-05：「她用上了没有」的判断顺手预热（服务刚起来第一次要把老的想起重判一遍，约 1.5 秒，别让它卡在 /recall 的 1.5 秒超时里）
+        for b in memindex.config().brains.values():
+            try:
+                brain_sleep.warm_usage(b)
+            except Exception as exc:  # noqa: BLE001
+                log(f"[{b.id}] 想起判定预热失败：{exc}")
         time.sleep(240 if done else 45)
 
 
+class RebuildPacer:
+    """决定这个脑子现在该不该重建（watch_loop 每 5 秒问一次；只看指纹和时间，不碰文件，测试直接喂假的）：
+    有变化，离上次建（或上次试着建，建失败也算，免得 5 秒重试一次）满 gap 秒就建。"""
+
+    def __init__(self, gap=REBUILD_MIN_GAP, fail_backoff=REBUILD_FAIL_BACKOFF):
+        self.gap = gap
+        self.fail_backoff = fail_backoff
+        self._tried = {}   # brain id -> 上次自动重建的时间
+        self._held = {}    # brain id -> 重建失败后，歇到什么时候
+
+    def due(self, bid, sig, built_sig, built_at, now):
+        """该建就返回 True，并当这次已经去建了。"""
+        if sig == built_sig or now < self._held.get(bid, 0.0) or now - max(built_at, self._tried.get(bid, 0.0)) < self.gap:
+            return False
+        self._tried[bid] = now
+        return True
+
+    def failed(self, bid, now):
+        """这次建失败了：歇一阵再试。"""
+        self._held[bid] = now + self.fail_backoff
+
+
 def watch_loop():
+    pacer = RebuildPacer()
     while True:
         time.sleep(WATCH_INTERVAL)
         for brain in memindex.config().brains.values():
             try:
-                if memindex.source_signature(brain) != state_of(brain)["signature"]:
-                    log(f"[{brain.id}] 检测到本子有改动，重建索引…")
-                    rebuild(brain)
+                st = state_of(brain)
+                sig = memindex.source_signature(brain)
+                if pacer.due(brain.id, sig, st["signature"], st["built_at"], time.time()):
+                    log(f"[{brain.id}] 检测到本子 / 聊天记录有改动，更新索引…")
+                    if not rebuild(brain) and st["error"]:
+                        pacer.failed(brain.id, time.time())
+                        log(f"[{brain.id}] 重建失败，{int(pacer.fail_backoff)} 秒后再试")
             except Exception as exc:  # noqa: BLE001
                 log(f"[{brain.id}] watch 出错：{exc}")
+
+
+# 2026-10-30 记忆库影子对比：每次真想起之后，在后台用新库同样查一遍、记下两边重合多少（不影响返回）。
+# 每个脑子 60 秒最多一次、同一时间只跑一个，别跟她抢 CPU。
+_shadow_lock = threading.Lock()
+_shadow_last = {}
+# 2026-11-06 海马体第二步：调用方只找海马体，这几个是别名，走老路由同一段代码
+HIPPO_ALIASES = {"/hippocampus/recall": "/recall", "/hippocampus/search": "/search", "/hippocampus/self-read": "/self-read"}
+
+
+def _shadow_compare(brain, query, offered=None):
+    if brain_store is None or os.environ.get("MEMORY_STORE_SHADOW") == "0":
+        return
+    now = time.time()
+    if now - _shadow_last.get(brain.id, 0) < 60 or not _shadow_lock.acquire(blocking=False):
+        return
+    _shadow_last[brain.id] = now
+
+    def run():
+        try:
+            brain_store.recall_compare(brain, query, _model_state["model"], offered=offered)
+        except Exception as exc:  # noqa: BLE001
+            log(f"[{brain.id}] 记忆库影子对比失败：{exc}")
+        finally:
+            _shadow_lock.release()
+    threading.Thread(target=run, daemon=True).start()
 
 
 def do_search(brain, query, k, person, explain=False):
@@ -187,6 +299,9 @@ def do_search(brain, query, k, person, explain=False):
     return out
 
 
+shared_ocr = SharedOcr(log=log)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -194,7 +309,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, obj, code=200):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        # errors="replace"：压着的事等处读出来的文字可能带孤立代理字符（见 index.strip_surrogates），不能因为半个字符答不了话
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8", "replace")
         self.send_response(code)
         self.send_header("content-type", "application/json; charset=utf-8")
         self.send_header("content-length", str(len(body)))
@@ -207,12 +323,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json(self):
+    def _read_json(self, limit=1_000_000):
         try:
             length = int(self.headers.get("content-length") or 0)
         except (TypeError, ValueError):
             length = 0
-        if length <= 0 or length > 1_000_000:
+        if length <= 0 or length > limit:
             return {}
         try:
             return json.loads(self.rfile.read(length).decode("utf-8"))
@@ -297,13 +413,107 @@ class Handler(BaseHTTPRequestHandler):
                 self._send({"ok": False, "error": "没有这个点（可能图刷新过，重新点一下）", "brain": b.id}, 404)
             else:
                 self._send({"ok": True, "brain": b.id, "node": node})
+        elif path == "/strength":
+            # 2026-10-30 睡眠回放：记忆强度概况。只读：recall-log 里还没吸收的想起只在内存里算，不写盘。
+            b = self._brain((qs.get("brain") or [None])[0])
+            if b is None:
+                return
+            try:
+                top = max(0, min(50, int((qs.get("top") or [10])[0])))
+            except (TypeError, ValueError):
+                top = 10
+            ids = [x for x in ",".join(qs.get("ids") or []).split(",") if x][:2000]
+            try:
+                r = brain_sleep.strength_overview(b, top=top, ids=ids or None)
+            except Exception as exc:  # noqa: BLE001
+                log(f"[{b.id}] 强度概况失败：{exc}")
+                traceback.print_exc()
+                self._send({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+            self._send(r, 200 if r.get("ok") else 503)
+        elif path == "/dreams":
+            b = self._brain((qs.get("brain") or [None])[0])
+            if b is None:
+                return
+            try:
+                n = max(1, min(30, int((qs.get("n") or [5])[0])))
+            except (TypeError, ValueError):
+                n = 5
+            self._send(brain_sleep.recent_dreams(b, n=n))
+        elif path == "/hippocampus/status":
+            # 2026-11-06 海马体：只读。服务自己在不在、索引好没好，从这里补上（模块本身不知道服务的状态）
+            b = self._brain((qs.get("brain") or [None])[0])
+            if b is None:
+                return
+            deep = (qs.get("deep") or ["1"])[0] not in ("0", "false", "no")
+            try:
+                r = brain_hippo.status_cached(b, deep=deep)
+            except Exception as exc:  # noqa: BLE001
+                log(f"[{b.id}] 海马体状态失败：{exc}")
+                traceback.print_exc()
+                self._send({"ok": False, "brain": b.id, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+            st = state_of(b)
+            writer = None
+            if brain_store is not None:
+                try:
+                    w = brain_store.get_writer(start=False)
+                    writer = {"alive": bool(w.alive()), "pending": w.stats().get("pending"), "errors": w.stats().get("errors")}
+                except Exception:  # noqa: BLE001
+                    writer = None
+            self._send({**r, "parts": brain_hippo.PARTS, "service": {
+                "up": True, "ready": st["ready"], "building": st["building"], "chunks": st["chunks"], "builtAt": int(st["built_at"] * 1000),
+                "error": st["error"], "modelLoaded": _model_state["model"] is not None, "storeWriter": writer,
+                "uptimeS": int(time.monotonic() - _started_at)}})
+        elif path == "/store/stats" and brain_store is not None:
+            code, obj = brain_store.handle_http("GET", path, qs, {})
+            self._send(obj, code)
+        elif path == "/hippocampus/store" and brain_store is not None:
+            b = self._brain((qs.get("brain") or [None])[0])
+            if b is None:
+                return
+            code, obj = brain_store.handle_http("GET", "/store/stats", qs, {})
+            if code == 200:
+                try:
+                    now_ms = int(time.time() * 1000)
+                    part = brain_hippo.store_part(b, brain_hippo.day_start_ms(b, now_ms), now_ms, db_path=brain_store.get_writer().db_path)
+                except Exception as exc:  # noqa: BLE001
+                    log(f"[{b.id}] 海马体库和本子对照失败：{exc}")
+                    part = {"error": f"{type(exc).__name__}: {exc}"[:160]}
+                obj = {**obj, "brain": b.id, "part": part}
+            self._send(obj, code)
         else:
             self._send({"ok": False, "error": "not found"}, 404)
 
     def do_POST(self):
         path = urlsplit(self.path).path
-        body = self._read_json()
-        if path == "/search":
+        path = HIPPO_ALIASES.get(path, path)
+        body = self._read_json(14_000_000 if path == "/ocr" else 1_000_000)  # /ocr 带图片 base64，图上限 8MB
+        if path == "/ocr":
+            # 2026-11-06 全家共用的认字（ocr_shared.py）：只收图片字节，不收路径
+            b64 = body.get("b64")
+            if not isinstance(b64, str) or not b64:
+                self._send({"ok": False, "error": "要 b64"}, 400)
+                return
+            self._send(shared_ocr.read(b64))
+        elif path == "/embed":
+            # 2026-11-26 经历层进提示：把这一轮的话变成向量（跟经历 .向量.json、embed_cli.py 同一个模型、同样归一化）。只读，不碰索引。
+            texts = body.get("texts")
+            if not isinstance(texts, list) or not texts or len(texts) > 8:
+                self._send({"ok": False, "error": "texts 要 1～8 句"}, 400)
+                return
+            try:
+                import numpy as np
+                vecs = []
+                for v in ensure_model().embed([str(t)[:512] for t in texts]):
+                    arr = np.asarray(v, dtype=np.float32)
+                    n = float(np.linalg.norm(arr)) or 1.0
+                    vecs.append([round(float(x), 5) for x in (arr / n)])
+            except Exception as exc:  # noqa: BLE001
+                self._send({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+            self._send({"ok": True, "vectors": vecs})
+        elif path == "/search":
             b = self._brain(body.get("brain"))
             if b is None:
                 return
@@ -326,6 +536,12 @@ class Handler(BaseHTTPRequestHandler):
                 log(f"[{b.id}] 检索失败：{exc}")
                 self._send({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
                 return
+            if body.get("self") is True:
+                # 2026-11-05（七之九）：她自己搜的（memory_recall 带 self:true）前几条算「想起」，睡眠整理 / 强度视图吸收时加固
+                try:
+                    brain_sleep.log_self_search(b, query, results)
+                except OSError as exc:
+                    log(f"[{b.id}] 记 search-log 失败：{exc}")
             self._send({"ok": True, "brain": b.id, "results": results})
         elif path == "/recall":
             b = self._brain(body.get("brain"))
@@ -345,12 +561,16 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 r = recall.recall(b, query, prev=[str(x) for x in prev][-2:], mode=body.get("mode") or "private",
                                   viewer=str(body.get("viewer") or ""), k=body.get("k"), model=_model_state["model"],
-                                  explain=bool(body.get("explain")), write_log=body.get("log") is not False)
+                                  explain=bool(body.get("explain")), write_log=body.get("log") is not False,
+                                  viewer_log=str(body.get("viewerLog") or "") or None,   # 2026-10-30：本会话聊天记录的文件名会话段
+                                  purpose="heart" if body.get("purpose") == "heart" else None)   # 2026-11-06 记#17：心翻旧事
             except Exception as exc:  # noqa: BLE001
                 log(f"[{b.id}] 想起失败：{exc}")
                 self._send({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
                 return
             self._send({"ok": True, "brain": b.id, **r})
+            if r.get("purpose") != "heart":      # 心翻的不算「递过去」
+                _shadow_compare(b, query, offered=[it["id"] for it in r.get("items") or []])
         elif path == "/demote":
             b = self._brain(body.get("brain"))
             if b is None:
@@ -377,6 +597,79 @@ class Handler(BaseHTTPRequestHandler):
                 self._send({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
                 return
             self._send({"ok": True, "brain": b.id, **r})
+        elif path == "/sleep-replay":
+            # 2026-10-30 睡眠回放 + 做梦：影子整理，只写 .索引/ 下的影子文件，不碰记忆文件。
+            b = self._brain(body.get("brain"))
+            if b is None:
+                return
+            if body.get("dryRun", True) is not True:
+                self._send({"ok": False, "brain": b.id, "error": "现在只做影子整理（dryRun 只能是 true）；真的合并 / 归档还没开放，老大定"}, 400)
+                return
+            if not b.db.exists():
+                self._send({"ok": False, "brain": b.id, "error": "这个脑子还没有索引"}, 503)
+                return
+            phases = body.get("phases") or list(brain_sleep.PHASES)
+            if not isinstance(phases, list) or not all(p in brain_sleep.PHASES for p in phases):
+                self._send({"ok": False, "brain": b.id, "error": f"phases 只认 {list(brain_sleep.PHASES)}"}, 400)
+                return
+            try:
+                r = brain_sleep.sleep_replay(b, phases=phases, sleep_id=body.get("sleepId") or None, save=body.get("save") is not False)
+            except Exception as exc:  # noqa: BLE001
+                log(f"[{b.id}] 睡眠整理失败：{exc}")
+                traceback.print_exc()
+                self._send({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+            if r.get("ok"):
+                c = r.get("counts") or {}
+                log(f"[{b.id}] 睡眠整理（{r.get('sleepId')}，影子）：加固 {c.get('reinforced')}、温习 {c.get('reviewed')}、可合并 {c.get('mergeGroups')} 组、"
+                    f"该淡化 {c.get('fade')}、梦 {c.get('dreamFragments')} 段，{r.get('tookMs')}ms")
+                store_sync(b)       # 睡眠整理报告 / 梦也是事件，顺手进记忆库
+            self._send(r, 200 if r.get("ok") else 503)
+        elif path == "/digest-day":
+            # 2026-10-30 见闻整理：真写 日子/见闻/<日期>.md（只新增 / 重写当天那一份，不碰别的文件）
+            b = self._brain(body.get("brain"))
+            if b is None:
+                return
+            day = body.get("day") or None
+            if day is not None and not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", str(day)):
+                self._send({"ok": False, "brain": b.id, "error": "day 要写成 2026-10-30 这样"}, 400)
+                return
+            try:
+                r = brain_digest.digest_day(b, day=day, days=body.get("days") or 2, write=body.get("dryRun") is not True)
+            except Exception as exc:  # noqa: BLE001
+                log(f"[{b.id}] 见闻整理失败：{exc}")
+                traceback.print_exc()
+                self._send({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+            if r.get("written"):
+                log(f"[{b.id}] 见闻整理：写了 {r['written']} 份，共 {r['entries']} 条")
+            self._send(r)
+        elif path == "/dreams":
+            # 同 GET /dreams（brain-client.js 只有 postJson，醒来时取梦的那头不用另写 GET）
+            b = self._brain(body.get("brain"))
+            if b is None:
+                return
+            try:
+                n = max(1, min(30, int(body.get("n") or 5)))
+            except (TypeError, ValueError):
+                n = 5
+            self._send(brain_sleep.recent_dreams(b, n=n))
+        elif path == "/self-read":
+            # 2026-11-06 记#5：她自己翻的（memory_read、memory_search、qq_recall、姐姐 Read 脑子里的文件）也算想起
+            b = self._brain(body.get("brain"))
+            if b is None:
+                return
+            items = body.get("items")
+            if not isinstance(items, list):
+                self._send({"ok": False, "error": "items 要是数组"}, 400)
+                return
+            try:
+                n = brain_sleep.log_self_read(b, items, how=str(body.get("how") or "read")[:12], query=str(body.get("query") or ""))
+            except Exception as exc:  # noqa: BLE001
+                log(f"[{b.id}] 记 self-read 失败：{exc}")
+                self._send({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+            self._send({"ok": True, "brain": b.id, "logged": n})
         elif path == "/remember-moment":
             b = self._brain(body.get("brain"))
             if b is None:
@@ -384,6 +677,10 @@ class Handler(BaseHTTPRequestHandler):
             # 瞬间文件一变，指纹就变；rebuild 里没变的块沿用旧向量，只给新瞬间算向量，所以很快。已经在建了就交给那个线程。
             ok = rebuild(b)
             self._send({"ok": bool(ok), "brain": b.id, "chunks": state_of(b)["chunks"]})
+        elif path in ("/events", "/store/sync", "/store/recall-compare") and brain_store is not None:
+            # 2026-10-30 记忆库：事件只入队（单写者线程写，见 store.py），同步 / 影子召回对比不改现有 /recall 的任何返回
+            code, obj = brain_store.handle_http("POST", path, {}, body, model=_model_state["model"])
+            self._send(obj, code)
         elif path == "/rebuild":
             if body.get("brain"):
                 b = self._brain(body.get("brain"))
@@ -403,10 +700,24 @@ def main():
     setup_stdio()
     for b in memindex.config().brains.values():
         state_of(b)
+        # 2026-11-06 记#4：记忆强度的老指纹搬到新写法。要在写线程把库里的行换掉之前做（换掉之后也能跑，老 → 新留在 kv 里）；失败不影响服务
+        try:
+            r = brain_sleep.migrate_moment_th(b)
+            if not r.get("skipped"):
+                log(f"[{b.id}] 记忆强度换指纹：{r}")
+        except Exception as exc:  # noqa: BLE001
+            log(f"[{b.id}] 记忆强度换指纹失败（不影响服务，下次起来再试）：{exc}")
+    if brain_store is not None:             # 2026-10-30 记忆库的写者线程 + 定时同步（失败不影响服务）
+        try:
+            brain_store.get_writer(log=log)
+            brain_store.start_ticker()
+        except Exception as exc:  # noqa: BLE001
+            log(f"记忆库没起来（不影响检索）：{exc}")
     # 先让 HTTP 起来（health 立刻可答），模型在后台慢慢加载。小鲸鱼先建，姐姐接着建。
     threading.Thread(target=build_all, daemon=True, name="build").start()
     threading.Thread(target=watch_loop, daemon=True, name="watch").start()
     threading.Thread(target=graph_warm_loop, daemon=True, name="graph-warm").start()
+    shared_ocr.start()  # 后台把认字热好，不挡服务起来
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     log(f"listening on 127.0.0.1:{PORT}")
     try:

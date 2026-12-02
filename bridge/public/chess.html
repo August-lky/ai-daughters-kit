@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>棋</title>
+<!--
+  2026-11-05 老大：「她俩互相下；跟我在控制台上下；控制台能实时看棋局」。
+  数据来自 /api/daughters/chess（正在下的整盘 + 历史列表），3 秒刷一次；看以前的一盘用 /api/daughters/chess-game?id=。
+  老大自己走：/api/daughters/chess-act（confirm:true），跟她们用同一个 chessAction，走不了会说为什么。轮到她们的那一步程序会告诉她们，这里不用管。
+  点自己的子 → 能走到的格子会标出来 → 点格子就走；也可以在框里写走法（e4、Nf3、e7e8q）。
+  令牌和其它页一样：?token= 进来存起来并从地址栏抹掉，请求带 x-console-token。原生 JS，不依赖外网；文字都用 textContent 写进页面。
+-->
+<style>
+:root{ --bg:#f6f1e8; --card:#fffdf8; --ink:#2f2a24; --muted:#7a7166; --line:#e3dacb; --accent:#e8801f; --light:#e9cfa3; --dark:#b07b4f; --frame:#6b4426; --hl:rgba(255,138,31,.30); --dot:rgba(60,35,15,.38); --check:rgba(225,30,30,.55); }
+:root[data-theme="dark"]{ --bg:#141210; --card:#1d1a17; --ink:#ece4d8; --muted:#9a8f82; --line:#332d27; --accent:#ef9a5d; }
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --bg:#141210; --card:#1d1a17; --ink:#ece4d8; --muted:#9a8f82; --line:#332d27; --accent:#ef9a5d; } }
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.6 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+a{color:var(--accent)}
+.bar{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:8px 16px;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}
+.bar h1{font-size:17px;margin:0;letter-spacing:.12em}
+.bar nav{display:flex;gap:12px;flex-wrap:wrap}
+.muted,.small{color:var(--muted);font-size:12px}
+main{max-width:1180px;margin:0 auto;padding:14px 16px 40px;display:grid;grid-template-columns:minmax(0,560px) minmax(0,1fr);gap:16px}
+@media (max-width:900px){ main{grid-template-columns:minmax(0,1fr)} }
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card h2{font-size:14px;margin:0 0 8px;color:var(--muted);font-weight:600;letter-spacing:.08em}
+.col{display:flex;flex-direction:column;gap:16px;min-width:0}
+#banner{display:none;background:#fde8e1;color:#8a2d16;padding:8px 16px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.tabs button,.acts button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:3px 12px;cursor:pointer}
+.tabs button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent);font-weight:600}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 0}
+.acts input,.acts select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+.acts button:hover{border-color:var(--accent)}
+.acts button:disabled{opacity:.5;cursor:default}
+.boardWrap{background:var(--frame);padding:10px;border-radius:6px;display:inline-block;max-width:100%}
+.board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));width:min(504px,calc(100vw - 72px));aspect-ratio:1}
+.sq{position:relative;border:0;padding:0;margin:0;font:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:min(46px,8.5vw);line-height:1;font-family:"Segoe UI Symbol","Noto Sans Symbols 2",serif}
+.sq.l{background:var(--light)} .sq.d{background:var(--dark)}
+.sq.from{box-shadow:inset 0 0 0 999px var(--hl)}
+.sq.last::after{content:"";position:absolute;inset:6%;border:3px solid var(--accent);border-radius:50%;pointer-events:none}
+.sq.sel{box-shadow:inset 0 0 0 4px var(--accent)}
+.sq.can::before{content:"";position:absolute;width:26%;height:26%;border-radius:50%;background:var(--dot);pointer-events:none}
+.sq.check{background-image:radial-gradient(circle,var(--check) 0,rgba(225,30,30,0) 70%)}
+.sq .w{color:#fffdf7;-webkit-text-stroke:1.6px #2b1d12;paint-order:stroke fill}
+.sq .b{color:#1e140c}
+.sq .coord{position:absolute;font:11px/1 "Microsoft YaHei",sans-serif;color:rgba(40,25,10,.6);pointer-events:none}
+.sq .cf{right:3px;bottom:2px} .sq .cr{left:3px;top:2px}
+/* 中国象棋：9×10 交叉点，线画在 canvas 上，子是绝对定位的按钮 */
+.xqWrap{background:var(--frame);padding:10px;border-radius:6px;display:inline-block;max-width:100%}
+.xq{position:relative;width:min(468px,calc(100vw - 72px));aspect-ratio:9/10;background:linear-gradient(135deg,#e8c894,#e3c08a 50%,#d9b47c)}
+.xq canvas{position:absolute;inset:0;width:100%;height:100%}
+.pt{position:absolute;width:10.4%;aspect-ratio:1;transform:translate(-50%,-50%);border:0;padding:0;margin:0;background:transparent;border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;font:bold min(26px,5vw)/1 "STKaiti","KaiTi","楷体",serif}
+.pt.pc{background:radial-gradient(circle at 38% 34%,#fff3d6,#f6e2b8 70%,#c9a06a);box-shadow:0 2px 4px rgba(40,20,5,.45),inset 0 0 0 2px #7a5230}
+.pt.pc.wr{color:#b3261e} .pt.pc.br{color:#1e1610}
+.pt.pc::after{content:"";position:absolute;inset:12%;border-radius:50%;border:1.5px solid currentColor;pointer-events:none}
+.pt.from{background:var(--hl)}
+[hidden]{display:none!important}
+.pt.last{outline:4px solid var(--accent);outline-offset:1px}
+.pt.sel{outline:4px solid var(--accent);outline-offset:-2px;transform:translate(-50%,-50%) scale(1.06)}
+.pt.can::before{content:"";position:absolute;width:30%;height:30%;border-radius:50%;background:var(--dot);pointer-events:none}
+.pt.check{box-shadow:0 0 14px 6px var(--check),inset 0 0 0 2px #7a5230}
+#status{font-size:15px;font-weight:600;margin:8px 0 2px}
+#said{color:var(--accent);min-height:1.6em;white-space:pre-wrap}
+ol.moves{margin:0;padding-left:2.4em;columns:2;column-gap:24px}
+ol.moves li{break-inside:avoid}
+ol.moves .by{color:var(--muted);font-size:12px;margin-left:4px}
+ul.plain{list-style:none;padding:0;margin:0}
+ul.plain li{padding:4px 0;border-bottom:1px dashed var(--line)}
+ul.plain li:last-child{border-bottom:0}
+ul.plain button{font:inherit;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;text-align:left}
+</style>
+<style data-theme-dark>
+/* 控制台统一深色主题（2026-11-05，老大看了 3D 大脑页喜欢它的深色，要所有控制台页面都换成同款）。
+   这一份是唯一的源头：改这里，再跑 node scripts/sync-theme.mjs，脚本把它原样抄进每个页面 head 末尾那段带 data-theme-dark 标记的 style 里。
+   （不用 link 引用：桥接的令牌闸门要请求头，样式表请求带不了，会 403。）
+   做法：每个页面原来都有自己的深色（data-theme="dark"），sync 脚本另在 head 最前面放一行脚本把主题固定成深色，
+   这里再把各页共用的颜色变量统一成 3D 大脑那一套（深海军蓝底、青色强调、金色点缀），并照顾按钮、输入框、表格、对话框这些。
+   只改样子，不动功能。:root:root:root 是为了压过各页自己的 :root[data-theme] 和媒体查询（特异性更高、又在最后）。 */
+
+:root:root:root {
+  color-scheme: dark;
+  /* 3D 大脑的那一套 */
+  --t-bg: #010810; --t-bg2: #041222; --t-panel: #071626; --t-panel2: #0a1d31; --t-sunken: #030d18;
+  --t-line: #173450; --t-line2: #22496b; --t-ink: #d7ecff; --t-ink-strong: #f2f9ff; --t-dim: #8fb3cf; --t-dim2: #6c8fac;
+  --t-accent: #46dfff; --t-accent-ink: #02131f; --t-accent-soft: rgba(70, 223, 255, .14); --t-gold: #ffb43c;
+  --t-ok: #4fd8a0; --t-bad: #ff7a7a; --t-warn: #ffc46b;
+
+  /* 各页通用的名字（daughters / body / library / brain / home / soul / chess） */
+  --bg: var(--t-bg); --card: var(--t-panel); --panel: rgba(7, 22, 38, .93); --ink: var(--t-ink); --muted: var(--t-dim);
+  --line: var(--t-line); --accent: var(--t-accent); --accent2: var(--t-gold); --chip: #0c2136;
+  --ok: var(--t-ok); --bad: var(--t-bad); --warn: var(--t-warn); --warm: var(--t-gold); --think: #b39bff; --sleepc: #9aa8ff;
+  --shadow: 0 0 0 1px rgba(80, 190, 255, .06), 0 8px 24px rgba(0, 0, 0, .45);
+  --add: #0f3324; --del: #3a1820; --fish: #6fc8ff; --sis: #ffae7a; --fishSoft: #0b2233; --sisSoft: #2a1a12; --warnBg: #3a1d14;
+  --grid: rgba(80, 190, 255, .06); --halo: var(--t-bg);
+
+  /* 控制台（console.html）自己的那一大套 */
+  --surface: var(--t-panel); --surface-subtle: #081a2c; --surface-sunken: var(--t-sunken); --surface-hover: #0d2540;
+  --surface-chip: #0c2136; --surface-chip-strong: #12304c; --surface-open: #081a2c;
+  --topbar-bg: rgba(1, 8, 16, .94); --save-bar-bg: rgba(4, 18, 34, .96); --overlay: rgba(0, 4, 10, .66);
+  --card-border: var(--t-line); --border: var(--t-line); --border-input: var(--t-line2); --border-chip: var(--t-line);
+  --border-strong: var(--t-line2); --border-dashed: var(--t-line2); --border-subtle: #0f2840;
+  --text: var(--t-ink); --text-strong: var(--t-ink-strong); --text-input: var(--t-ink); --text-secondary: var(--t-dim);
+  --label: var(--t-dim); --muted-soft: var(--t-dim2); --placeholder: #5f81a0; --icon: var(--t-dim); --eyebrow: var(--t-accent);
+  --code-fg: #9fd8ff; --code-fg-strong: #c4e8ff; --pre-fg: #a9c8e0;
+  --accent-hover: #7be9ff; --accent-border: var(--t-accent); --accent-soft-bg: var(--t-accent-soft); --accent-soft-bg-active: rgba(70, 223, 255, .2);
+  --accent-soft-fg: var(--t-accent); --accent-soft-fg-muted: #7fc6dd; --accent-border-soft: rgba(70, 223, 255, .35);
+  --accent-border-soft-hover: rgba(70, 223, 255, .5); --accent-border-active: var(--t-accent); --accent-border-hover: #7be9ff;
+  --accent-border-focus: var(--t-accent); --accent-ring: rgba(70, 223, 255, .12);
+  --danger: #2a1018; --danger-border: #6b2a35; --danger-hover-bg: #3a1622; --err: var(--t-bad);
+  --pill-blue-bg: rgba(70, 223, 255, .14); --pill-blue-fg: #7be9ff; --pill-green-bg: rgba(79, 216, 160, .14); --pill-green-fg: var(--t-ok);
+  --pill-red-bg: rgba(255, 122, 122, .14); --pill-red-fg: var(--t-bad);
+  --warn-bg: rgba(255, 180, 60, .1); --warn-border: rgba(255, 180, 60, .35); --warn-fg: var(--t-warn); --warn-fg-strong: var(--t-gold);
+  --dot-idle: #5fae9c; --dot-offline: #5a6f85; --focus-ring: var(--t-accent); --focus-ring-modal: var(--t-accent);
+  --toast-bg: #0c2136; --toast-fg: var(--t-ink);
+  --shadow-card: 0 0 0 1px rgba(80, 190, 255, .05), 0 10px 28px rgba(0, 0, 0, .4); --shadow-md: 0 4px 15px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 15px 45px rgba(0, 0, 0, .55); --shadow-modal: 0 24px 80px rgba(0, 0, 0, .7); --shadow-log: 0 6px 30px rgba(0, 0, 0, .5);
+  --decor-a: rgba(70, 223, 255, .06); --decor-b: rgba(213, 59, 255, .05);
+}
+
+/* 底色：深海军蓝，上面一层很淡的青、紫光晕（跟 3D 大脑的背景一样的意思） */
+html:root:root { background: var(--t-bg); }
+body {
+  background: radial-gradient(1200px 700px at 12% -10%, rgba(0, 150, 220, .10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(213, 59, 255, .06), transparent 55%), var(--t-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--t-ink);
+  font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+::selection { background: rgba(70, 223, 255, .32); color: #fff; }
+a { color: var(--t-accent); }
+a:hover { color: #7be9ff; }
+hr { border-color: var(--t-line); }
+
+/* 按钮：深底、细青边，按下 / 选中是青色 */
+button, .btn, input[type="button"], input[type="submit"] {
+  color: var(--t-ink);
+  background-color: rgba(10, 30, 50, .75);
+  border-color: var(--t-line2);
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--t-accent); color: #fff; }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { border-color: var(--t-accent); color: #fff; background-color: rgba(0, 120, 170, .45); }
+/* 各页「选中 / 主按钮」原来是强调色实底配白字；强调色换成亮青以后白字看不清，统一成 3D 大脑那种：半透明青底、青边、白字 */
+.seg button[aria-pressed="true"], .seg a[aria-current="page"], .tabs button[aria-pressed="true"], .btn, button.primary, button.active, .primary {
+  background: rgba(0, 120, 170, .5); border-color: var(--t-accent); color: #fff;
+}
+.btn:hover, button.primary:hover:not(:disabled), button.active:hover, .primary:hover { background: rgba(0, 140, 195, .62); }
+/* 小标签：实底改成同色淡底 + 同色字 */
+.badge.ok { background: rgba(79, 216, 160, .16); color: var(--t-ok); }
+.badge.warn { background: rgba(255, 196, 107, .16); color: var(--t-warn); }
+.badge.bad { background: rgba(255, 122, 122, .16); color: var(--t-bad); }
+.nums .chip.key { background: rgba(70, 223, 255, .16); color: var(--t-accent); }
+
+/* 输入框、下拉、多行 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea {
+  color: var(--t-ink);
+  background-color: var(--t-sunken);
+  border-color: var(--t-line2);
+}
+input::placeholder, textarea::placeholder { color: #5f81a0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--t-accent); box-shadow: 0 0 0 3px rgba(70, 223, 255, .16); }
+select option { background: var(--t-panel); color: var(--t-ink); }
+input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter { accent-color: var(--t-accent); }
+:focus-visible { outline-color: var(--t-accent); }
+
+/* 表格 */
+table { border-color: var(--t-line); }
+th { color: var(--t-dim); background-color: rgba(10, 30, 50, .6); border-color: var(--t-line); }
+td { border-color: var(--t-line); }
+tbody tr:hover td { background-color: rgba(70, 223, 255, .04); }
+
+/* 对话框、折叠块、代码 */
+dialog { color: var(--t-ink); background: var(--t-panel); border: 1px solid var(--t-line2); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .7); }
+dialog::backdrop { background: rgba(0, 4, 10, .66); }
+details > summary { color: var(--t-ink); }
+code, kbd, pre { color: #a9d8f5; }
+pre, code { background-color: rgba(3, 13, 24, .8); }
+mark { background: rgba(255, 180, 60, .28); color: #fff; }
+
+/* 滚动条 */
+* { scrollbar-color: #1d4566 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #16364f; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #22557a; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 主题固定成深色了，各页原来的「深浅色」开关就收起来（开关本身的代码没动） */
+#themeBtn, #themeToggle { display: none !important; }
+
+/* ── 共用顶栏（public/nav.js 放进各页顶栏）：第一行站名 + 全站入口（当前页高亮）+ 最右北京时间，第二行是这一页自己的工具 ── */
+.site-bar-host { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; padding-bottom: 8px; justify-content: flex-start; }
+.site-dup { display: none !important; }
+#siteNav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#siteNav .site-name { font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--t-ink-strong); white-space: nowrap; }
+#siteNav .site-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#siteNav .site-links a {
+  color: var(--t-ink); text-decoration: none; font-size: 13px; line-height: 1.4; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--t-line2); border-radius: 14px; background: rgba(10, 30, 50, .7);
+}
+#siteNav .site-links a:hover { border-color: var(--t-accent); color: #fff; }
+#siteNav .site-links a[aria-current="page"] { border-color: var(--t-accent); color: #fff; background: rgba(0, 120, 170, .5); }
+/* 第一行：站名 + 全站入口 ……… 北京时间；第二行：这一页自己的工具（site-gap 是换行用的空元素） */
+#siteNav { order: -3; }
+#siteClock { order: -2; margin-left: auto; color: var(--t-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-gap { order: -1; flex: 0 0 100%; height: 0; }
+[data-site-tools] { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+@media (max-width: 760px) {
+  #siteNav { gap: 6px; }
+  #siteNav .site-name { display: none; }
+  #siteNav .site-links a { padding: 2px 8px; font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>棋</h1>
+  <nav><a href="/home.html">家</a><a href="/body.html">人体</a><a href="/daughters.html">全部区块</a><a href="/brain.html">大脑</a><a href="/library.html">图书馆</a><a href="/soul.html">灵魂</a></nav>
+  <span class="muted" id="upd"></span>
+</div>
+<div id="banner"></div>
+<main>
+  <div class="col">
+    <section class="card">
+      <h2>棋盘</h2>
+      <div class="tabs" id="tabs"></div>
+      <div class="boardWrap" id="boardWrap"><div class="board" id="board" role="grid" aria-label="棋盘"></div></div>
+      <div class="xqWrap" id="xqWrap" hidden><div class="xq" id="xq" aria-label="象棋棋盘"><canvas id="xqLines" width="900" height="1000"></canvas></div></div>
+      <div id="status"></div>
+      <div class="small" id="players"></div>
+      <div class="acts" id="moveActs">
+        <input id="moveText" maxlength="12" placeholder="走法：e4 / Nf3 / e7e8q" aria-label="走法">
+        <button id="moveBtn" type="button">走</button>
+        <select id="promo" aria-label="升变"><option value="q">升变成后</option><option value="r">车</option><option value="b">象</option><option value="n">马</option></select>
+        <button id="drawBtn" type="button">提和 / 同意和棋</button>
+        <button id="resignBtn" type="button">认输</button>
+      </div>
+      <div id="said" aria-live="polite"></div>
+    </section>
+    <section class="card">
+      <h2>开一局</h2>
+      <div class="acts">
+        <label>下什么 <select id="newKind"><option value="chess">国际象棋</option><option value="xiangqi">中国象棋</option></select></label>
+        <label><span id="newWhiteLabel">白</span> <select id="newWhite"><option value="owner">我</option><option value="fish">小鲸鱼</option><option value="sister">克劳德姐姐</option></select></label>
+        <label>黑 <select id="newBlack"><option value="fish">小鲸鱼</option><option value="sister">克劳德姐姐</option><option value="owner">我</option></select></label>
+        <button id="startBtn" type="button">开局</button>
+      </div>
+      <div class="small">开了以后，先走的（白 / 象棋的红）要是她们，程序会告诉她一声；下不下、怎么走她自己定。</div>
+    </section>
+  </div>
+  <div class="col">
+    <section class="card"><h2>着法</h2><div id="moves"><div class="small">还没有棋局</div></div></section>
+    <section class="card"><h2>以前的对局</h2><ul class="plain" id="history"><li class="small">加载中……</li></ul></section>
+  </div>
+</main>
+<script>
+'use strict';
+const store = { get(k){ try { return localStorage.getItem(k); } catch { return null; } }, set(k, v){ try { localStorage.setItem(k, v); } catch { /* 没存储也能用 */ } } };
+(function(){ const qs = new URLSearchParams(location.search); const t = qs.get('token'); if (t) { store.set('consoleToken', t); qs.delete('token'); history.replaceState({}, '', location.pathname + (qs.toString() ? '?' + qs : '')); } })();
+const tokenHeaders = () => { const t = store.get('consoleToken'); return t ? {'x-console-token': t} : {}; };
+const $ = (s) => document.querySelector(s);
+const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+function h(tag, attrs = {}, ...kids) { const el = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'text') el.textContent = v; else el.setAttribute(k, v); } for (const k of kids) if (k != null) el.append(k.nodeType ? k : document.createTextNode(String(k))); return el; }
+
+const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+const XQ_GLYPH = { wk: '帥', wa: '仕', wb: '相', wn: '傌', wr: '俥', wc: '炮', wp: '兵', bk: '將', ba: '士', bb: '象', bn: '馬', br: '車', bc: '砲', bp: '卒' };
+const isXq = (g) => Boolean(g && g.kind === 'xiangqi');
+const redName = (g) => (isXq(g) ? '红' : '白');
+/** 这个格（国际象棋 e4 / 象棋 ICCS h2）上是什么子：'wr' 这样，空就是 ''。 */
+const pieceAt = (g, sq) => (isXq(g) ? g.board[9 - Number(sq[1])]['abcdefghi'.indexOf(sq[0])] : g.board[8 - Number(sq[1])]['abcdefgh'.indexOf(sq[0])]);
+let playing = [];      // 正在下的（整盘）
+let current = null;    // 棋盘上显示的那一盘
+let currentId = store.get('chessGame') || '';
+let viewingOld = false; // 看的是以前的一盘（不跟着刷新）
+let selected = '';
+
+const say = (t) => { $('#said').textContent = t || ''; };
+const mineColor = (g) => (g && g.status === 'playing' ? (g.white === 'owner' ? 'w' : g.black === 'owner' ? 'b' : '') : '');
+const myTurn = (g) => Boolean(g && g.status === 'playing' && g.turnWho === 'owner');
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: 'POST', headers: { ...tokenHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, confirm: true }) } : { headers: tokenHeaders() });
+  if (res.status === 403 || res.status === 401) { const b = $('#banner'); b.style.display = 'block'; b.textContent = '令牌没填或不对：在地址后面加 ?token=… 再打开。'; throw new Error('令牌'); }
+  return res.json();
+}
+
+/** 象棋棋盘的线（只画一次）：横竖线、河界断开、九宫斜线、楚河汉界。 */
+let xqLinesDrawn = false;
+function drawXqLines() {
+  if (xqLinesDrawn) return;
+  xqLinesDrawn = true;
+  const cv = $('#xqLines'), ctx = cv.getContext('2d'), u = 100, P = (f, r) => [(f + 0.5) * u, (r + 0.5) * u];
+  const line = (a, b) => { ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); };
+  ctx.strokeStyle = '#4a2e18'; ctx.lineWidth = 3;
+  for (let r = 0; r < 10; r++) line(P(0, r), P(8, r));
+  for (let f = 0; f < 9; f++) { if (f === 0 || f === 8) line(P(f, 0), P(f, 9)); else { line(P(f, 0), P(f, 4)); line(P(f, 5), P(f, 9)); } }
+  for (const r0 of [0, 7]) { line(P(3, r0), P(5, r0 + 2)); line(P(5, r0), P(3, r0 + 2)); }
+  ctx.fillStyle = '#4a2e18'; ctx.font = 'bold 54px STKaiti, KaiTi, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('楚 河', P(2, 4.5)[0], P(2, 4.5)[1]); ctx.fillText('汉 界', P(6, 4.5)[0], P(6, 4.5)[1]);
+}
+
+/** 象棋：90 个交叉点按钮（有子的画成棋子）。flip = 老大执黑，黑在下。 */
+function drawXq(g, flip) {
+  drawXqLines();
+  const el = $('#xq');
+  for (const b of [...el.querySelectorAll('.pt')]) b.remove();
+  const last = g.moves.at(-1);
+  const targets = new Set(selected ? g.legal.filter((m) => m.from === selected).map((m) => m.to) : []);
+  let kingInCheck = '';
+  if (g.inCheck) g.board.forEach((row, i) => row.forEach((p, f) => { if (p === `${g.turn}k`) kingInCheck = 'abcdefghi'[f] + (9 - i); }));
+  for (let i = 0; i < 10; i++) for (let f = 0; f < 9; f++) {
+    const sq = 'abcdefghi'[f] + (9 - i), p = g.board[i][f];
+    const x = flip ? 8 - f : f, y = flip ? 9 - i : i;
+    const cls = ['pt'];
+    if (p) cls.push('pc', p[0] === 'w' ? 'wr' : 'br');
+    if (last && last.from === sq) cls.push('from');
+    if (last && last.to === sq) cls.push('last');
+    if (selected === sq) cls.push('sel');
+    if (targets.has(sq)) cls.push('can');
+    if (kingInCheck === sq) cls.push('check');
+    const b = h('button', { type: 'button', class: cls.join(' '), 'data-sq': sq, style: `left:${((x + 0.5) / 9) * 100}%;top:${((y + 0.5) / 10) * 100}%`, 'aria-label': sq + (p ? ` ${p[0] === 'w' ? '红' : '黑'}${XQ_GLYPH[p]}` : ''), text: p ? XQ_GLYPH[p] : '' });
+    b.addEventListener('click', () => clickSquare(sq));
+    el.append(b);
+  }
+}
+
+function drawBoard() {
+  const el = clear($('#board'));
+  const g = current;
+  $('#xqWrap').hidden = !isXq(g);
+  $('#boardWrap').hidden = isXq(g);
+  if (!g) return;
+  if (isXq(g)) { drawXq(g, g.black === 'owner' && g.white !== 'owner'); return; }
+  const flip = g.black === 'owner' && g.white !== 'owner';
+  const last = g.moves.at(-1);
+  const targets = new Set(selected ? g.legal.filter((m) => m.from === selected).map((m) => m.to) : []);
+  let kingInCheck = '';
+  if (g.inCheck) g.board.forEach((row, r) => row.forEach((p, f) => { if (p === `${g.turn}k`) kingInCheck = 'abcdefgh'[f] + (8 - r); }));
+  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
+    const r = flip ? 7 - i : i, f = flip ? 7 - j : j;
+    const sq = 'abcdefgh'[f] + (8 - r);
+    const p = g.board[r][f];
+    const cls = ['sq', (r + f) % 2 === 0 ? 'l' : 'd'];
+    if (last && last.from === sq) cls.push('from');
+    if (last && last.to === sq) cls.push('last');
+    if (selected === sq) cls.push('sel');
+    if (targets.has(sq)) cls.push('can');
+    if (kingInCheck === sq) cls.push('check');
+    const b = h('button', { type: 'button', class: cls.join(' '), 'data-sq': sq, 'aria-label': sq + (p ? ` ${p[0] === 'w' ? '白' : '黑'}${p[1]}` : '') });
+    if (p) b.append(h('span', { class: p[0], text: GLYPH[p[1]] }));
+    if (i === 7) b.append(h('span', { class: 'coord cf', text: 'abcdefgh'[f] }));
+    if (j === 0) b.append(h('span', { class: 'coord cr', text: String(8 - r) }));
+    b.addEventListener('click', () => clickSquare(sq));
+    el.append(b);
+  }
+}
+
+function drawInfo() {
+  const g = current;
+  const st = $('#status'), pl = $('#players');
+  if (!g) { st.textContent = '现在没有在下的棋。'; pl.textContent = ''; } else {
+    const head = viewingOld ? '（以前的一盘）' : '';
+    if (g.status === 'over') st.textContent = `${head}${g.resultText}`;
+    else st.textContent = `${head}轮到${g.turn === 'w' ? redName(g) : '黑'}（${g.turnWho === 'owner' ? '你' : (g.turn === 'w' ? g.whiteName : g.blackName)}）走${g.inCheck ? '，正被将军' : ''}${g.drawOffer ? `　${g.drawOffer.by === 'owner' ? '你' : g.drawOffer.byName}提了和` : ''}`;
+    pl.textContent = `${g.id}　${isXq(g) ? '中国象棋' : '国际象棋'}　${redName(g)}：${g.white === 'owner' ? '你' : g.whiteName}　黑：${g.black === 'owner' ? '你' : g.blackName}　开局 ${g.startedBj}`;
+  }
+  const mine = Boolean(mineColor(g)) && !viewingOld;
+  for (const id of ['#moveText', '#moveBtn', '#promo', '#drawBtn', '#resignBtn']) $(id).disabled = !mine;
+  $('#promo').hidden = isXq(g);
+  $('#moveText').placeholder = isXq(g) ? '走法：炮二平五 / 马八进七 / h2e2' : '走法：e4 / Nf3 / e7e8q';
+  const mv = clear($('#moves'));
+  if (!g || !g.moves.length) { mv.append(h('div', { class: 'small', text: g ? '还没走' : '还没有棋局' })); return; }
+  const ol = h('ol', { class: 'moves' });
+  for (let i = 0; i < g.moves.length; i += 2) {
+    const a = g.moves[i], b = g.moves[i + 1];
+    const li = h('li', {}, a.san, h('span', { class: 'by', text: `${a.byName} ${a.bj.slice(6)}` }));
+    if (b) li.append('　', b.san, h('span', { class: 'by', text: `${b.byName} ${b.bj.slice(6)}` }));
+    ol.append(li);
+  }
+  mv.append(ol);
+}
+
+function drawTabs() {
+  const el = clear($('#tabs'));
+  for (const g of playing) {
+    const b = h('button', { type: 'button', 'aria-pressed': String(!viewingOld && current && current.id === g.id), text: `${isXq(g) ? '象棋 ' : ''}${g.white === 'owner' ? '我' : g.whiteName} 对 ${g.black === 'owner' ? '我' : g.blackName}${g.turnWho === 'owner' ? ' ●' : ''}` });
+    b.addEventListener('click', () => { viewingOld = false; selected = ''; currentId = g.id; store.set('chessGame', g.id); current = g; render(); });
+    el.append(b);
+  }
+  if (!playing.length) el.append(h('span', { class: 'small', text: '现在没有在下的棋' }));
+}
+
+function render() { drawTabs(); drawBoard(); drawInfo(); }
+
+async function act(body) {
+  try {
+    const r = await api('/api/daughters/chess-act', body);
+    if (!r.ok) { say(r.error || '没成'); return null; }
+    say(r.text || '');
+    if (r.game) { currentId = r.game.id; store.set('chessGame', r.game.id); viewingOld = false; }
+    selected = ''; await refresh(); return r;
+  } catch (e) { say(String(e.message || e)); return null; }
+}
+
+function clickSquare(sq) {
+  const g = current;
+  if (!myTurn(g) || viewingOld) return;
+  const p = pieceAt(g, sq);
+  if (selected && g.legal.some((m) => m.from === selected && m.to === sq)) {
+    const promo = g.legal.some((m) => m.from === selected && m.to === sq && m.promotion) ? $('#promo').value : '';
+    void act({ action: 'move', game: g.id, move: selected + sq + promo });
+    return;
+  }
+  selected = p && p[0] === g.turn && selected !== sq ? sq : '';
+  drawBoard();
+}
+
+async function refresh() {
+  try {
+    const r = await api('/api/daughters/chess');
+    if (!r.ok) { $('#upd').textContent = r.reason || '读不到'; return; }
+    playing = r.playing || [];
+    if (!viewingOld) {
+      const keep = playing.find((g) => g.id === currentId) || playing.find((g) => g.turnWho === 'owner') || playing[0] || null;
+      if (!keep && current && current.id === currentId) { const one = await api(`/api/daughters/chess-game?id=${encodeURIComponent(currentId)}`); current = one.ok ? one.game : null; }
+      else current = keep;
+      if (current) currentId = current.id;
+    }
+    const hl = clear($('#history'));
+    for (const g of r.history || []) {
+      const b = h('button', { type: 'button', text: `${g.kind === 'xiangqi' ? '象棋 ' : ''}${g.whiteName} 对 ${g.blackName}` });
+      b.addEventListener('click', async () => { const one = await api(`/api/daughters/chess-game?id=${encodeURIComponent(g.id)}`); if (one.ok) { current = one.game; viewingOld = one.game.status !== 'playing'; selected = ''; currentId = one.game.id; render(); } });
+      hl.append(h('li', {}, b, h('span', { class: 'small', text: `　${g.startedBj}　${g.status === 'playing' ? `在下，第 ${g.plies} 手` : `${g.plies} 手，${g.resultText}`}` })));
+    }
+    if (!(r.history || []).length) hl.append(h('li', { class: 'small', text: '还没有下过' }));
+    $('#upd').textContent = `更新于 ${new Date().toLocaleTimeString()}`;
+    render();
+  } catch (e) { $('#upd').textContent = `读不到：${e.message || e}`; }
+}
+
+$('#moveBtn').addEventListener('click', () => { const t = $('#moveText').value.trim(); if (t && current) void act({ action: 'move', game: current.id, move: t }).then((r) => { if (r) $('#moveText').value = ''; }); });
+$('#moveText').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#moveBtn').click(); });
+$('#drawBtn').addEventListener('click', () => { if (current && confirm('提和（对方提过就是同意和棋）？')) void act({ action: 'draw', game: current.id }); });
+$('#resignBtn').addEventListener('click', () => { if (current && confirm('确定认输？')) void act({ action: 'resign', game: current.id }); });
+$('#startBtn').addEventListener('click', () => { const kind = $('#newKind').value, white = $('#newWhite').value, black = $('#newBlack').value; if (confirm(`开一局${kind === 'xiangqi' ? '中国象棋' : '国际象棋'}？`)) void act({ action: 'start', kind, white, black }); });
+$('#newKind').addEventListener('change', () => { $('#newWhiteLabel').textContent = $('#newKind').value === 'xiangqi' ? '红' : '白'; });
+
+void refresh();
+setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
+</script>
+<script data-site-nav>
+// 控制台共用顶栏（2026-11-05，老大：各页顶栏不统一，有的全、有的缺东西）。
+//
+// 这一份是唯一的源头，样式在 public/theme-dark.css 的「共用顶栏」一节。
+// 不用外链脚本：桥接的令牌闸门要请求头，脚本请求带不了。改完跑 node scripts/sync-theme.mjs，脚本会把它原样抄进每个页面 body 末尾那段带 data-site-nav 标记的 script 里。
+//
+// 用法（新页面，比如 3D 家要接）：
+//   1. 把页面加进 scripts/sync-theme.mjs 的 THEME_PAGES，跑一遍脚本（主题和顶栏一起套上）；
+//   2. 页面自己的顶栏容器加 data-site-bar 属性（没有就找 .bar / header.topbar，再没有就在 body 最前面新建一条）；
+//   3. 页面特有的东西（看谁、按类型、收起详情……）照旧放在那个容器里，顶栏会把它们排在第二行（页内工具区）；
+//      想让它们自己再单独占一行，就把它们包进 <div data-site-tools>。
+//   4. 新页面要进全站入口，就在下面 PAGES 里按顺序加一行。
+// 它做的事：顶栏第一行放站名和全站入口（同一套、同一个顺序，当前页高亮），最右是北京时间；
+//   顶栏里原来那些指向全站页面的链接、页面标题、原来的时钟收起来（加 class，不删：页面脚本还在用它们的 id）。
+// 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
+(function () {
+  'use strict';
+  const SITE = '她们俩';
+  // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
+  let path = '', view = '', hash = '';
+  const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
+  where();
+  /** 全站入口，按这个顺序；match 认出当前页（同一页里有两个入口时，更具体的那个高亮） */
+  const PAGES = [
+    { label: '控制台', href: '/', match: () => path === '/' || path === '/console.html' },
+    { label: '人体', href: '/body.html', match: () => path === '/body.html' || path === '/organ.html' }, // 器官详情页算人体页底下的
+    { label: '全部区块', href: '/daughters.html', match: () => path === '/daughters.html' && view !== 'clinic' },
+    { label: '看病', href: '/daughters.html?view=clinic', match: () => path === '/daughters.html' && view === 'clinic' },
+    { label: '大脑', href: '/brain.html' },
+    { label: '3D 大脑', href: '/brain3d/index.html' },
+    { label: '灵魂', href: '/soul.html' },
+    { label: '开会', href: '/meeting.html' },
+    { label: '家', href: '/home.html', match: () => path === '/home.html' && hash !== '#wardrobeCard' },
+    { label: '衣柜', href: '/home.html#wardrobeCard', match: () => path === '/home.html' && hash === '#wardrobeCard' },
+    { label: '3D 家', href: '/home3d.html' },
+    { label: '图书馆', href: '/library.html' },
+    { label: '棋', href: '/chess.html' },
+    // 2026-12-01 老大：「在我们自家的控制网页里面增加候潮的按钮直接打开候潮」——服务器上的候潮家长页，新标签页打开（登录一次，令牌记在那边的浏览器里）
+    { label: '候潮', href: 'https://houchao.example.com/', external: true, match: () => false },
+  ];
+  const SITE_PATHS = new Set(['/', '/console.html', ...PAGES.filter((p) => !p.external).map((p) => new URL(p.href, location.origin).pathname), '/brain3d/']);
+  const isCurrent = (p) => (p.match ? p.match() : new URL(p.href, location.origin).pathname === path);
+
+  function el(tag, props, kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else e.setAttribute(k, v); }
+    for (const k of kids || []) e.append(k);
+    return e;
+  }
+  const isSiteLink = (a) => {
+    if (!a.getAttribute('href') || a.closest('#siteNav')) return false;
+    try { const u = new URL(a.href, location.href); return u.origin === location.origin && SITE_PATHS.has(u.pathname) && !u.hash.startsWith('#row-'); } catch { return false; }
+  };
+  const hide = (e) => e.classList.add('site-dup');
+
+  function mount() {
+    if (document.getElementById('siteNav')) return;
+    let host = document.querySelector('[data-site-bar]') || document.querySelector('body > .bar, #app > .bar, header.bar, .bar, header.topbar');
+    if (!host) { host = el('div', { class: 'bar', 'data-site-bar': '' }); document.body.prepend(host); }
+    host.classList.add('site-bar-host');
+
+    const links = PAGES.map((p) => el('a', { href: p.href, text: p.label, ...(p.external ? { target: '_blank', rel: 'noopener', title: '候潮（在服务器上，新标签页打开）' } : {}), ...(isCurrent(p) ? { 'aria-current': 'page' } : {}) }));
+    const nav = el('nav', { id: 'siteNav', 'aria-label': '全站页面' }, [el('span', { class: 'site-name', text: SITE }), el('span', { class: 'site-links' }, links)]);
+    host.prepend(nav);
+    nav.after(el('span', { class: 'site-gap', 'aria-hidden': 'true' }));
+    const clock = el('span', { id: 'siteClock', title: '北京时间' });
+    host.append(clock);
+
+    // 顶栏里原来的全站链接、页面标题、时钟、弹簧收起来；整组都是全站链接的那个容器也收起来
+    for (const a of host.querySelectorAll('a')) if (isSiteLink(a)) hide(a);
+    for (const box of host.querySelectorAll('nav, .seg')) {
+      if (box.id === 'siteNav' || box.closest('#siteNav')) continue;
+      const kids = [...box.children];
+      if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
+    }
+    for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
+    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
+    for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
+
+    // 2026-11-06：本机钟快约 3 小时，北京时间要扣掉桥接量的偏差（/api/daughters/meta 的 skewMs）。
+    // 请求头用页面自己的 tokenHeaders()（顶栏不碰令牌）；页面没有或读不到就按本机钟。
+    let skew = 0;
+    const loadSkew = async () => {
+      try {
+        let headers = {}; try { if (typeof tokenHeaders === 'function') headers = tokenHeaders() || {}; } catch { /* 页面没给 */ }
+        const r = await fetch('/api/daughters/meta', { headers });
+        const j = r.ok ? await r.json() : null;
+        if (j && Number.isFinite(Number(j.skewMs))) skew = Number(j.skewMs);
+      } catch { /* 读不到就按本机钟 */ }
+    };
+    const fmt = () => { const d = new Date(Date.now() - skew + 8 * 3600e3); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+    const tick = () => { clock.textContent = `北京时间 ${fmt()}`; };
+    tick(); setInterval(tick, 1000);
+    loadSkew(); setInterval(loadSkew, 10 * 60e3);
+    // 顶栏多高（会折行）：给固定定位的页面用，var(--site-bar-h)
+    const setH = () => document.documentElement.style.setProperty('--site-bar-h', `${Math.ceil(host.getBoundingClientRect().height)}px`);
+    setH(); if (globalThis.ResizeObserver) new ResizeObserver(setH).observe(host);
+    addEventListener('hashchange', () => { where(); PAGES.forEach((p, i) => { if (isCurrent(p)) links[i].setAttribute('aria-current', 'page'); else links[i].removeAttribute('aria-current'); }); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+})();
+</script>
+</body>
+</html>

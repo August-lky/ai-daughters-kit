@@ -57,7 +57,7 @@ const transientDelayMs = (error, attempt) => MODEL_SIDE_ERROR.test(String(error?
 // 一遍遍重播，谁也收不到报错。
 // 超时后中止该操作（core.mjs 的 onAbort 会断开 CDP 连接，挂起的调用随之失败、队列放行，
 // 下一次操作自动重连），再交给上面的"这一拍没成"兜底。
-const WATCH_OP_TIMEOUT_MS = { douyin_open: 75_000, douyin_search: 75_000, douyin_open_video: 75_000, douyin_observe: 45_000 + WATCH_LIMITS.sampleSeconds * 1000, default: 45_000 };
+const WATCH_OP_TIMEOUT_MS = { douyin_open: 75_000, douyin_search: 75_000, douyin_open_video: 75_000, douyin_observe: 55_000 + WATCH_LIMITS.sampleSeconds * 1000, /* 2026-11-20 audiowait：core.mjs 听写等待 20→30 秒，这里同步 +10 秒 */ default: 45_000 };
 // ⚠ 本机补丁（2026-10-21）：同一条作品连续观察次数上限。模型一直选 stay、或者翻页一直没翻动，
 // 都会表现成"一直在看同一条"。到上限就不再问模型，直接翻下一条；翻不动按"这一拍没成"处理。
 const MAX_SAME_VIDEO_OBSERVATIONS = 8;
@@ -544,28 +544,47 @@ export class AutonomousWatch {
           // 以前这个异常一路冒到 run()，整轮直接 failed（worker 也没了）。
           // 小鲸鱼的判断：「应该跳过继续看下一条，而不是整轮结束」，
           // 「把『重复作品』当可忽略的情况处理就行，记一笔然后接着看下一条」。
+          // ⚠ 本机补丁（2026-11-10 老大）：一条视频分享给多个人，一个个发，每个都要等到确认；有一个没确认就停下来等人核对，后面的不发。
+          const shareTargets = decision.recipientIds?.length ? decision.recipientIds : [decision.recipientId];
+          // ⚠ 2026-11-11 移植 1.4.6（多人分享）：仍是一个个发、每人之间放开发送锁（share() 每次结束都释放 autonomous-share.send）。
+          // 改动：① 每发一位前重读分享许可，已暂停/没额度就不再发后面的；② 某一位「确定没发出去」（没点过发送、账本已记 not-sent）
+          // 只跳过这一位，接着发下一位；③ 结果不明时只暂停分享（后面的人不发、账本留 uncertain 等人核对），观看继续，不再停整轮。
+          for (const [shareIndex, shareRecipientId] of shareTargets.entries()) {
+          if (shareIndex > 0) await new Promise((done) => { setTimeout(done, 1500); });
+          if (shareIndex > 0) {
+            const available = this.shareContext();
+            if (!available.enabled || available.paused) { this.onEvent({ type: 'watch.share_paused', reason: available.paused ? 'needs-review' : 'not-enabled', remaining: shareTargets.length - shareIndex }); break; }
+            if (!available.recipients?.some(item => item.id === shareRecipientId)) { this.onEvent({ type: 'watch.share_skipped', reason: 'recipient-unavailable', videoId: observedState.video.id }); continue; }
+          }
           let delivery;
           try {
-            delivery = await this.getShareService().share({ evidenceId, videoId: observedState.video.id, recipientId: decision.recipientId, reason: decision.reason }, { signal: this.abort.signal, watchRunId: this.runId });
+            delivery = await this.getShareService().share({ evidenceId, videoId: observedState.video.id, recipientId: shareRecipientId, reason: decision.reason }, { signal: this.abort.signal, watchRunId: this.runId });
           } catch (error) {
             const message = String(error?.message ?? error);
             if (/未自动重复|同一作品已经|已确认卡片|已收到同一作品/.test(message)) {
               this.onEvent(redact({ type: 'watch.share_skipped', reason: 'duplicate', videoId: observedState.video.id }, [this.config.apiKey]));
               // 不抛错：这一轮继续，去看下一条
               delivery = null;
+            } else if (error?.shareNotSent === true && !this.abort.signal.aborted && isTransientWatchError(error)) {
+              // 2026-11-11：确定没发出去 → 记下失败阶段，跳过这一位，接着发下一位、接着看。
+              this.onEvent(redact({ type: 'watch.share_not_sent', videoId: observedState.video.id, failureCode: error.failure?.code, stage: error.failure?.stage, reason: String(error.failure?.message || message).slice(0, 200) }, [this.config.apiKey]));
+              delivery = null;
             } else {
               // 分享前就失败了（throw 一定发生在真正发送之前）：记下原因，交给"这一拍没成"兜底。
-              this.onEvent(redact({ type: 'watch.share_failed', videoId: observedState.video.id, message: message.slice(0, 200) }, [this.config.apiKey]));
+              this.onEvent(redact({ type: 'watch.share_failed', videoId: observedState.video.id, failureCode: error?.failure?.code, stage: error?.failure?.stage, message: message.slice(0, 200) }, [this.config.apiKey]));
               throw error;
             }
           }
           if (delivery) {
             this.onEvent(redact({ type: 'watch.share', delivery }, [this.config.apiKey]));
             // 以前"确定没发出去"的结果什么都不记，2026-10-21 全天 20 次 not-sent 事后完全查不到原因。
-            if (delivery.confirmed !== true && delivery.deliveryUncertain !== true) this.onEvent(redact({ type: 'watch.share_not_sent', videoId: observedState.video.id, reason: String(delivery.reason || '').slice(0, 200) }, [this.config.apiKey]));
+            if (delivery.confirmed !== true && delivery.deliveryUncertain !== true) this.onEvent(redact({ type: 'watch.share_not_sent', videoId: observedState.video.id, failureCode: delivery.failure?.code, stage: delivery.failure?.stage, reason: String(delivery.reason || '').slice(0, 200) }, [this.config.apiKey]));
+            // 上游 1.4.6 这里改成「只暂停分享、继续观看」；没搬（2026-11-11）：桥接只在观看停下（needs_user）时叫醒她、让她跟老爹说，
+            // 只暂停分享她就不知道分享停了。老爹 11-10 定的是「有一个没确认就停下等人核对」，照本机原来的停整轮。
             if (delivery?.deliveryUncertain) throw failure('分享结果未确认，已停止自主观看，请在抖音核对原收据。', 'needs_user');
-            if (delivery?.confirmed === true && delivery.deliveryType === 'native-card' && delivery.videoId === observedState.video.id && delivery.recipientId === decision.recipientId && typeof delivery.operationId === 'string' && delivery.operationId && typeof delivery.messageId === 'string' && delivery.messageId) learned = this.behavior(evidenceId, 'share', delivery.operationId)?.accepted === true;
+            if (delivery?.confirmed === true && delivery.deliveryType === 'native-card' && delivery.videoId === observedState.video.id && delivery.recipientId === shareRecipientId && typeof delivery.operationId === 'string' && delivery.operationId && typeof delivery.messageId === 'string' && delivery.messageId) learned = this.behavior(evidenceId, 'share', delivery.operationId)?.accepted === true;
             else if (delivery?.confirmed === true) throw failure('分享收据缺少可核对的同作品与好友身份，已停止自主观看。', 'needs_user');
+          }
           }
         } else if (decision.action === 'stay') {
           // ⚠ 本机补丁（2026-10-21）：停留前后作品/播放状态变了，只是"这次停留不学"，不再 needs_user 停整轮。

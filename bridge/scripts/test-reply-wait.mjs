@@ -7,7 +7,8 @@ import { bridgeHarness } from './audit-bridge-harness.mjs';
 async function fixture(run, cfg = {}) {
   const h = await bridgeHarness({ config: { socialV2: {
     wake: { preSleepWaitEnabled: true, preSleepWaitMs: 300000 },
-    wait: { minMs: 100, maxMs: 600000, minQuietAfterNewMs: 100 },
+    // 11-06：10-23 起群里另有 10 秒最短静默（minQuietAfterNewGroupMs），这里用的是 group:456，一起压小
+    wait: { minMs: 100, maxMs: 600000, minQuietAfterNewMs: 100, minQuietAfterNewGroupMs: 100 },
     proactive: { enabled: false }, sticker: { enabled: false },
     ...cfg,
   } } });

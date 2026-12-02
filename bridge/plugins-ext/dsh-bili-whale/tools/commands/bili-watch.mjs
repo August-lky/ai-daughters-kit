@@ -59,6 +59,8 @@ const r = await fetch(url, { headers: { 'user-agent': UA, referer: 'https://www.
 if (!r.ok) { console.error(`下载失败 HTTP ${r.status}`); process.exit(5) }
 fs.writeFileSync(mp4, Buffer.from(await r.arrayBuffer()))
 console.log(`已下载: ${mp4}  (${(fs.statSync(mp4).size / 1024 / 1024).toFixed(2)} MB)`)
+// 本机补丁（2026-11-06）：新工具 video_watch 只要文件、自己走新眼睛，不用再抽九宫格
+if (process.argv.includes('--download-only')) process.exit(0)
 
 // ── 取帧方式：优先"画面变化点"，不够再退回等间隔（2026-10-14 参考 K3 的做法）
 // 画面变化由 ffmpeg 的 scene 过滤器给出：空跑一次，把 pts_time 抓出来，再从中均匀挑 N 个。

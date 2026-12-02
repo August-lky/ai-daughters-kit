@@ -11,7 +11,8 @@
 //   用不了的只有：抖音（小鲸鱼刷抖音时记的笔记，不进姐姐的精读候选），姐姐自己有 bili_search / bili_video 可以直接看 B 站。
 import fs from 'node:fs';
 import path from 'node:path';
-import { ACTIVITY_LABEL, ACTIVITY_WHERE } from '../src/whale-explore.mjs';
+import { skewMs as liveSkewMs } from '../src/bj-time.js'; // 2026-11-06：不传 skewMs 就按偏差文件（原来默认 0，快 3 小时）
+import { ACTIVITY_LABEL, ACTIVITY_WHERE, recentTalkTopics, talkTopicsLine } from '../src/whale-explore.mjs';
 
 export const EXPLORE_ACTIVITIES = Object.freeze(Object.keys(ACTIVITY_WHERE));
 const MAX_OPEN = 3;
@@ -34,7 +35,7 @@ const shuffle = (xs) => xs.map((x) => [Math.random(), x]).sort((a, b) => a[0] - 
  * @param {number} [o.dailyRounds]  一天最多逛几轮清单（跟小鲸鱼一样，只防刷）
  * @param {{works: string, handbook: string, growth: string}} o.paths  写给她看的相对路径（相对她的文件夹）
  */
-export function createSisterExplore({ material, recordsFile, stateFile, now = () => Date.now(), skewMs = () => 0, dailyRounds = 16, paths }) {
+export function createSisterExplore({ material, recordsFile, stateFile, now = () => Date.now(), skewMs = liveSkewMs, dailyRounds = 16, paths }) {
   const bjDay = () => new Date(now() - skewMs() + 8 * 3600e3).toISOString().slice(0, 10);
   const bjLabel = (ms) => new Date(ms - skewMs() + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ');
   const readState = () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return {}; } };
@@ -115,10 +116,14 @@ export function createSisterExplore({ material, recordsFile, stateFile, now = ()
     bump({ runId, kind: activity, hint: h, at: now(), items });
     const rows = items.map((c) => `${c.n}. [${c.source}] ${clip(c.title, 70)}${c.brief ? ` —— ${c.brief}` : ''}`).join('\n');
     const maxOpen = activity === 'deep' ? 1 : activity === 'space' ? 2 : MAX_OPEN;
+    // 2026-10-30 老大：随便逛参考她自己的口味。最近两周印象里写得长的 / 带了想讲的话的，数一数话题词，前几个当信息递过去（跟小鲸鱼那边一样，不是规矩）
+    let talkLine = '';
+    try { talkLine = talkTopicsLine(recentTalkTopics(mergedRows(400), { now: now() })); } catch { talkLine = ''; }
 
     return { text: [
       `${activity === 'deep' ? '精读：从你最近真正在意的东西里挑一个，从头到尾认真读完' : `去${kindLabel(activity)}`}。${SAFETY}`,
       h ? `你这次想看：${clip(h, 40)}` : '',
+      talkLine,
       rows,
       `按你自己的兴趣挑，不是替谁挑：挑你真的好奇的 0~${maxOpen} 条，用 qq_explore 的 open 填编号点开（比如 open: [2, 5]）；都不想看就一条不点。点开只给正文（去掉了广告和杂项）。`
     ].filter(Boolean).join('\n\n') };

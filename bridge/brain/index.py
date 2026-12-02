@@ -13,6 +13,7 @@
   笔记/   学到的、工具集            —— 半年
   向量库  上面这些的 chunk + embedding，用来"想不起来时按意思找"
   瞬间/   发生过的原话（jsonl，一个瞬间一块）—— 2026-10-29 下半接进来，按话题想起时能翻到
+  .索引/梦/  做过的梦（一个梦一块，写明是梦）—— 2026-11-06 记#18，dream_rows 单独收
 不进索引的：归档/（含旧稿）、作品/（她写的诗和故事，不是发生过的事）、
   共享/合写 里的小说、家/妈妈（不属于脑子）——小说和编的句子不能被当成事实想起来。
 
@@ -31,6 +32,7 @@ import sqlite3
 import sys
 import time as _time
 from datetime import datetime, timedelta, timezone
+from bj_time import bj_now  # 2026-11-06 北京真实时间（本机钟快约 3 小时、时区是太平洋）
 from pathlib import Path
 
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
@@ -48,16 +50,18 @@ MIN_CHUNK = 40           # 比这短的块并到上一块
 FRESH_WEIGHT = 0.45
 HALF_LIFE_BY_TOP = {
     "身份": None, "长期": 180, "人": 180, "笔记": 180,
-    "日子": 60, "最近": 14, "聊天记录": 14, "记过的事": 90, "瞬间": 120,
+    "日子": 60, "最近": 14, "聊天记录": 14, "记过的事": 90, "瞬间": 120, "梦": 14,
 }
 # 日子/ 里的日记、碎碎念流水本来就该淡得快
 FAST_FADE_MARKERS = ("日记", "碎碎念")
 
 DATE_RE = re.compile(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})")
 # 不进索引的顶层目录（相对脑子目录）。瞬间/ 是 jsonl，不走 md 这条路，由 moment_rows 单独收。
-SKIP_TOP_DIRS = {"归档", "作品", "瞬间"}
+# 收件/（2026-10-31）：别人在 QQ 里发来、她用 qq_read_file 下载下来的文件，不是她的记忆，不进索引（她自己写的读书笔记在 笔记/，照常进）。
+SKIP_TOP_DIRS = {"归档", "作品", "瞬间", "收件"}
 # 索引表的版本：加了 private / weight / meta 三列（2026-10-29 下半）。旧库缺这几列也能读（见 _load_corpus）。
-SCHEMA_VERSION = 2
+# 2026-10-30：升到 3——成长札记的重要度调高一档、日子/见闻 里标「（私聊）」的块算私聊来源；改了这两样，旧库里的权重要重算一遍（向量沿用，不用重新算）
+SCHEMA_VERSION = 3
 
 
 # ───────────────────────────── 配置 ─────────────────────────────
@@ -95,6 +99,8 @@ class Brain:
         self.root = base
         self.extra = [(_expand(e.get("path"), base), e.get("kind") or "外部") for e in conf.get("extraSources", [])]
         self.fish = bool(conf.get("fishMemory"))
+        # 2026-11-06 记#17：心翻旧事的范围，她们自己定的。own = 只翻她自己写的；all = 都能翻。没写、写错都按 own（recall.heart_scope）
+        self.heart_scope = str(conf.get("heartRecall") or "own")
         self.dsh = dsh
 
 
@@ -181,6 +187,40 @@ def parse_date_ts(text, fallback=0.0):
         return fallback
 
 
+ENTRY_DATE_RE = re.compile(r"^\s*(?:[-*>·]\s*)?\**\s*(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", re.M)
+
+
+ENTRY_TIME_RE = re.compile(r"[ T]*(\d{1,2}):(\d{2})")
+
+
+def _date_match_ts(m, text, skew_ms=0.0):
+    """DATE_RE 的一处匹配 → 时间戳。日期后面紧跟着「17:42」（她写本子时 qq_brain_write 自动带的北京时间标题）就带上几点：
+    按北京时间换成本机钟（加回时钟偏差，跟瞬间的 at 一个口径）；只有日期的照旧是本机零点（recall.when_text 认这个只说日子）。"""
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    t = ENTRY_TIME_RE.match(str(text or ""), m.end())
+    if t and int(t.group(1)) < 24 and int(t.group(2)) < 60:
+        return datetime(y, mo, d, int(t.group(1)), int(t.group(2)), tzinfo=BJ).timestamp() + float(skew_ms or 0) / 1000.0
+    return datetime(y, mo, d).timestamp()
+
+
+def entry_date_ts(head, body, fallback=0.0, skew_ms=0.0):
+    """一块记忆自己的日期（2026-10-30 修）：标题里的日期，或者某一行开头就写着的日期（「2026-10-20：没事做不等于困」）。
+    正文中间顺口提到的日期不算——原来取全文第一个日期，群友说一句「7 月那次」，这块就被当成了 100 多天前的旧事。
+    都没有就用文件级的日期（文件名里的日期优先，其次修改时间）。
+    2026-11-11 记小事带时间：日期后面跟着几点的（「## 2026/11/06 17:42:10」）连几点一起记，想起来时能说「昨天傍晚 17:42」。"""
+    src = str(head or "")
+    m = DATE_RE.search(src)
+    if not m:
+        src = str(body or "")[:400]
+        m = ENTRY_DATE_RE.search(src)
+    if not m:
+        return fallback
+    try:
+        return _date_match_ts(m, src, skew_ms)
+    except ValueError:
+        return fallback
+
+
 def half_life_for(kind, rel=""):
     if kind == "日子" and any(m in rel for m in FAST_FADE_MARKERS):
         return 14
@@ -202,7 +242,7 @@ def freshness(kind, date_ts, now=None, rel=""):
 def rambling_as_entries(text):
     """碎碎念是"——10月22日 周四——"分天、一行一句的流水，整天连成一段切出来太粗。
     转成「## 2026-10-22」+ 每行一条「- …」，这样一句一块、每块都带日期（淡忘也按那天算）。"""
-    year = datetime.now().year
+    year = bj_now().year  # 2026-11-06：原来是本机（太平洋、快 3 小时）的年份，北京元旦后十几个小时还是去年
     out = []
     for line in text.splitlines():
         s = line.strip()
@@ -342,6 +382,21 @@ def is_private_stem(stem):
     return stem.startswith(("private_", "douyin_"))
 
 
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
+def strip_surrogates(value):
+    """去掉孤立代理字符，字典、列表里的也去。2026-11-07：桥接按 UTF-16 截断切开过花体字，瞬间里留下半个字符（JSON 的 \\ud835 转义），
+    向量模型和 utf-8 编码都不收。json.loads 会把成对的合成一个字符，所以还留在字符串里的都是孤立的。"""
+    if isinstance(value, str):
+        return _LONE_SURROGATE.sub("", value)
+    if isinstance(value, dict):
+        return {k: strip_surrogates(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [strip_surrogates(v) for v in value]
+    return value
+
+
 def _clip(text, n):
     t = re.sub(r"\s+", " ", str(text or "")).strip()
     return t if len(t) <= n else t[: n - 1] + "…"
@@ -403,10 +458,79 @@ def moment_rows(brain):
     return out
 
 
-def importance_for(kind, text):
-    """块的重要度（0~1）：看它在哪一层，再看有没有「答应 / 一定 / 别忘」这类字。engine.py 的 importance 的本地版，不调模型。"""
+DREAM_WEIGHT = 0.35             # 梦的重要度低一档：别把真事挤下去
+DREAM_FEEL = ((0.4, "醒来心里暖暖的"), (-0.4, "醒来心里说不上什么滋味"), (float("-inf"), "醒来心里有点沉"))   # 跟 src/dream-note.js 同一套
+_FRIEND_FRAG = re.compile(r"^\d{4}-\d{2}-\d{2}-抖音(?!老大$)(.*)$")   # 跟 recall.chatlog_session、friend_dm_of 同一种认法
+
+
+def _dream_friends(fragments):
+    """梦里拼进去的片段有没有抖音朋友私下说的：返回朋友的名字（想起时那几条规矩要认）。"""
+    out = []
+    for fr in fragments:
+        src = str(fr.get("source") or "")
+        if src.startswith("瞬间/douyin_friend_"):
+            out.append(src[len("瞬间/douyin_friend_"):] or "朋友")
+        elif fr.get("kind") == "聊天记录":
+            m = _FRIEND_FRAG.match(src.rsplit("/", 1)[-1])
+            if m:
+                out.append(m.group(1) or "朋友")
+    return out
+
+
+def dream_rows(brain):
+    """2026-11-06 老大（全身打通检查 记#18）：梦也想得起来。从 .索引/梦/<睡的那天>.json 读（她们的文件一个不动），一个梦一块。
+    字里写明是梦，不是真事；片段的原话不进来，只有梦里的元素和醒来的感觉，免得被当成真发生过的事说出去。
+    片段里有私聊的算私聊来源；有抖音朋友私下说的记下名字（recall.friend_dm_of）。"""
+    d = brain.index_dir / "梦"
+    if not d.exists():
+        return []
+    out = []
+    for f in sorted(d.glob("*.json")):
+        j = _load_json(f)
+        if not isinstance(j, dict):
+            continue
+        words, seen = [], set()
+        for e in j.get("elements") or []:
+            w = str((e or {}).get("word") or "").strip() if isinstance(e, dict) else ""
+            if len(w) >= 2 and w not in seen and not re.search(r"\d{5,}", w):
+                seen.add(w)
+                words.append(w)
+        if not words:
+            continue
+        frags = [x for x in (j.get("fragments") or []) if isinstance(x, dict)]
+        sleep_id = str(j.get("sleepId") or f.stem)
+        m = DATE_RE.match(sleep_id)
+        when = f"{int(m.group(2)):02d}/{int(m.group(3)):02d}" if m else str(j.get("atText") or "")[:5]
+        try:
+            tone = float(j.get("tone") or 0)
+        except (TypeError, ValueError):
+            tone = 0.0
+        feel = next(t for lo, t in DREAM_FEEL if tone >= lo)
+        text = f"{when} 夜里的梦（这是梦，不是真事）：梦到{'、'.join(words)}……零零碎碎的，{feel}。"
+        at = float(j.get("at") or 0)
+        out.append({
+            "id": hashlib.sha1(f"梦/{sleep_id}".encode()).hexdigest()[:16], "person": brain.name, "kind": "梦", "source": f"梦/{sleep_id}",
+            "heading": "梦", "label": f"梦 · {when}", "text": text, "date_ts": at / 1000.0 if at else 0.0,
+            "private": 1 if any(x.get("private") for x in frags) else 0, "weight": DREAM_WEIGHT,
+            "meta": {"dream": True, "sleepId": sleep_id, "brief": text, "friends": _dream_friends(frags)},
+        })
+    return out
+
+
+GROWTH_NOTE_REL = "日子/成长札记/我的成长"
+GROWTH_NOTE_WEIGHT = 0.65       # 2026-10-30 老大：成长札记写得不少却几乎想不起来（689 次命中里 1 次）。日子层的 0.5 抬到 0.65（跟「记过的事」一档）
+DIGEST_REL_PREFIX = "日子/见闻/"
+DIGEST_PRIVATE_TAG = "（私聊）"
+CONSOLIDATED_REL_PREFIX = "日子/整合/"   # 2026-11-26 睡着时整合出来的概括：私聊来的那几段也标「（私聊）」
+
+
+def importance_for(kind, text, rel=""):
+    """块的重要度（0~1）：看它在哪一层，再看有没有「答应 / 一定 / 别忘」这类字。engine.py 的 importance 的本地版，不调模型。
+    rel：块所在文件的相对路径（不带 .md）；成长札记那一页（日子/成长札记/我的成长）比一般的日子高一档。"""
     base = {"身份": 0.9, "长期": 0.8, "人": 0.7, "记过的事": 0.65, "笔记": 0.55, "瞬间": 0.6,
             "日子": 0.5, "最近": 0.4, "聊天记录": 0.35}.get(kind, 0.5)
+    if kind == "日子" and rel == GROWTH_NOTE_REL:
+        base = GROWTH_NOTE_WEIGHT
     if re.search(r"答应|承诺|一定|必须|千万|别忘|记住|重要|约好|生日|喜欢|讨厌|害怕", str(text or "")):
         base += 0.1
     return min(1.0, base)
@@ -433,6 +557,14 @@ def source_signature(brain):
             except OSError:
                 continue
             items.append(f"瞬间/{f.stem}:{st.st_mtime_ns}:{st.st_size}")
+    dream_dir = brain.index_dir / "梦"
+    if dream_dir.exists():
+        for f in sorted(dream_dir.glob("*.json")):
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            items.append(f"梦/{f.stem}:{st.st_mtime_ns}:{st.st_size}")
     items.append(f"schema:{SCHEMA_VERSION}")
     pm = plugin_memories(brain)
     if pm:
@@ -499,6 +631,7 @@ def chunk_text(text):
 
 def collect_rows(brain):
     rows = {}
+    skew = clock_skew_ms(brain)   # 2026-11-11：本子标题里的北京时间换回本机钟要用
     for kind, path, rel in iter_sources(brain):
         try:
             text = path.read_text(encoding="utf-8-sig")
@@ -518,10 +651,12 @@ def collect_rows(brain):
                 "label": rel + (f" · {head}" if head else ""),
                 "text": body,
                 # 条目自己的日期最重要（"2026-10-20：没事做不等于困"），找不到才退回文件级。
-                "date_ts": parse_date_ts(f"{head}\n{body}", file_ts),
+                "date_ts": entry_date_ts(head, body, file_ts, skew),
                 # 姐姐的聊天记录里，私聊的标「私聊里的」（想起来时说不说她自己掂量）
-                "private": 1 if (kind == "聊天记录" and is_private_chatlog(path.stem)) else 0,
-                "weight": importance_for(kind, body),
+                # 2026-10-30：见闻整理（brain/digest.py）里分享给老大的那几条标了「（私聊）」，同样算私聊来源
+                "private": 1 if ((kind == "聊天记录" and is_private_chatlog(path.stem))
+                                 or (kind == "日子" and (rel.startswith(DIGEST_REL_PREFIX) or rel.startswith(CONSOLIDATED_REL_PREFIX)) and DIGEST_PRIVATE_TAG in body)) else 0,
+                "weight": importance_for(kind, body, rel),
                 "meta": None,
             }
     for m in plugin_memories(brain):
@@ -533,7 +668,9 @@ def collect_rows(brain):
         }
     for r in moment_rows(brain):
         rows[r["id"]] = r
-    return list(rows.values())
+    for r in dream_rows(brain):
+        rows[r["id"]] = r
+    return [strip_surrogates(r) for r in rows.values()]
 
 
 # ───────────────────────────── 建索引 ─────────────────────────────
@@ -542,54 +679,20 @@ def _table_columns(conn):
     return {r[1] for r in conn.execute("PRAGMA table_info(chunks)")}
 
 
-def _existing_vectors(db):
-    """旧索引里 (id → (text, 向量字节))：文字没变的块直接沿用旧向量，不再喂模型（瞬间一条条加进来时重建才快）。
-    模型换了或旧库读不出来就返回空。"""
-    if not db.exists():
-        return {}
-    try:
-        conn = sqlite3.connect(db, timeout=10)
-        try:
-            meta = dict(conn.execute("SELECT k, v FROM meta").fetchall())
-        except sqlite3.Error:
-            meta = {}
-        if meta.get("model") != MODEL:
-            conn.close()
-            return {}
-        out = {rid: (text, vec) for rid, text, vec in conn.execute("SELECT id, text, vec FROM chunks")}
-        conn.close()
-        return out
-    except Exception:  # noqa: BLE001
-        return {}
+# chunks 表里除了 id 和 vec 的列（比对、写入都按这个顺序）
+_CHUNK_COLS = ("person", "kind", "source", "heading", "label", "text", "date_ts", "private", "weight", "meta")
+_TEXT_AT = _CHUNK_COLS.index("text")
 
 
-def build(brain=None, model=None):
-    """
-    切块 + 生成向量 + 重写这个 brain 的 vectors.db。
+def _chunk_values(r):
+    """一块在库里存的样子（跟 _CHUNK_COLS 对齐）。"""
+    return (r["person"], r["kind"], r["source"], r["heading"], r["label"], r["text"], r["date_ts"],
+            int(r.get("private") or 0), r.get("weight"),
+            json.dumps(r["meta"], ensure_ascii=False) if r.get("meta") else None)
 
-    model 可传入已加载的模型实例（service.py 常驻进程复用同一个，避免反复加载）。
-    文字没变的块沿用旧向量（只给新的、改过的块算向量）。
-    返回切出的块数，0 表示没有内容可索引。
-    """
-    brain = brain if isinstance(brain, Brain) else get_brain(brain)
-    rows = collect_rows(brain)
-    if not rows:
-        print(f"[{brain.id}] 没有可索引的内容", flush=True)
-        return 0
 
-    old = _existing_vectors(brain.db)
-    todo = [r for r in rows if old.get(r["id"], (None, None))[0] != r["text"]]
-    print(f"[{brain.id}] 切出 {len(rows)} 块（其中 {len(todo)} 块要新算向量）…", flush=True)
-    fresh = {}
-    if todo:
-        if model is None:
-            from fastembed import TextEmbedding
-            model = TextEmbedding(MODEL)
-        # 2026-10-26：默认一批 256 段、每段最长 512 字，注意力矩阵一批就要 ~2GB，推理库内存池记住峰值不还，
-        # 服务跑几天涨到 5.9GB。一批 16 段，峰值一百多 MB。
-        for r, v in zip(todo, model.embed([r["text"] for r in todo], batch_size=16)):
-            fresh[r["id"]] = array.array("f", [float(x) for x in v]).tobytes()
-
+def _open_index(brain):
+    """打开（没有就建）vectors.db，旧库补列。"""
     brain.index_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(brain.db, timeout=10)
     conn.execute("""
@@ -605,24 +708,138 @@ def build(brain=None, model=None):
         if col not in have:
             conn.execute(f"ALTER TABLE chunks ADD COLUMN {col} {decl}")
     conn.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
-    # 一个事务里整体换掉：正在搜的读者看到的要么全是旧的、要么全是新的。
-    with conn:
-        conn.execute("DELETE FROM chunks")
-        for r in rows:
-            blob = fresh.get(r["id"]) or old[r["id"]][1]
-            conn.execute(
-                "INSERT INTO chunks (id, person, kind, source, heading, label, text, vec, date_ts, private, weight, meta) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (r["id"], r["person"], r["kind"], r["source"], r["heading"], r["label"], r["text"],
-                 blob, r["date_ts"], int(r.get("private") or 0), r.get("weight"),
-                 json.dumps(r["meta"], ensure_ascii=False) if r.get("meta") else None),
-            )
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('model', ?)", (MODEL,))
-        conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
-    conn.close()
-    _vec_cache.pop(str(brain.db), None)
+    return conn
+
+
+def _embed_rows(rows, model):
+    """给这些块算向量：id → 向量字节。"""
+    if not rows:
+        return {}
+    if model is None:
+        from fastembed import TextEmbedding
+        model = TextEmbedding(MODEL)
+    # 2026-10-26：默认一批 256 段、每段最长 512 字，注意力矩阵一批就要 ~2GB，推理库内存池记住峰值不还，
+    # 服务跑几天涨到 5.9GB。一批 16 段，峰值一百多 MB。
+    return {r["id"]: array.array("f", [float(x) for x in v]).tobytes()
+            for r, v in zip(rows, model.embed([r["text"] for r in rows], batch_size=16))}
+
+
+def build(brain=None, model=None):
+    """
+    切块 + 生成向量 + 更新这个 brain 的 vectors.db。
+
+    model 可传入已加载的模型实例（service.py 常驻进程复用同一个，避免反复加载）。
+    2026-11-02：只动变了的块——没了的删、新的和改了字的算向量写进去、只改了标签日期这些的原地改，别的一行不碰；
+    什么都没变就不写库（检索缓存也不用重读）。以前每次删光重插两万多行加 90MB 向量，群里来一句就重写一遍。
+    模型换了才整份重算。返回切出的块数，0 表示没有内容可索引。
+    """
+    brain = brain if isinstance(brain, Brain) else get_brain(brain)
+    rows = collect_rows(brain)
+    if not rows:
+        print(f"[{brain.id}] 没有可索引的内容", flush=True)
+        return 0
+
+    conn = _open_index(brain)
+    try:
+        meta = dict(conn.execute("SELECT k, v FROM meta").fetchall())
+        same_model = meta.get("model") == MODEL
+        cols = ", ".join(_CHUNK_COLS)
+        old = {rid: tuple(rest) for rid, *rest in conn.execute(f"SELECT id, {cols} FROM chunks")} if same_model else {}
+        new = {r["id"]: _chunk_values(r) for r in rows}
+        gone = [rid for rid in old if rid not in new]
+        changed = [r for r in rows if old.get(r["id"]) != new[r["id"]]]
+        texts_changed = [r for r in changed if r["id"] not in old or old[r["id"]][_TEXT_AT] != r["text"]]
+        print(f"[{brain.id}] 切出 {len(rows)} 块（变了 {len(changed)} 块，其中 {len(texts_changed)} 块要新算向量；"
+              f"没了 {len(gone)} 块）…", flush=True)
+        if same_model and not changed and not gone and meta.get("schema") == str(SCHEMA_VERSION):
+            return len(rows)
+        fresh = _embed_rows(texts_changed, model)
+        before = _db_stamp(brain.db)
+        # 一个事务里改完：正在搜的读者看到的要么全是旧的、要么全是新的。
+        with conn:
+            if not same_model:
+                conn.execute("DELETE FROM chunks")
+            conn.executemany("DELETE FROM chunks WHERE id=?", [(rid,) for rid in gone])
+            sets = ", ".join(f"{c}=?" for c in _CHUNK_COLS)
+            marks = ", ".join("?" * (len(_CHUNK_COLS) + 2))
+            for r in changed:
+                rid, vals = r["id"], new[r["id"]]
+                if rid not in old:            # 新块：接在后面
+                    conn.execute(f"INSERT INTO chunks (id, {cols}, vec) VALUES ({marks})", (rid, *vals, fresh[rid]))
+                elif rid in fresh:            # 字改了：原地换（行的先后不动，跟检索缓存对得上）
+                    conn.execute(f"UPDATE chunks SET {sets}, vec=? WHERE id=?", (*vals, fresh[rid], rid))
+                else:                         # 只改了标签 / 日期这些：向量不动
+                    conn.execute(f"UPDATE chunks SET {sets} WHERE id=?", (*vals, rid))
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('model', ?)", (MODEL,))
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
+    finally:
+        conn.close()
+    if same_model:
+        _patch_vec_cache(brain.db, before, changed, fresh, gone)
+    else:
+        _vec_cache.pop(str(brain.db), None)
     print(f"[{brain.id}] 索引完成 → {brain.db}（{brain.db.stat().st_size // 1024} KB）", flush=True)
     return len(rows)
+
+
+def _db_stamp(db):
+    try:
+        st = db.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _cache_row(r):
+    """load_vectors 缓存里一块的样子。"""
+    return {"id": r["id"], "person": r["person"], "label": r["label"], "text": r["text"], "kind": r["kind"],
+            "date_ts": r["date_ts"] or 0.0, "source": r["source"], "heading": r["heading"] or "",
+            "private": int(r.get("private") or 0), "weight": r.get("weight"), "meta": r.get("meta")}
+
+
+def _patch_vec_cache(db, before, changed, fresh, gone):
+    """检索缓存原地补上这次的改动（换成新的列表和矩阵，正在搜的读者手里那份不受影响），不再整份重读 90MB。
+    缓存不是改之前那一版的，就扔掉，下次照旧整份读。"""
+    import numpy as np
+    key = str(db)
+    hit = _vec_cache.get(key)
+    if not hit or before is None or (hit[0], hit[1]) != before:
+        _vec_cache.pop(key, None)
+        return
+    rows, mat = list(hit[2]), hit[3].copy()
+    pos = {r["id"]: i for i, r in enumerate(rows)}
+
+    def unit(blob):
+        v = np.frombuffer(blob, dtype=np.float32)
+        n = float(np.linalg.norm(v)) or 1.0
+        return v / n
+
+    extra_rows, extra_vecs = [], []
+    for r in changed:
+        i = pos.get(r["id"])
+        if i is None:
+            if r["id"] not in fresh:       # 缓存跟库对不上（不该发生）：扔掉，下次整份读
+                _vec_cache.pop(key, None)
+                return
+            extra_rows.append(_cache_row(r))
+            extra_vecs.append(unit(fresh[r["id"]]))
+            continue
+        rows[i] = _cache_row(r)
+        if r["id"] in fresh:
+            mat[i] = unit(fresh[r["id"]])
+    drop = sorted(pos[rid] for rid in gone if rid in pos)
+    if drop:
+        keep = set(drop)
+        rows = [r for i, r in enumerate(rows) if i not in keep]
+        mat = np.delete(mat, drop, axis=0)
+    if extra_rows:
+        rows += extra_rows
+        mat = np.vstack([mat, np.vstack(extra_vecs)]) if len(mat) else np.vstack(extra_vecs)
+    after = _db_stamp(db)
+    if after is None:
+        _vec_cache.pop(key, None)
+        return
+    _vec_cache[key] = (after[0], after[1], rows, mat)
 
 
 # ───────────────────────────── 检索 ─────────────────────────────

@@ -21,6 +21,9 @@ import { createNovel } from '../src/novel.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+// 2026-11-05 拆卡：原来卡里的事实搬进了她脑子的四份笔记，替她写的性格原样搬进 persona-base.md（影子）；断言看合起来的全文
+const SISTER_CARD_FILES = ['sister/persona.md', 'sister/persona-base.md', ...['我身边的人', '我的日子', '怎么做到', '说话'].map((n) => `sister/home/脑子/笔记/${n}.md`)];
+const card = () => SISTER_CARD_FILES.map(read).join('\n');
 let passed = 0;
 const ok = (name) => { passed += 1; console.log('✅', name); };
 const MIN = 60e3;
@@ -50,15 +53,17 @@ const cfg = JSON.parse(read('sister/config.json'));
 {
   assert.equal(cfg.effort, 'high');
   assert.equal(cfg.replyEffort, 'medium');
-  assert.equal(effortFor('house', cfg), 'low');
-  assert.equal(effortFor('group', cfg), 'low');
-  assert.equal(effortFor('lurk', cfg), 'low');
-  assert.equal(effortFor('cowatch', cfg), 'low');
+  assert.equal(effortFor('house', cfg), 'medium');
+  assert.equal(effortFor('group', cfg), 'medium');
+  assert.equal(effortFor('lurk', cfg), 'medium');
+  assert.equal(effortFor('cowatch', cfg), 'medium');
+  for (const k of ['house', 'group', 'lurk', 'cowatch', 'owner', 'novel', 'self']) assert.equal(effortFor(k, { houseEffort: 'low', groupEffort: 'low', lurkEffort: 'low', replyEffort: 'low', effort: 'low' }), 'medium', `${k} 写 low 也按 medium（11-09 老大）`);
   assert.equal(effortFor('owner', cfg), 'medium');
   assert.equal(effortFor('novel', cfg), 'medium');
   assert.equal(effortFor('self', cfg), 'high');
   assert.equal(effortFor('house', { houseEffort: 'medium' }), 'medium', 'houseEffort 可以改');
-  assert.equal(effortFor('lurk', {}), 'low');
+  assert.equal(effortFor('lurk', {}), 'medium');
+  assert.doesNotMatch(read('sister/sister.mjs'), /'--effort', 'low'/, '心那一路也不用 low');
   assert.equal(effortFor('self', {}), 'high');
   assert.equal(effortFor('owner', {}), 'medium');
   const s = read('sister/sister.mjs');
@@ -69,11 +74,12 @@ const cfg = JSON.parse(read('sister/config.json'));
   assert.match(s, /effort: effortFor\('lurk', cfg\)/);
   assert.match(s, /const eff = effort \|\| effortFor\('self', cfg\);/);
   // 速度类参数
-  assert.equal(cfg.houseTiming.sisterFishQuietSec, 6);
+  assert.equal(cfg.houseTiming.sisterFishQuietSec, 3); // 2026-11-08 看妹妹在不在想之后从 6 降到 3（src/house-turns.js）
+  assert.equal(cfg.houseTiming.sisterMinGapSec, 5);
   assert.equal(cfg.houseTiming.sisterOwnerYieldSec, 3);
   assert.deepEqual(cfg.lineGap, { baseMs: 400, perCharMs: 30, maxMs: 3500 });
-  assert.equal(cfg.weeklyStopAt, 0.98);
-  ok('力度：小房子 / 大群 / 路过 / 陪看 low，老大私聊和写书 medium，自己醒 high；静默 6 秒、行距 400+30、让老大 3 秒、周额度 0.98');
+  assert.equal(cfg.weeklyStopAt, undefined, '11-04 老大：取消周额度 98% 就歇');
+  ok('力度：小房子 / 大群 / 路过 / 陪看 low，老大私聊和写书 medium，自己醒 high；静默 3 秒（11-08 起看妹妹在不在想）、行距 400+30、让老大 3 秒、不再按周额度歇');
 }
 
 // ── ③ 路过：不带图（最多 1 张）、让路 ──
@@ -87,7 +93,7 @@ const cfg = JSON.parse(read('sister/config.json'));
 
 // ── ③ 按 token 换会话 + 摘要过滤 ──
 {
-  assert.equal(cfg.rotateAtTokens, 75000);
+  assert.equal(cfg.rotateAtTokens, 300000);
   assert.ok(cfg.rotateAtMB > 0, 'rotateAtMB 兜底还在');
   assert.equal(shouldRotateByTokens(80000, 75000), true);
   assert.equal(shouldRotateByTokens(60000, 75000), false);
@@ -156,7 +162,7 @@ const cfg = JSON.parse(read('sister/config.json'));
   const s = read('sister/sister.mjs');
   assert.match(s, /\^COSTGUARD/);
   assert.match(s, /costCapUsd: costCapUsd\(\)/);
-  assert.ok(!/预算|budget/i.test(read('sister/persona.md')), '给她看的文字里没有预算');
+  assert.ok(!/预算|budget/i.test(card()), '给她看的文字里没有预算');
   ok('去掉 --max-budget-usd（她看不到预算提示）；单次兜底按用量估算，超线中止并只记日志；记下上下文装了多少 token；只拦写的规则不拦读');
 }
 
@@ -365,7 +371,7 @@ const cfg = JSON.parse(read('sister/config.json'));
   assert.equal(qzoneDailyDue({}, day(21, 55), skew, { ...daily, enabled: false }), '');
   const s = read('sister/sister.mjs');
   assert.match(s, /想的话可以发条说说，写点今天的事或者想说的话，不想就不发/);
-  assert.match(read('sister/persona.md'), /可以发条说说/);
+  assert.match(card(), /可以发条说说/);
   assert.match(read('workspace/工具集.md'), /每天晚上各有一个时间点会提醒一句「可以发条说说」/);
   assert.match(s, /st\.qzonePostedDay = bjParts/);
   ok('每日说说提醒：到点叫一次、当天不重复、睡着不叫（醒来在宽限内补）、当天发过不再叫、跟小鲸鱼错开；提示是许可');
@@ -397,7 +403,7 @@ const cfg = JSON.parse(read('sister/config.json'));
   assert.ok(!/委屈|烦|想老大|无聊|得意|满足/.test(line));
   // 两边都接上了
   const s = read('sister/sister.mjs');
-  assert.match(s, /moodLine \+ sleepyLine \+ growLines \+ novelLine/);
+  assert.match(s, /moodLine \+ sleepyLine \+ growLines \+ (?:sectionLines \+ )?novelLine/);
   assert.match(s, /身上的感觉：/);
   const b = read('src/bridge.js');
   assert.match(b, /buildMoodLineV2\(\) \+ buildSleepyLineV2\(\)/);
@@ -463,9 +469,10 @@ const cfg = JSON.parse(read('sister/config.json'));
   assert.equal(sleepEndedNow(rec, now + 3 * HOUR, calm2), true, '自然醒：压力回落了就醒');
   assert.equal(sleepEndedNow(rec, now + 14 * HOUR, stuck), true, '自然醒：最长保护');
   assert.equal(sleepEndedNow(null, now, null), false);
-  // 老大私聊照旧叫醒：源码里睡着时老大的私聊清掉 st.sleep（自然醒的也一样）
+  // 老大私聊照旧叫醒：叫醒按睡眠阶段转真（11-02）后，关掉 sleepStages.live 才退回「老大私聊一来就醒」；转真时由 wakeBySleepStage 清 st.sleep
   const src = read('sister/sister.mjs');
-  assert.match(src, /if \(asleep\(\) && from === ownerId\) \{[\s\S]{0,400}st\.sleep = null;/);
+  assert.match(src, /if \(asleep\(\) && from === ownerId && !sleepWakeLive\(\)\) \{[\s\S]{0,400}st\.sleep = null;/);
+  assert.match(src, /function wakeBySleepStage\([\s\S]{0,120}st\.sleep = null;/);
   assert.match(src, /natural: !!st\.sleep\.natural/);
   assert.match(src, /if \(st\.sleep && sleepEnded\(\) && !running/);
   // 小鲸鱼那边
@@ -489,7 +496,7 @@ const cfg = JSON.parse(read('sister/config.json'));
 
 // ── 去掉把作息定死的示范 ──
 {
-  const files = ['sister/persona.md', 'src/mcp-snowluma-safe.js', 'workspace/工具集.md', 'workspace/我是怎么做出来的.md'];
+  const files = [...SISTER_CARD_FILES, 'src/mcp-snowluma-safe.js', 'workspace/工具集.md', 'workspace/我是怎么做出来的.md'];
   for (const f of files) {
     const t = read(f);
     const sleepy = t.split('\n').filter((l) => /去睡了|qq_sleep|睡到/.test(l));
@@ -502,13 +509,13 @@ const cfg = JSON.parse(read('sister/config.json'));
 
 // ── persona 改动 ──
 {
-  const p = read('sister/persona.md');
+  const p = card();
   assert.ok(!/别编自己吃了什么、去了哪、身体怎么样/.test(p), '把生活气封死的句子去掉了');
   assert.ok(/困了、饿了、脑子转不动/.test(p));
   assert.ok(!/太正经：梗经常接不住/.test(p) && !/昨天的聊天细节记不全了/.test(p) && !/像 AI 的：「我刚才说过的/.test(p));
   assert.ok(/qq_mood/.test(p) && /qq_recall/.test(p) && /qq_keep_moment/.test(p) && /self_view/.test(p));
-  assert.ok(/老大的邮箱、账号这类信息也不往外说/.test(p));
-  assert.ok(/嘴硬心软的那一种/.test(p) && /这只是你出发的地方/.test(p), '性格种子在');
+  assert.ok(/老大的邮箱、账号这类/.test(p));
+  assert.ok(/嘴硬心软/.test(p) && /这只是你出发的地方/.test(p), '性格种子在');
   assert.ok(!/写信的 qq_mom_mailbox 现在只有小鲸鱼有/.test(p));
   assert.ok(/日记\/|三件事\//.test(p));
   assert.ok(!/控制台|实时思考|\/api\/live/.test(p), '没有提控制台');

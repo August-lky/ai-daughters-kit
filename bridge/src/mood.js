@@ -5,7 +5,7 @@
 // 把原来散在 bridge.js（buildMoodLineV2）和 episodes.js（moodSnapshot）里的衰减口径收到这里：
 //   · 心情基线 70，每 3 小时往基线回一半；
 //   · 七种情绪（开心 / 踏实 / 甜蜜 / 心疼 / 担心 / 难过 / 吃醋），每 1.5 小时回一半。
-// 小鲸鱼照旧读插件的状态文件（~/.dsh/feiyu-mood/state.json，只读）；
+// 2026-11-27 老大「都改成她们自己」：小鲸鱼也自己记了（qq_mood，存在 家/小鲸鱼/脑子/最近/心情.json），心情插件不再判（autoJudge 关），旧时间线搬进来了；
 // 姐姐存在自己脑子的 最近/心情.json，她自己用 qq_mood 调心情、写理由，写盘是先写临时文件再改名（两人可能同时写）。
 //
 // 这里的数字只在程序里算，给她看的是一句话（心情一般 / 开心，带点担心），不出现分数。
@@ -171,6 +171,29 @@ export const PUSH_RULES = Object.freeze([
   { key: 'pride', label: '成就感', base: 0.2, mood: 2, dims: { happy: 4 }, level: (l) => l.pride },
   { key: 'longing', label: '想念', base: 0.5, mood: -0.8, dims: { heartache: 3.4 }, level: (l) => Math.max(num(l.longingOwner), num(l.longingSister)) }
 ]);
+/**
+ * 2026-11-21 老大「身体部分必须要走这里」：身体给心情的那份从身体核心来（src/body-felt.js bodyMoodLevels），跟上面心里那几样分开、叠在一起。
+ * 疼、饿、困、冷热、发烧让人烦；血清素低、皮质醇高压着心情；催产素、多巴胺托一下。不当「来源」（driver 还是心里那几样的）。
+ */
+export const BODY_RULES = Object.freeze([
+  { key: 'pain', label: '身上疼', base: 0.3, mood: -2.5, dims: { sad: 2 }, level: (b) => b.pain },
+  { key: 'hunger', label: '饿', base: 0.55, mood: -1.5, dims: { worry: 1 }, level: (b) => b.hunger },
+  { key: 'sleepy', label: '困', base: 0.5, mood: -1.2, dims: {}, level: (b) => b.sleepy },
+  { key: 'cold', label: '冷', base: 0.4, mood: -1, dims: {}, level: (b) => b.cold },
+  { key: 'hot', label: '热', base: 0.4, mood: -0.8, dims: {}, level: (b) => b.hot },
+  { key: 'fever', label: '发烧', base: 0.2, mood: -3, dims: { sad: 2, worry: 2 }, level: (b) => b.fever },
+  { key: 'serotoninLow', label: '血清素低', base: 0, mood: -2, dims: { sad: 2 }, level: (b) => b.serotoninLow },
+  { key: 'cortisolHigh', label: '皮质醇高', base: 0, mood: -1.5, dims: { worry: 3 }, level: (b) => b.cortisolHigh },
+  { key: 'oxytocin', label: '催产素', base: 0, mood: 1.5, dims: { sweet: 2, calm: 2 }, level: (b) => b.oxytocin },
+  { key: 'dopamine', label: '多巴胺', base: 0, mood: 1.5, dims: { happy: 2 }, level: (b) => b.dopamine },
+  // 2026-11-21 动完以后、吃完以后
+  { key: 'endorphin', label: '内啡肽', base: 0, mood: 2, dims: { happy: 2, calm: 2 }, level: (b) => b.endorphin },
+  { key: 'overtrain', label: '练过头了', base: 0.1, mood: -3, dims: { sad: 3 }, level: (b) => b.overtrain },
+  { key: 'sated', label: '吃饱了', base: 0, mood: 1.5, dims: { calm: 2, happy: 1 }, level: (b) => b.sated },
+  { key: 'overfull', label: '吃撑了', base: 0, mood: -1.5, dims: {}, level: (b) => b.overfull },
+  { key: 'binge', label: '刷久了', base: 0.3, mood: -1, dims: {}, level: (b) => b.binge },
+  { key: 'eyes', label: '眼睛累', base: 0.5, mood: -0.5, dims: {}, level: (b) => b.eyes },
+]);
 /** 推动量的上限：心情最多 ±15 分，某种情绪最多 35 分（再大也是别的东西的事了）。 */
 export const PUSH_CAP = Object.freeze({ mood: 15, dim: 35 });
 /** 两次推动之间隔得再久（程序没开、睡过去），也只按这么久算——不能一觉醒来一次性推一大截。 */
@@ -201,12 +224,12 @@ export function decayPush(push, nowMs = Date.now()) {
 }
 
 /** 激素水平（levels() 的返回）→ 每小时往心情推多少：{ mood, dims, driver（推得最多的那个激素的中文名，没有就 ''）}。 */
-export function pullFromLevels(levels) {
+export function pullFromLevels(levels, rules = PUSH_RULES) {
   const l = levels && typeof levels === 'object' ? levels : {};
   const dims = Object.fromEntries(MOOD_DIMS.map(([k]) => [k, 0]));
   let mood = 0;
   let best = { w: 0, label: '' };
-  for (const r of PUSH_RULES) {
+  for (const r of rules) {
     const lv = num(r.level(l), NaN);
     if (!Number.isFinite(lv)) continue;
     const x = clamp((lv - r.base) / (1 - r.base), 0, 1);
@@ -223,7 +246,7 @@ export function pullFromLevels(levels) {
  * 往前推一步：先把旧的推动量回落到此刻，再按这段时间（最多 PUSH_MAX_DT_MIN 分钟）加上激素的推动。
  * levels 为 null（激素没开 / 睡着）时只回落、不加。返回新的推动量（不写盘）。
  */
-export function advancePush(push, levels, nowMs = Date.now()) {
+export function advancePush(push, levels, nowMs = Date.now(), body = null) {
   const old = decayPush(push, nowMs) || emptyPush(nowMs);
   const last = cleanPush(push)?.at || 0;
   const dtH = last ? Math.min(PUSH_MAX_DT_MIN, Math.max(0, (nowMs - last) / 60000)) / 60 : 0;
@@ -233,6 +256,11 @@ export function advancePush(push, levels, nowMs = Date.now()) {
     next.mood = clamp(old.mood + pull.mood * dtH, -PUSH_CAP.mood, PUSH_CAP.mood);
     next.dims = Object.fromEntries(MOOD_DIMS.map(([k]) => [k, clamp(old.dims[k] + pull.dims[k] * dtH, 0, PUSH_CAP.dim)]));
     if (pull.driver) { next.driver = pull.driver; next.driverAt = nowMs; }
+  }
+  if (levels && body && dtH > 0) { // 2026-11-21 身体那份（睡着不推，跟心里那份一样）
+    const b = pullFromLevels(body, BODY_RULES);
+    next.mood = clamp(next.mood + b.mood * dtH, -PUSH_CAP.mood, PUSH_CAP.mood);
+    next.dims = Object.fromEntries(MOOD_DIMS.map(([k]) => [k, clamp(next.dims[k] + b.dims[k] * dtH, 0, PUSH_CAP.dim)]));
   }
   return next;
 }
@@ -355,15 +383,36 @@ export function parseMoodLine(text) {
   return { dims, delta, toBaseline, reason: reason || (matched.length ? '' : head.trim().slice(0, 200)), matched, raw: raw.slice(0, 300) };
 }
 
-/** 一行心情 → 新的心情 state（不写盘）。state 是现在的（叠好的）心情；认不出任何东西也会记一笔理由。 */
-export function applyMoodLine(state, spec, nowMs = Date.now()) {
+/**
+ * 2026-11-27 老大「检查」姐姐心情常年 97～100：她几乎每回话都写一行「心情：踏实，因为…」，原来每一行都按「又多了一份」往上加（踏实 +5），
+ * 十天 400 笔没有一笔往下，三小时回一半追不上，就一直顶满。可她写的是「此刻是什么样」，不是「又多了一份」。
+ * 现在一行心情 = 她说现在大概在哪：按说的词算出一个水平（平常 70 ± 程度），心情往那儿挪一半；情绪也是往「说的那么多」挪一半，已经比那还多就不再加。
+ * 一直说「踏实」就稳在 77 上下，说「很开心」到 84 上下，一次说好几样好的才更高；难过同理往下。她用 qq_mood 自己定分 / 加减照旧按她给的数。
+ */
+export const MOOD_LINE_LEVEL = Object.freeze({ gain: 1.5, step: 0.5, dimGain: 2, up: 28, down: 45 });
+
+export function applyMoodLine(state, spec, nowMs = Date.now(), extra = {}) {
   const p = typeof spec === 'string' ? parseMoodLine(spec) : spec;
   if (!p) return null;
-  const change = { dims: p.dims, reason: p.reason };
+  const L = MOOD_LINE_LEVEL;
+  const cur = decayMood(state, nowMs);
+  const change = { reason: p.reason, about: extra.about, with: extra.with };
   if (p.toBaseline) {
-    const cur = Math.round(decayMood(state, nowMs).mood);
-    change.mood = Math.round(cur + (MOOD_BASE - cur) * 0.5);
-  } else if (p.delta) change.delta = p.delta;
+    change.mood = Math.round(cur.mood + (MOOD_BASE - cur.mood) * 0.5);
+  } else if (p.delta) {
+    const target = MOOD_BASE + clamp(p.delta * L.gain, -L.down, L.up);
+    change.mood = Math.round(cur.mood + (target - cur.mood) * L.step);
+  }
+  const dims = {};
+  for (const [name, v] of Object.entries(p.dims || {})) {
+    const k = dimKey(name);
+    if (!k) continue;
+    if (v < 0) { dims[k] = v; continue; } // 「不难过了」：照旧减
+    const want = v * L.dimGain;
+    const now = cur.dims[k] || 0;
+    if (want > now) dims[k] = Math.round((want - now) * L.step);
+  }
+  change.dims = dims;
   return applyMoodChange(state, change, nowMs);
 }
 
@@ -392,18 +441,20 @@ export function writeMoodFile(file, state) {
  *   reason 为什么这样（她自己的话，≤200 字）。
  * 先按时间把旧的衰减到此刻，再改；单次变动都限在 ±25 以内。
  */
+// 2026-11-27：衰减后的值留一位小数再存。原来四舍五入成整数，她几分钟写一笔、每笔只衰减零点几，一舍入又回到原数，情绪和心情几乎落不下来。
+const r1 = (x) => Math.round(x * 10) / 10;
 export function applyMoodChange(state, change = {}, nowMs = Date.now()) {
   const cur = decayMood(state, nowMs);
-  const prevMood = Math.round(cur.mood);
+  const prevMood = r1(cur.mood);
   let mood = prevMood;
   if (change.mood !== undefined && change.mood !== null && Number.isFinite(Number(change.mood))) mood = clamp(Math.round(num(change.mood)), prevMood - 25, prevMood + 25);
-  else if (change.delta !== undefined && change.delta !== null) mood = prevMood + clamp(Math.round(num(change.delta)), -25, 25);
+  else if (change.delta !== undefined && change.delta !== null) mood = r1(prevMood + clamp(Math.round(num(change.delta)), -25, 25));
   mood = clamp(mood, 0, 100);
   const dims = {};
   const dimsDelta = {};
   const wanted = change.dims && typeof change.dims === 'object' ? change.dims : {};
   for (const [k] of MOOD_DIMS) {
-    const before = Math.round(cur.dims[k]);
+    const before = r1(cur.dims[k]);
     dims[k] = before;
     dimsDelta[k] = 0;
   }
@@ -411,13 +462,16 @@ export function applyMoodChange(state, change = {}, nowMs = Date.now()) {
     const k = dimKey(name);
     if (!k) continue;
     const dv = clamp(Math.round(num(v)), -25, 25);
-    const after = clamp(dims[k] + dv, 0, 100);
-    dimsDelta[k] = after - dims[k];
+    const after = r1(clamp(dims[k] + dv, 0, 100));
+    dimsDelta[k] = r1(after - dims[k]);
     dims[k] = after;
   }
   const reason = String(change.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const old = state && typeof state === 'object' ? state : {};
-  const row = { at: nowMs, mood, delta: mood - prevMood, reason, dims: { ...dims }, dimsDelta };
+  // 2026-11-27 老大「心情理由里只写她 / 他的要调整，但以她们自己的感受优先」：about 是她自己说的「跟谁有关」，with 是记的时候在跟谁说话（认「她」「他」用）
+  const about = String(change.about || '').trim().slice(0, 30);
+  const withKey = String(change.with || '').trim().slice(0, 20);
+  const row = { at: nowMs, mood, delta: r1(mood - prevMood), reason, dims: { ...dims }, dimsDelta, ...(about ? { about } : {}), ...(withKey ? { with: withKey } : {}) };
   const timeline = [...(Array.isArray(old.timeline) ? old.timeline : []), row].slice(-TIMELINE_MAX);
   return { mood, dims, lastReason: reason || old.lastReason || '', updatedAt: nowMs, lastDecayAt: nowMs, timeline };
 }
@@ -450,8 +504,8 @@ export function createMoodStore({ file, pushFile = '', now = () => Date.now() } 
       return commit(applyMoodChange(read(), change, now()));
     },
     /** 回话里的「心情：……，因为……」那一行 → 记一笔；一个字都没有返回 null。 */
-    setFromLine(spec) {
-      const next = applyMoodLine(read(), spec, now());
+    setFromLine(spec, extra = {}) {
+      const next = applyMoodLine(read(), spec, now(), extra);
       return next ? commit(next) : null;
     },
     /** 她现在的样子，给 qq_mood 的 read 用：心情词、最强的情绪、最后一条理由。 */

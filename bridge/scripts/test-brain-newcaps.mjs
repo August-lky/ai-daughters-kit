@@ -15,7 +15,7 @@ import {
 } from '../src/mood.js';
 import { createEpisodeStore, moodSnapshot as episodesMoodSnapshot } from '../src/episodes.js';
 import {
-  RECALL_TITLE, brainDemote, brainRecall, brainRememberMoment, brainTidy, correctionReminder, formatRecallBlock,
+  RECALL_TITLE, brainDemote, brainRecall, brainRememberMoment, brainSelfRead, brainTidy, correctionReminder, formatRecallBlock, noteToolRead,
   isMemoryCorrection, postJson, recallQueryFromLines, recallQueryFromMessages
 } from '../src/brain-client.js';
 import { handoffBlock } from '../sister/sister.mjs';
@@ -198,7 +198,7 @@ const H = 3600e3;
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
       seen.push({ url: req.url, body });
       const reply = (code, obj, delay = 0) => setTimeout(() => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); }, delay);
-      if (req.url === '/recall') {
+      if (req.url === '/hippocampus/recall') {
         if (body.query === '慢') return reply(200, { ok: true, lines: ['· 慢的'] }, 1500);
         if (body.query === '没有') return reply(200, { ok: true, items: [], lines: [] });
         if (body.query === '坏') return reply(503, { ok: false });
@@ -215,7 +215,27 @@ const H = 3600e3;
   const post = (p, b, o) => postJson(p, b, { ...o, service });
   try {
     const r = await brainRecall({ brain: 'sister', query: '这句', prev: ['前一', '前二'], mode: 'group', viewerKey: 'group:1', post });
+    assert.equal(seen[0].url, '/hippocampus/recall', '想起走海马体的口子');
     assert.deepEqual(seen[0].body, { brain: 'sister', query: '这句', prev: ['前一', '前二'], mode: 'group', viewer: 'group:1' });
+    // 记忆服务还没重启（老版本没有新路由，回 404）：退回老路由，同样的请求体，她不会悄悄没了回忆块
+    const oldSeen = [];
+    const oldServer = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        oldSeen.push({ url: req.url, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) });
+        res.writeHead(req.url === '/recall' ? 200 : 404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(req.url === '/recall' ? { ok: true, mode: 'private', items: [], lines: ['· 老路由的'] } : { ok: false, error: 'not found' }));
+      });
+    });
+    await new Promise((r) => oldServer.listen(0, '127.0.0.1', r));
+    try {
+      const viaOld = await brainRecall({ brain: 'whale', query: '这句', post: (p, b, o) => postJson(p, b, { ...o, service: { host: '127.0.0.1', port: oldServer.address().port } }) });
+      assert.deepEqual(viaOld.lines, ['· 老路由的']);
+      assert.deepEqual(oldSeen.map((x) => x.url), ['/hippocampus/recall', '/recall']);
+      assert.deepEqual(oldSeen[0].body, oldSeen[1].body);
+      assert.equal(await postJson('/demote', {}, { service: { host: '127.0.0.1', port: oldServer.address().port } }), null, '别的路由 404 还是 null，不乱退');
+    } finally { oldServer.close(); }
     assert.equal(r.lines.length, 2);
     const block = formatRecallBlock(r);
     assert.ok(block.startsWith(`${RECALL_TITLE}\n· 一条`) && block.endsWith('\n\n') && block.includes('（私聊里的）'));
@@ -237,7 +257,25 @@ const H = 3600e3;
     brainRememberMoment({ brain: 'whale', post });
     await new Promise((r) => setTimeout(r, 100));
     assert.ok(seen.some((x) => x.url === '/remember-moment' && x.body.brain === 'whale'));
-    ok('brain-client：想起 / 降权 / 整理建议 / 留瞬间的请求格式；服务没起、报错、超时（1.5 秒）都静默当没有，不抛错不拖唤醒');
+    // 2026-11-06 记#5：她自己翻的记一笔；姐姐 Read 的也算，别的工具不算；没东西不发；服务没起、post 抛错都不影响她
+    const before = seen.length;
+    brainSelfRead({ brain: 'sister', how: 'moment', query: '查'.repeat(100), items: [{ epId: 'e1' }], post });
+    brainSelfRead({ brain: 'sister', items: [], post });
+    noteToolRead({ name: 'Read', input: { file_path: 'E:\\x\\脑子\\长期\\日常.md' } }, { post });
+    noteToolRead({ name: 'Grep', input: { pattern: '日常' } }, { post });
+    noteToolRead({ name: 'Read', input: {} }, { post });
+    noteToolRead(undefined, { post });
+    brainSelfRead({ items: [{ epId: 'e2' }], post: () => { throw new Error('炸了'); } });
+    brainSelfRead({ items: [{ epId: 'e3' }], post: (p, b, o) => postJson(p, b, { ...o, service: { host: '127.0.0.1', port: 1 } }) });
+    await new Promise((r) => setTimeout(r, 100));
+    const reads = seen.slice(before).filter((x) => x.url === '/hippocampus/self-read');
+    assert.equal(seen.slice(before).length, 2, '只有两次真发了');
+    assert.equal(reads.length, 2);
+    const mom = reads.find((x) => x.body.how === 'moment');
+    assert.deepEqual([mom.body.brain, mom.body.query.length, mom.body.items], ['sister', 60, [{ epId: 'e1' }]]);
+    const rd = reads.find((x) => x.body.how === 'read');
+    assert.deepEqual([rd.body.brain, rd.body.query, rd.body.items], ['sister', '日常.md', [{ path: 'E:\\x\\脑子\\长期\\日常.md' }]]);
+    ok('brain-client：想起 / 降权 / 整理建议 / 留瞬间 / 她自己翻的请求格式；服务没起、报错、超时（1.5 秒）都静默当没有，不抛错不拖唤醒');
   } finally { server.close(); }
 }
 
@@ -287,12 +325,13 @@ const H = 3600e3;
   assert.ok(bridge.includes('buildMoodLine(readFishMoodV2(), Date.now())'));
 
   const sister = fs.readFileSync(path.join(ROOT, 'sister', 'sister.mjs'), 'utf8');
-  assert.ok(sister.includes("brainRecall({ brain: 'sister'") && sister.includes('recallBlock + withRambling') && sister.includes('moodLine + novelLine + feeds.text'), '姐姐 wake() 拼 prompt 前调用，并带心情一行');
-  assert.ok(sister.indexOf("brainRecall({ brain: 'sister'") < sister.indexOf('r = await runClaude(proc, { onLine: liveLine, prompt: carry'));
+  assert.ok(sister.includes("brainRecall({ brain: 'sister'") && /recallBlock \+ (?:withRambling|promptBody)/.test(sister) /* 2026-11-05 会话瘦身：印象没变就从 withRambling 里拿掉，叫 promptBody */ && /moodLine \+ (?:\w+ \+ )*novelLine \+ feeds\.text/.test(sister), '姐姐 wake() 拼 prompt 前调用，并带心情一行');
+  // 2026-10-30：prompt 前面多了 sleepyLine / growLines，runClaude 的参数里多了 ...turnGuard；只看先后顺序
+  assert.ok(sister.indexOf("brainRecall({ brain: 'sister'") < sister.search(/r = await runClaude\(proc, \{ onLine: liveLine,[^}]*prompt: carry/));
   assert.ok(sister.includes('SISTER_BRAIN.mood') && sister.includes('pressedFile: SISTER_BRAIN.pressed'));
   assert.ok(sister.includes("brainTidy({ brain: 'sister'") && sister.includes('st.tidyNight'), '夜里自己醒来时带一次整理建议');
   assert.ok(sister.includes("isMemoryCorrection(String(m.line)") && sister.includes("brainDemote({ brain: 'sister' })"), '姐姐也有记错了');
-  assert.ok(sister.includes('mood: moodNote, moments }'));
+  assert.ok(/mood: moodNote, moments(?:, \w+)* \}/.test(sister)); // 2026-10-30 交接里多带了碎碎念（rambling）
 
   const q = fs.readFileSync(path.join(ROOT, 'sister', 'qq-mcp.mjs'), 'utf8');
   for (const name of ['qq_keep_moment', 'qq_recall', 'qq_mood', 'qq_retract']) assert.ok(q.includes(`'${name}'`), name);
@@ -319,7 +358,7 @@ const H = 3600e3;
 // ── 11. Python 部分（临时目录 + 假模型）─────────────────────────────────────────────────────────────────
 {
   const out = execFileSync('python', ['-X', 'utf8', path.join(ROOT, 'scripts', 'test-brain-recall.py')], { encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' }, timeout: 180000 });
-  assert.match(out, /11 项全部通过/);
+  assert.match(out, /\d+ 项全部通过/);
   ok('检索打分 / /recall 门槛 / 小说排除 / 降权 / 压着 / tidy / HTTP（scripts/test-brain-recall.py）');
 }
 

@@ -1,4 +1,4 @@
-// 「她的一天」—— 让主人群友253她做了什么（可见性层，2026-10-14 主人问"我怎么知道她做了什么"）
+// 「她的一天」—— 让主人看得见她做了什么（可见性层，2026-10-14 主人问"我怎么知道她做了什么"）
 //
 // 用法:
 //   node diary.mjs show [--days 1]      人读摘要：今天看了什么 / 想了什么 / 发了什么 / 额度还剩多少
@@ -12,6 +12,7 @@
 //
 // 关键约定（写进 AGENTS.md）：**自主发言之后必须主动通知主人**（notify_wechat），
 // 因为"她自己决定的对外动作"必须让主人事后可见 —— 这是 B 档能成立的前提。
+import { bjDay, bjFormat } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import { config } from '../lib/config.mjs'
@@ -29,8 +30,8 @@ const HOME = (process.env.USERPROFILE || process.env.HOME || '/')
 const DIARY = path.join(HOME, '.dsh', 'whale-diary.md')
 const QUOTA = path.join(HOME, '.bili-ai', 'quota.json')
 const LOG = path.join(HOME, '.dsh', 'whale-log.jsonl')
-const today = () => new Date().toLocaleDateString('sv-SE')
-const hhmm = (iso) => String(iso).slice(11, 16)
+const today = () => bjDay()
+const hhmm = (iso) => bjFormat(Date.parse(iso), 'HH:mm') // at 是本机钟的 UTC ISO
 
 if (cmd === 'log') {
   const kind = opt._a ?? 'event'
@@ -54,7 +55,7 @@ if (cmd === 'tail') {
 
 if (cmd === 'show' || !cmd) {
   const days = Number(opt.days ?? 1)
-  const since = new Date(Date.now() - (days - 1) * 86400000).toLocaleDateString('sv-SE')
+  const since = bjDay(Date.now() - (days - 1) * 86400000)
   const title = config().persona?.diaryTitle ?? '今日摘要'
   console.log(`════════ ${title}（${since} ~ ${today()}）════════\n`)
 
@@ -90,7 +91,7 @@ if (cmd === 'show' || !cmd) {
   console.log('\n【对外发言（今天）】')
   try {
     const q = JSON.parse(fs.readFileSync(QUOTA, 'utf8'))
-    const todayLog = (q.log ?? []).filter((x) => String(x.at).startsWith(today()))
+    const todayLog = (q.log ?? []).filter((x) => bjDay(Date.parse(x.at)) === today())
     const auto = todayLog.filter((x) => x.auto).length
     console.log(`  共 ${todayLog.length} 条（自主 ${auto}/${q.daily}，主人授权 ${todayLog.length - auto}）`)
     for (const x of todayLog) console.log(`  · ${hhmm(x.at)}  ${x.type}${x.auto ? '（自主）' : ''}  ${x.target ?? ''}  ${x.note ?? ''}`)

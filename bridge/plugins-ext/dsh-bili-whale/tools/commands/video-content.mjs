@@ -1,5 +1,6 @@
 // Reconstruct what a video is about without watching it.
 //   metadata + cover + subtitles (if any) + tags + the repo it links to
+import { bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -32,7 +33,7 @@ const d = view.data
 const cid = d.pages?.[0]?.cid
 console.log('=== 元信息 ===')
 console.log(`  ${d.title}`)
-console.log(`  UP ${d.owner.name} | ${d.tname} | ${d.duration}s | 发布 ${new Date(d.pubdate * 1000).toLocaleString('zh-CN')}`)
+console.log(`  UP ${d.owner.name} | ${d.tname} | ${d.duration}s | 发布 ${bjServer(d.pubdate)}`)
 console.log(`  aid=${d.aid} cid=${cid}`)
 console.log(`  简介原文:\n${(d.desc ?? '').split('\n').map((l) => '    ' + l).join('\n')}`)
 console.log(`  封面: ${d.pic}`)

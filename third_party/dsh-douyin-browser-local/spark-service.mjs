@@ -71,7 +71,7 @@ export class SparkService {
   recipients() {
     const policy = read(path.join(this.stateDir, 'chat-policy.json'), { allowlist: [] });
     const list = policy?.allowlist;
-    if (!Array.isArray(list) || list.length > 2 || new Set(list.map(item => item?.id)).size !== list.length || list.some(item => !item || !recipientPattern.test(item.id) || item.followed !== true || item.isGroup !== false || !Number.isFinite(Date.parse(item.verifiedAt)) || typeof item.name !== 'string' || !item.name.trim())) throw fail('现有两位好友许可名单未通过核对。');
+    if (!Array.isArray(list) || list.length > 3 /* 2026-11-05 晚 three */ || new Set(list.map(item => item?.id)).size !== list.length || list.some(item => !item || !recipientPattern.test(item.id) || item.followed !== true || item.isGroup !== false || !Number.isFinite(Date.parse(item.verifiedAt)) || typeof item.name !== 'string' || !item.name.trim())) throw fail('现有两位好友许可名单未通过核对。');
     return list.map(({ id, name }) => ({ id, name }));
   }
   acquireControl() {
@@ -127,7 +127,7 @@ export class SparkService {
     if (this.starting || this.busy) throw fail('续火花正在启动或停止，请稍后重试。');
     if (!this.policy().enabled) throw fail('请先在本机开启自动续火花许可。');
     if (!this.config?.apiKey && !this.greetingProvider) throw fail('未配置问候模型或 API Key。');
-    const recipients = this.recipients(); if (recipients.length !== 2) throw fail('续火花仅沿用当前已核对的两位许可好友，请先核对名单。');
+    const recipients = this.recipients(); if (recipients.length < 1 || recipients.length > 3) throw fail('续火花仅沿用当前已核对的许可好友（最多三位），请先核对名单。'); // 2026-11-05 晚 three
     this.control(() => {
       const worker = this.worker(); if (worker?.alive) throw fail('另一个入口已经运行续火花调度，请使用状态或停止入口。');
       const ledger = this.recover(this.ledger()); write(this.files.ledger, ledger);

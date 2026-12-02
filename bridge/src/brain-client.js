@@ -8,6 +8,8 @@ import http from 'node:http';
 export const BRAIN_SERVICE = Object.freeze({ host: '127.0.0.1', port: Number(process.env.MEMORY_PORT || 3210) });
 export const RECALL_TITLE = '【可能想起的：想用就用，不想提就当没想起】';
 export const RECALL_TIMEOUT_MS = 1500;
+/** 2026-11-06 海马体第三步：想起走 /hippocampus/recall。记忆服务还没重启（老版本没这个路由，回 404）时退回老路由，免得她悄悄没了回忆块。 */
+const OLD_ROUTES = Object.freeze({ '/hippocampus/recall': '/recall' });
 /** 「这个想起来的东西不对」的话：老大说「记错了」「你记错了」「不是这样」。太长的话是在讲别的事，不算。 */
 const CORRECTION_RE = /记错了|你记错|记错啦|记岔了|不是这样/;
 
@@ -25,6 +27,7 @@ export function postJson(pathName, body, { timeoutMs = RECALL_TIMEOUT_MS, servic
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => {
+          if (res.statusCode === 404 && OLD_ROUTES[pathName]) { done(postJson(OLD_ROUTES[pathName], body, { timeoutMs, service })); return; }
           if (res.statusCode !== 200) { done(null); return; }
           try { done(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { done(null); }
         });
@@ -74,12 +77,28 @@ export function recallQueryFromLines(lines, { lineChars = 160 } = {}) {
 }
 
 /** 去检索服务按话题想起；永不抛错，没起来 / 超时 / 没想起什么都返回 null（有东西才返回 { items, pressed, lines }）。 */
-export async function brainRecall({ brain = 'whale', query, prev = [], mode = 'private', viewerKey = '', timeoutMs = RECALL_TIMEOUT_MS, post = postJson } = {}) {
+// 2026-10-30：viewerLog = 本会话聊天记录文件名里的「会话」那一截（群小房子 / 老大）。给了的话，检索服务只把**本会话**当天的聊天记录当「就在眼前」不想起，
+// 别的会话当天说过的照样能想起来；不给就照旧（当天的一律不想起）。
+export async function brainRecall({ brain = 'whale', query, prev = [], mode = 'private', viewerKey = '', viewerLog = '', timeoutMs = RECALL_TIMEOUT_MS, post = postJson } = {}) {
   if (!query) return null;
   try {
-    const r = await post('/recall', { brain, query, prev, mode, viewer: viewerKey }, { timeoutMs });
+    const r = await post('/hippocampus/recall', { brain, query, prev, mode, viewer: viewerKey, ...(viewerLog ? { viewerLog } : {}) }, { timeoutMs });
     if (!r || r.ok === false || !Array.isArray(r.lines) || !r.lines.length) return null;
     return { items: r.items || [], pressed: r.pressed || null, lines: r.lines, mode: r.mode };
+  } catch { return null; }
+}
+
+/**
+ * 心翻旧事（2026-11-06 全身打通检查 记#17）：范围按人，服务那边按 brains.json 的 heartRecall 定。永不抛错，没想起 / 服务没起来 / 超时都是 null，心照常想。
+ * 记忆服务还没重启时不认 purpose，会当平常的想起回话（妹妹不让翻的都在里面）：回话没带 purpose 就不要。log:false 让老版本也不写日志。
+ * 心不赶时间，等得比唤醒久（索引刚变时第一次要重算她那份，真索引上量过约 3.6 秒，之后不到 0.5 秒）；只是本地检索，不调模型。
+ */
+export async function brainHeartRecall({ brain = 'whale', query, prev = [], k = 3, timeoutMs = 8000, post = postJson } = {}) {
+  if (!query) return null;
+  try {
+    const r = await post('/hippocampus/recall', { brain, query, prev, k, purpose: 'heart', log: false }, { timeoutMs });
+    if (!r || r.ok === false || r.purpose !== 'heart' || !Array.isArray(r.lines) || !r.lines.length) return null;
+    return { items: r.items || [], lines: r.lines, scope: r.scope };
   } catch { return null; }
 }
 
@@ -120,6 +139,21 @@ export async function brainTidy({ brain = 'whale', timeoutMs = 4000, post = post
     if (!r || r.ok === false) return null;
     return { text: String(r.text || ''), total: Number(r.total) || 0 };
   } catch { return null; }
+}
+
+/**
+ * 她自己翻了记忆（2026-11-06 全身打通检查 记#5）：记一笔，下次吸收时算想起。发了就不管，不等结果，服务没起来也不影响她翻。
+ * items：[{ path, text? } | { epId }]；how：read（看了一本）/ search（搜到一处）/ moment（翻瞬间）。
+ */
+export function brainSelfRead({ brain = 'whale', how = 'read', query = '', items = [], timeoutMs = 3000, post = postJson } = {}) {
+  if (!Array.isArray(items) || items.length === 0) return;
+  try { void Promise.resolve(post('/hippocampus/self-read', { brain, how, query: String(query).slice(0, 60), items }, { timeoutMs })).catch(() => {}); } catch { /* 没起来就算了 */ }
+}
+
+/** 她用 Read 看了文件（姐姐用的是自带工具，叫醒结束时从 toolsUsed 里取）：是脑子里的文件才算，服务那边认路径。 */
+export function noteToolRead(tool, { brain = 'sister', post = postJson } = {}) {
+  const file = tool?.name === 'Read' ? String(tool.input?.file_path || '') : '';
+  if (file) brainSelfRead({ brain, how: 'read', query: file.split(/[\\/]/).pop(), items: [{ path: file }], post });
 }
 
 /** 刚留下一个瞬间：让检索服务马上把它收进索引（发了就不管，不等结果）。 */

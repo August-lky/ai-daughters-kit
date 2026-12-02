@@ -139,7 +139,9 @@ process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }
   assert.equal(owner, '【便签（你自己记的，随你改）】\n明天提醒老大买药');
   assert.match(group, /^【便签（你自己记的，随你改）】\n（便签里有些是跟老大私聊时记的[^\n]*）\n明天提醒老大买药$/);
   const src = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
-  assert.match(src, /const stickyLine = `\$\{stickyNote\.promptBlock\(isOwnerPrivateSession \? '' : STICKY_NOT_PRIVATE_NOTE\)\}\\n\\n`;/);
+  // 2026-11-02 唤醒瘦身：便签走 freshDiffV2（没变不发，改了只发改的；整份照旧带注明）
+  assert.ok(src.includes("const stickyLine = freshDiffV2(key, 'sticky', stickyText,"));
+  assert.ok(src.includes("`${stickyNote.promptBlock(isOwnerPrivateSession ? '' : stickyNotPrivateNote(), { stampOf: ")); // 2026-11-11 根治 A：便签每行标哪天写的
   ok('便签：所有会话的唤醒都带；不是主人私聊时标题后面注明「有些是私聊里记的」，内容原样');
 }
 
@@ -173,7 +175,8 @@ print(json.dumps(out, ensure_ascii=False))`);
   for (const id of ['whale', 'sister']) {
     const joined = rows[id].rels.join('\n');
     assert.ok(rows[id].n > 0, `${id} 索引里应该有东西`);
-    assert.ok(!/妈妈|旧稿|半只耳朵|作品|瞬间|归档|\.索引/.test(joined), `${id} 的索引不该收：${joined}`);
+    // 「妈妈」只拦 家/妈妈 这个文件夹（不属于她们的脑子）；她笔记里收到的「妈妈的信-…」是她自己的，要能想起来（2026-10-31）
+    assert.ok(!/(^|\/)妈妈\/|旧稿|半只耳朵|作品|瞬间|归档|\.索引/m.test(joined), `${id} 的索引不该收：${joined.split('\n').filter((r) => /(^|\/)妈妈\/|旧稿|半只耳朵|作品|瞬间|归档|\.索引/.test(r)).join('\n')}`);
   }
   assert.ok(rows.whale.rels.includes('日子/碎碎念/碎碎念') && rows.whale.rels.includes('身份/soul') && rows.whale.rels.includes('长期/关于老大'));
   assert.ok(rows.sister.rels.some((r) => r.startsWith('聊天记录/')), '姐姐的索引把 sister/聊天记录 也算进去');

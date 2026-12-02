@@ -49,8 +49,9 @@ const MIN = 60e3;
   const bj = (h, m) => Date.parse(`2026-10-24T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`) - 8 * 3600e3 + skew;
   const hm = (t) => { const p = bjParts(t, skew); return p.h * 60 + p.m; };
   assert.equal(nextHeartbeatAt(bj(14, 0), skew, 90) - bj(14, 0), 90 * 60e3);
-  assert.equal(nextHeartbeatAt(bj(14, 0), skew, 5) - bj(14, 0), 30 * 60e3, '太短夹到 30');
-  assert.equal(nextHeartbeatAt(bj(10, 0), skew, 999) - bj(10, 0), 300 * 60e3, '太长夹到 300');
+  assert.equal(nextHeartbeatAt(bj(14, 0), skew, 5) - bj(14, 0), 15 * 60e3, '太短夹到 15（花费保护；2026-11-05 跟妹妹对齐前是 30）');
+  assert.equal(nextHeartbeatAt(bj(10, 0), skew, 999) - bj(10, 0), 720 * 60e3, '太长夹到 720（跟妹妹 qq_next_wake 一样；以前是 300）');
+  assert.equal(nextHeartbeatAt(bj(10, 0), skew, 600) - bj(10, 0), 600 * 60e3, '十个小时也行');
   assert.equal(nextHeartbeatAt(bj(14, 0), skew, null, () => 0.5) - bj(14, 0), 90 * 60e3);
   const night = nextHeartbeatAt(bj(23, 50), skew, 120, () => 0, { quietNight: true });
   assert.equal(hm(night), 8 * 60 + 30, '夜里挪到 8:30');
@@ -139,7 +140,7 @@ const MIN = 60e3;
 
 // ⑧ 护着她：有人冲小鲸鱼才叫姐姐；陪看间隔她自己定
 {
-  const fish = 10075;
+  const fish = 10145;
   assert.equal(hostileToFish({ message: [{ type: 'at', data: { qq: String(fish) } }, { type: 'text', data: { text: ' 你个破AI闭嘴吧' } }] }, fish), true, '@ 她骂');
   assert.equal(hostileToFish({ message: [{ type: 'reply', data: { id: '77' } }, { type: 'text', data: { text: '傻逼' } }] }, fish, new Set(['77'])), true, '回复她骂');
   assert.equal(hostileToFish({ message: [{ type: 'text', data: { text: '小鲸鱼真是废物' } }] }, fish), true, '点名骂');

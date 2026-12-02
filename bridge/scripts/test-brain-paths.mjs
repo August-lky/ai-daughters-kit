@@ -21,7 +21,8 @@ const SCAN_EXT = /\.(js|mjs|cjs|py|ps1|vbs|bat|sh|md)$/i;
 const SKIP = /(^|[\\/])(node_modules|state|聊天记录|fixtures|__pycache__|\.git)([\\/]|$)|\.bak|test-brain-paths\.mjs$|\.log$/i;
 
 const FORBIDDEN = [
-  { name: 'Rambling 目录', re: /['"`]Rambling['"`]|Rambling[\\/]/ },
+  // \b：appendRambling\( 这种函数名（断言里的正则转义）不是路径，2026-11-06 误报过 test-sister-pen
+  { name: 'Rambling 目录', re: /['"`]Rambling['"`]|\bRambling[\\/]/ },
   { name: 'self-gallery 目录', re: /self-gallery/ },
   { name: 'path.join(…, "memory", …)', re: /path\.(join|resolve)\([^)]*['"]memory['"]/ },
   { name: 'qq-bridge\\memory 路径串', re: /qq-bridge[\\/]+memory/ },
@@ -33,10 +34,17 @@ const FORBIDDEN = [
   { name: '旧稿文件名（要从 brains.js 取）', re: /小说_半只耳朵|['"]半只耳朵\.md['"]/ }
 ];
 
+{
+  const rambling = FORBIDDEN.find((f) => f.name === 'Rambling 目录').re;
+  for (const line of ["path.join(ROOT, 'Rambling')", 'E:/qq-bridge/Rambling/碎碎念', 'Rambling\\成长札记']) assert.ok(rambling.test(line), `旧路径要抓到：${line}`);
+  for (const line of ['assert.match(mcp, /appendRambling\\(SISTER_BRAIN\\.rambling, text/);', 'appendRambling(file, body)']) assert.ok(!rambling.test(line), `函数名不算旧路径：${line}`);
+}
+
 // 允许的例外：[文件（相对项目根，/ 分隔）, 能匹配到的行的正则, 理由]
 const ALLOW = [
   ['src/brains.js', /给下一个我|小说_半只耳朵|半只耳朵\.md/, '老名字的别名映射、旧稿文件名只在这里定义一次'],
   ['scripts/backup-her.mjs', /memory['"],\s*'(index|service)\.py'/, 'memory/ 下留着两个转发小文件（联接期间老启动方式还能用），备份要带上'],
+  ['scripts/backup-her.mjs', /'\.claude',\s*'projects',\s*'E--',\s*'memory'/, '妈妈自己的工作笔记（~/.claude/projects/E--/memory，10-30 老大要求备份），不是她旧的 memory/ 目录'],
   ['scripts/publish-kit.mjs', /memory['"],\s*f\)/, '同上：公开仓库也带上转发小文件'],
   ['scripts/test-freedom.mjs', /path\.join\(tmp,\s*'memory'/, '临时目录里的假路径'],
   ['scripts/test-memory2.mjs', /path\.join\(tmp,\s*'memory'/, '临时目录里的假路径'],

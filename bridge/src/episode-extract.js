@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { createEpisodeStore, detectCall, formatEpisode, moodSnapshot, normalizeEpisode } from './episodes.js';
 import { createBrains } from './brains.js';
 import { rowsSwing } from './mood.js';
+import { snapshotFromPrompt } from './wake-snapshot-lines.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -32,7 +33,7 @@ export const DEFAULT_SESSIONS_DIR = process.env.EPISODE_SESSIONS_DIR
   || path.join(os.homedir(), '.dsh', 'sessions', '--E-qq-bridge-state-agents--');
 const DOUYIN_STATE_DIR = process.env.EPISODE_DOUYIN_STATE_DIR
   || path.join(os.homedir(), '.dsh', 'profiles', 'tauri', 'node_modules', 'dsh-douyin-browser-local', 'state');
-const MOOD_STATE_FILE = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'feiyu-mood', 'state.json');
+const MOOD_STATE_FILE = process.env.EPISODE_MOOD_FILE || path.join(ROOT, '家', '小鲸鱼', '脑子', '最近', '心情.json'); // 2026-11-27 她自己记的心情（原来读心情插件）
 
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
 const KEY_RE = /^(?:group|private):\d+$/;
@@ -156,8 +157,8 @@ export function extractSessionEpisodes(sid, {
       const text = contentText(j.data?.content);
       for (const m of text.matchAll(/【会话令牌】\s*([\w-]{12,})/g)) tokens.add(m[1]);
       const snap = /【本次消息快照】\n(\{.*\})/.exec(text);
-      if (snap) {
-        const packet = parseJsonLoose(snap[1]);
+      const packet = snap ? parseJsonLoose(snap[1]) : snapshotFromPrompt(text); // 2026-11-11 一句一行的快照也认（src/wake-snapshot-lines.js）
+      if (packet) {
         // 快照没写 key，它属于这个会话自己的 key（下面按工具参数里最常见的那个定）。先存起来，最后再补 key。
         if (packet) for (const m of [...(packet.messages || []), ...(packet.recent || [])]) incoming.push({ key: null, at: Number(m.time) || at, raw: m });
       }

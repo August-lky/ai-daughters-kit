@@ -1,4 +1,19 @@
 {
+  "afterglow": {
+    "mode": "on",
+    "_note": "心里的余温（src/afterglow.js）：2026-11-23 老大「影子全部落地」改成 on（进提示、递给正在说话的她）；off 全关"
+  },
+  "meeting": {
+    "enabled": true,
+    "writeBack": true,
+    "everyMin": 30,
+    "maxPerDay": 60,
+    "dailyCap": true,
+    "_note": "开会（src/meeting.js）：主会话「她自己」把各会话的纪要放一起想；影子期 writeBack=false 只记进 共享/开会/妹妹.jsonl 和 workspace/妈妈/开会影子/，11-14 校准后再定开不开（2026-11-20 老大同意：think = 只把我在想放进当下，最多 3 格）；dailyCap=false 去掉每天开会次数上限；enabled=false 全关"
+  },
+  "douyinWatchdog": {
+    "maxEdgeGB": 4
+  },
   "dsh": {
     "baseUrl": "http://127.0.0.1:3080",
     "provider": "deepseek-official",
@@ -18,25 +33,26 @@
     "silenceWarnMs": 600000,
     "launcherPath": "E:/SnowLuma/launcher.bat",
     "homeDir": "E:/SnowLuma",
-    "selfUin": "10075"
+    "selfUin": "10145"
   },
-  "ownerQQ": 10052,
+  "ownerQQ": 10100,
   "sessionCwd": "",
   "agentPreset": "qq-chat",
   "workspaceTitle": "QQ 聊天",
   "allow": {
     "private": [
-      10052,
-      10075,
-      10125,
-      10109,
-      10095,
-      10076
+      10100,
+      10145,
+      10228,
+      10208,
+      10186,
+      10147
     ],
     "groups": [
-      10008,
-      10020,
-      10019
+      10013,
+      10035,
+      10034,
+      10016
     ]
   },
   "deny": {
@@ -124,7 +140,7 @@
       "getRecent": true,
       "socialState": true,
       "sendGroup": false,
-      "sendPrivate": true,
+      "sendPrivate": false,
       "reply": true,
       "sendBurst": false,
       "sendMessage": true,
@@ -135,7 +151,7 @@
       "getActiveMembers": true,
       "setWakeConfig": true,
       "markRead": true,
-      "memory": true,
+      "memory": false,
       "slangQuery": false,
       "slangSubmit": false,
       "getImages": true,
@@ -148,7 +164,8 @@
       "stickerNote": true,
       "collectSticker": true,
       "getSelfImage": true,
-      "sendVoice": true
+      "sendVoice": true,
+      "browserShot": false
     },
     "wake": {
       "defaultMode": "diving",
@@ -247,7 +264,11 @@
       "notifyOwnerOnError": false
     },
     "ownerAutoMove": {
-      "ctxTokens": 400000
+      "ctxTokens": 300000
+    },
+    "groupAutoMove": {
+      "ctxTokens": 250000,
+      "minIntervalMs": 0
     },
     "context": {
       "recentLimit": 200,
@@ -286,30 +307,114 @@
     "proxy": "http://127.0.0.1:7897"
   },
   "knownPeople": {
-    "10076": "克劳德姐姐"
+    "10147": "克劳德姐姐"
   },
   "houseGroups": {
-    "10019": "小房子"
+    "10034": "小房子"
   },
   "slowGroups": {},
   "fishMemoryKeys": [
-    "group:10020",
-    "group:10019"
+    "group:10035",
+    "group:10034"
   ],
   "houseTiming": {
-    "fishBatchSec": 10,
+    "fishBatchSec": 5,
     "fishOwnerBatchSec": 4,
-    "fishQuietSec": 12,
+    "fishQuietSec": 6,
     "sisterDebounceSec": 5,
     "sisterMaxWaitSec": 30,
     "sisterMinGapSec": 12,
     "sisterOwnerYieldSec": 15,
-    "sisterAfterFishSec": 4
+    "sisterAfterFishSec": 4,
+    "fishYieldMaxSec": 12,
+    "fishAfterSisterSec": 2
   },
   "hormones": {
-    "enabled": true
+    "enabled": true,
+    "lv2Live": {
+      "enabled": true,
+      "_说明": "2026-11-26 激素二代替老模型：这 12 样的水平用 lv2 的加对齐数（14 天醒着中位数之差；慢好奇两人都用妹妹的，姐姐老模型那一项卡在 1 的毛病不搬）。enabled:false 退回老模型",
+      "offsets": {
+        "longingOwner": -0.318,
+        "longingSister": -0.313,
+        "curiositySlow": -0.306,
+        "curiosityImpulse": 0,
+        "stress": -0.015,
+        "satisfaction": 0.165,
+        "alert": 0,
+        "boredom": -0.168,
+        "createUrge": -0.023,
+        "pride": 0.003,
+        "grievance": -0.02,
+        "security": 0.205
+      }
+    }
   },
   "chatLog": {
     "enabled": true
+  },
+  "speechQueue": {
+    "enabled": true,
+    "maxConcurrent": 2,
+    "ownerReserve": 1,
+    "ownerFirst": true,
+    "waitReleasesSlot": true,
+    "nudge": true
+  },
+  "stateCenter": {
+    "enabled": true,
+    "preSend": true
+  },
+  "groupFormerNames": {
+    "_说明": "群改过名的旧名字 → 群号（记忆库把按旧名字记的聊天记录对回同一个群）",
+    "群C": "10013"
+  },
+  "imageText": {
+    "enabled": true
+  },
+  "clinic": {
+    "_说明": "2026-11-05 自己给自己看病（src/clinic.js）：姐姐的 clinic、妹妹的 feel_unwell。默认关，11-14 跟别的影子一起由妈妈打开；2026-11-20 老大「开」",
+    "enabled": true
+  },
+  "videoTools": {
+    "social": true,
+    "post": true,
+    "enabled": true
+  },
+  "wakeSnapshotLines": {
+    "enabled": true,
+    "keys": [
+      "family"
+    ]
+  },
+  "douyin": {
+    "fishPort": 9227,
+    "sisterPort": 9228,
+    "people": {
+      "owner": {
+        "uid": "<用户ID>",
+        "secUid": "<抖音用户ID>",
+        "nickname": "某某某🐳🐠"
+      },
+      "sisters": {
+        "fish": {
+          "uid": "<用户ID>",
+          "secUid": "<抖音用户ID>",
+          "nickname": "小鲸鱼"
+        },
+        "sister": {
+          "uid": "<用户ID>",
+          "secUid": "<抖音用户ID>",
+          "nickname": "克劳德"
+        }
+      },
+      "friends": []
+    }
+  },
+  "familySession": {
+    "enabled": true
+  },
+  "memeShy": {
+    "feelLive": true
   }
 }

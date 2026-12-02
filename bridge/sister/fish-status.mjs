@@ -7,6 +7,30 @@ import path from 'node:path';
 const PLUGIN_STATE = path.join(process.env.USERPROFILE || 'C:/Users/admin', '.dsh', 'profiles', 'tauri', 'node_modules', 'dsh-douyin-browser-local', 'state');
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
+/**
+ * 2026-11-13 桥接被挤掉（电脑虚拟内存用光，进程直接没了、日志都没留）：报给妈妈、姐姐写信都要经过桥接，一起断了。
+ * 姐姐的程序自己把桥接拉起来。桥接进程还在不在：看 state/bridge.lock 里的 PID。
+ * PID 被回收给了别的进程会误以为还在——那样只是这回不拉，不会多开（桥接自己也有锁，第二个会退出）。
+ */
+const pidAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+};
+export function bridgeProcessAlive(bridgeState, probe = pidAlive) {
+  let pid = 0;
+  try { pid = Number(fs.readFileSync(path.join(bridgeState, 'bridge.lock'), 'utf8').trim()) || 0; } catch { return false; }
+  return pid > 0 && probe(pid);
+}
+
+/** 要不要替她把桥接拉起来：只在「桥接几分钟没动静」且进程确实没了的时候；十分钟最多一次。维护中 fishHealthIssues 本来就是空的，不会拉。 */
+export function shouldReviveBridge({ issues = [], alive = true, lastAt = 0, now = Date.now(), gapMs = 10 * 60e3 } = {}) {
+  return issues.some((i) => i.sig === 'bridge') && !alive && now - Number(lastAt || 0) >= gapMs;
+}
+
 /** 本机毫秒 → 北京时间「10月25日 10:29」。 */
 function bjText(ms, skew) {
   const d = new Date(ms - skew + 8 * 3600e3);

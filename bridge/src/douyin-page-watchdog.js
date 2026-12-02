@@ -5,6 +5,7 @@
 // 并且她这会儿没在刷视频、也没在跑回合，就把那一页重新加载一下（等于按 F5）。只读指标和重新加载，不点不填。
 
 import { execFile } from 'node:child_process';
+import { cdpHost } from './douyin/cdp.js'; // 2026-11-23 调试口可能在 [::1]
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -23,6 +24,7 @@ export const DEFAULT_DOUYIN_WATCHDOG = {
   // 10-26 下午：等的这 3 分钟里截图就开始超时了（13:43，5.1GB），改成 1 分钟：只够手上那条私信发完
   maxBusyDeferMin: 1,
   // 插件的自主观看锁：在就说明她正在刷，不动
+  chatAutostartFile: path.join(process.env.USERPROFILE || process.env.HOME || '', '.dsh', 'profiles', 'tauri', 'node_modules', 'dsh-douyin-browser-local', 'state', 'chat-autostart.json'),
   watchLock: path.join(process.env.USERPROFILE || process.env.HOME || '', '.dsh', 'profiles', 'tauri', 'node_modules', 'dsh-douyin-browser-local', 'state', 'watch-loop.lock')
 };
 
@@ -78,15 +80,20 @@ export async function withChatPaused({ cfg = DEFAULT_DOUYIN_WATCHDOG, fetchImpl 
   if (!s0?.chat?.running) return fn();
   const post = async (p) => (await fetchImpl(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-douyin-settings-token': s0.token }, body: '{}', signal: AbortSignal.timeout(60000) })).ok;
   for (let i = 0; i < 30 && (await state()).chat?.busy; i++) await wait(2000);
-  await post('/chat/stop');
-  try { return await fn(); } finally {
-    await wait(5000); // 等页面重新加载出来
-    for (let i = 0; i < 3; i++) {
-      await post('/chat/start');
-      if ((await state()).chat?.running) break;
-      await wait(3000);
+  // 2026-11-05：/chat/stop 会把自启开关写成 wanted:false（同 recycleEdge），先记下原值，不管开回来成不成都写回
+  const wantedFile = cfg.chatAutostartFile ?? DEFAULT_DOUYIN_WATCHDOG.chatAutostartFile;
+  const wantedBefore = readChatWanted(wantedFile);
+  try {
+    await post('/chat/stop');
+    try { return await fn(); } finally {
+      await wait(5000); // 等页面重新加载出来
+      for (let i = 0; i < 3; i++) {
+        await post('/chat/start');
+        if ((await state()).chat?.running) break;
+        await wait(3000);
+      }
     }
-  }
+  } finally { restoreChatWanted(wantedFile, wantedBefore); }
 }
 
 /**
@@ -96,7 +103,7 @@ export async function withChatPaused({ cfg = DEFAULT_DOUYIN_WATCHDOG, fetchImpl 
 export async function checkDouyinPages({ cfg = DEFAULT_DOUYIN_WATCHDOG, isBusy = () => false, log = () => {}, fetchImpl = fetch } = {}) {
   let list;
   try {
-    list = await (await fetchImpl(`http://127.0.0.1:${cfg.port}/json/list`, { signal: AbortSignal.timeout(5000) })).json();
+    list = await (await fetchImpl(`http://${await cdpHost(cfg.port, { fetchImpl }) || '127.0.0.1'}:${cfg.port}/json/list`, { signal: AbortSignal.timeout(5000) })).json();
   } catch { return []; } // 抖音浏览器没开
   const out = [];
   for (const t of list.filter((x) => x.type === 'page' && /douyin\.com/.test(String(x.url)))) {
@@ -136,10 +143,21 @@ function powershell(ps) {
   });
 }
 
-/** 专用抖音 Edge 一共占多少内存（GB，私有提交）。读不到返回 0。 */
+// 最近一次读内存的原样结果（2026-10-31 老大：「超过 2 个 G 了但是没重启」——读不到时一律当 0，看起来就像「没到线」，日志里一个字都没有）
+let lastMemProbe = { at: 0, out: '', error: '' };
+export const lastEdgeMemoryProbe = () => ({ ...lastMemProbe });
+
+/** 专用抖音 Edge 一共占多少内存（GB，私有提交）。读不到返回 0（原因记在 lastEdgeMemoryProbe）。 */
 export async function edgeMemoryGB() {
-  const out = await powershell(`$s=0; ${DOUYIN_EDGE} | % { $p=Get-Process -Id $_.ProcessId -EA SilentlyContinue; if($p){ $s+=$p.PrivateMemorySize64 } }; [math]::Round($s/1GB,2)`);
-  return Number(out) || 0;
+  const ps = `$s=0; ${DOUYIN_EDGE} | % { $p=Get-Process -Id $_.ProcessId -EA SilentlyContinue; if($p){ $s+=$p.PrivateMemorySize64 } }; [math]::Round($s/1GB,2)`;
+  const r = await new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 30000 }, (error, stdout, stderr) => resolve({ error, out: String(stdout ?? '').trim(), err: String(stderr ?? '').trim() }));
+  });
+  // 最后一行才是数（前面万一夹了警告）；小数点是逗号的区域设置也认
+  const last = r.out.split(/\r?\n/).pop() || '';
+  const gb = Number(last.replace(',', '.'));
+  lastMemProbe = { at: Date.now(), out: r.out.slice(0, 200), error: r.error ? `${r.error.code ?? ''} ${r.error.killed ? '超时被杀' : ''} ${r.err.slice(0, 200)}`.trim() : (Number.isFinite(gb) ? '' : `读出来的不是数：${last.slice(0, 60)}`) };
+  return Number.isFinite(gb) ? gb : 0;
 }
 
 /**
@@ -155,11 +173,35 @@ export async function killDouyinEdge(beforeMs = Date.now()) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function cdpAlive(port) {
-  try { return (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; }
+  try { return (await fetch(`http://${await cdpHost(port) || '127.0.0.1'}:${port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; }
+}
+
+// 2026-11-05 老大同意（dywatch）：插件的 /chat/stop 会把 state/chat-autostart.json 写成 wanted:false，
+// 11-04 19:37 重开后 /chat/start 连着失败，开关就一直停在「关」，DSH 重启也不再自启私信、重启脚本干等 4 分钟。
+// 重开前记下原来的值，重开结束（成不成、出不出错）都写回去。插件没有「不改 wanted 的停法」，所以只能事后写回。
+export function readChatWanted(file) {
+  try { const w = JSON.parse(fs.readFileSync(file, 'utf8')).wanted; return typeof w === 'boolean' ? w : null; } catch { return null; }
+}
+export function restoreChatWanted(file, wanted, log = () => {}) {
+  if (typeof wanted !== 'boolean' || readChatWanted(file) === wanted) return false;
+  try {
+    fs.writeFileSync(file, JSON.stringify({ wanted, updatedAt: new Date().toISOString() }));
+    log(`[douyin-watchdog] 私信自启开关被停私信改成了 ${!wanted}，写回 ${wanted}`);
+    return true;
+  } catch (error) { log(`[douyin-watchdog] 写回私信自启开关没成：${error?.message ?? error}`); return false; }
 }
 
 /** 重开专用 Edge 并接上原来的事。返回做没做。 */
-export async function recycleEdge({ cfg = DEFAULT_DOUYIN_WATCHDOG, log = () => {}, fetchImpl = fetch, kill = killDouyinEdge } = {}) {
+export async function recycleEdge(opts = {}) {
+  const file = opts.cfg?.chatAutostartFile ?? DEFAULT_DOUYIN_WATCHDOG.chatAutostartFile;
+  const before = readChatWanted(file);
+  try { return await recycleEdgeInner({ ...opts, chatWanted: before === true }); } finally { restoreChatWanted(file, before, opts.log); }
+}
+
+// 2026-11-05 晚老大：「私信窗口一直挂着，看门程序回收 Edge 后也要把聊天页恢复」。
+// 重开前私信没在跑、但开关是想开（比如刚好卡住了），重开后也开私信，私信页跟着挂回来；
+// 私信开关是关的、她也没在刷，就不再 /browser/open（那会开出刷视频页，醒来不自动开刷）。
+async function recycleEdgeInner({ cfg = DEFAULT_DOUYIN_WATCHDOG, log = () => {}, fetchImpl = fetch, kill = killDouyinEdge, chatWanted = false } = {}) {
   const base = cfg.settingsUrl.replace(/\/state$/, '');
   const state = async () => (await fetchImpl(`${base}/state`, { signal: AbortSignal.timeout(10000) })).json();
   const s0 = await state();
@@ -180,7 +222,7 @@ export async function recycleEdge({ cfg = DEFAULT_DOUYIN_WATCHDOG, log = () => {
   // 让 Edge 自己正常关（插件的 browser-host 跟着退出），下次用到时插件会重新拉起
   const closingAt = Date.now();
   try {
-    const ver = await (await fetchImpl(`http://127.0.0.1:${cfg.port}/json/version`)).json();
+    const ver = await (await fetchImpl(`http://${await cdpHost(cfg.port) || '127.0.0.1'}:${cfg.port}/json/version`)).json();
     const s = cdpSession(ver.webSocketDebuggerUrl);
     await s.opened;
     await s.call('Browser.close').catch(() => {}); // 关的同时连接就断了，不等回话
@@ -192,19 +234,57 @@ export async function recycleEdge({ cfg = DEFAULT_DOUYIN_WATCHDOG, log = () => {
   for (let i = 0; i < 2 && left > 0; i++) { await sleep(2000); left = await kill(closingAt); }
   if (left !== 0) log(`[douyin-watchdog] 专用 Edge 还剩 ${left < 0 ? '不知道几' : left} 个进程没关掉`);
   await sleep(3000);
-  let chatBack = !chatOn;
-  if (chatOn) {
+  const chatAfter = chatOn || chatWanted;
+  let chatBack = !chatAfter;
+  if (chatAfter) {
     // 刚拉起来页面还没加载完时插件会报「联系人身份对不上」，隔一会儿再试
     for (let i = 0; i < 4 && !chatBack; i++) {
       await post('/chat/start');
       await sleep(15000);
       chatBack = Boolean((await state()).chat?.running);
     }
-  } else await post('/browser/open');
+  }
   if (wasWatching) { await sleep(5000); await post('/watch/start'); }
-  log(`[douyin-watchdog] 抖音窗口整个重开了一遍${chatOn ? `，私信${chatBack ? '接上了' : '没接上（要人看一下）'}` : ''}${wasWatching ? '，自主刷视频重新开了一轮' : ''}`);
+  log(`[douyin-watchdog] 抖音窗口整个重开了一遍${chatAfter ? `，私信${chatBack ? '接上了' : '没接上（要人看一下）'}` : ''}${wasWatching ? '，自主刷视频重新开了一轮' : ''}`);
   return true;
 }
+
+/**
+ * 2026-10-31 老大：「睡着的时候抖音就不启动吧，睡着了自动关闭抖音的 Edge 进程，醒了再自己开」。
+ * 只关 Edge，不停私信服务：私信服务一停再开会把已有消息当基线跳过，睡着时来的私信就再也不回了；
+ * 不停的话它在她睡着时本来就不碰浏览器（sleep-offline 补丁），未读记号也都在，醒来照常发现、照常转交。
+ * 返回还剩几个进程（0 = 关干净了）。
+ */
+export async function closeDouyinEdge({ cfg = DEFAULT_DOUYIN_WATCHDOG, kill = killDouyinEdge, alive = cdpAlive, wait = sleep } = {}) {
+  const closingAt = Date.now();
+  try {
+    const ver = await (await fetch(`http://${await cdpHost(cfg.port) || '127.0.0.1'}:${cfg.port}/json/version`, { signal: AbortSignal.timeout(3000) })).json();
+    const s = cdpSession(ver.webSocketDebuggerUrl);
+    await s.opened;
+    await s.call('Browser.close').catch(() => {});
+    s.close();
+  } catch { /* 已经关了 */ }
+  for (let i = 0; i < 15 && await alive(cfg.port); i++) await wait(1000);
+  let left = await kill(closingAt);
+  for (let i = 0; i < 2 && left > 0; i++) { await wait(2000); left = await kill(closingAt); }
+  return left;
+}
+
+/** 醒了把专用 Edge 打开（私信服务接着用它）。 */
+export async function openDouyinEdge({ cfg = DEFAULT_DOUYIN_WATCHDOG, fetchImpl = fetch } = {}) {
+  const base = cfg.settingsUrl.replace(/\/state$/, '');
+  const s0 = await (await fetchImpl(`${base}/state`, { signal: AbortSignal.timeout(10000) })).json();
+  const r = await fetchImpl(`${base}/browser/open`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-douyin-settings-token': s0.token }, body: '{}', signal: AbortSignal.timeout(60000) });
+  return r.ok;
+}
+
+/** 睡着 / 醒来时该不该动 Edge（纯函数，方便测试）。 */
+export function sleepEdgeStep({ asleep, watching, edgeAlive, closedForSleep }) {
+  if (asleep && !watching && edgeAlive && !closedForSleep) return 'close';
+  if (!asleep && closedForSleep) return 'open';
+  return '';
+}
+export { cdpAlive };
 
 /**
  * 到线就重开。overSince：第一次看到到线的时间（跨轮记着，由调用方保存）；她在忙 / 私信在回最多等 maxBusyDeferMin 分钟。
@@ -233,18 +313,27 @@ export async function maybeRecycleEdge({ cfg = DEFAULT_DOUYIN_WATCHDOG, isBusy =
 export function startDouyinPageWatchdog({ cfg: userCfg = {}, isBusy, log }) {
   const cfg = { ...DEFAULT_DOUYIN_WATCHDOG, ...userCfg };
   if (cfg.enabled === false) return () => {};
-  let running = false, overSince = 0, lastPageCheck = 0;
-  // 内存每 memEveryMin 分钟看一次（到线就重开）；页面元素照旧每 everyMin 分钟看一次
+  let running = false, overSince = 0, lastPageCheck = 0, lastStatus = 0;
+  // 内存每 memEveryMin 分钟看一次（到线就重开）；页面元素照旧每 everyMin 分钟看一次。
+  // 2026-10-31：每 30 分钟记一笔「看了一眼、多少 GB、线在哪」，读不到时把原因写出来——看门的自己也要看得见活着没有。
   const tick = async () => {
     if (running) return;
     running = true;
     try {
-      const r = await maybeRecycleEdge({ cfg, isBusy, log, overSince });
+      let memRead = 0;
+      const r = await maybeRecycleEdge({ cfg, isBusy, log, overSince, memGB: async () => { memRead = await edgeMemoryGB(); return memRead; } });
       overSince = r.overSince;
+      const probe = lastEdgeMemoryProbe();
+      if (Date.now() - lastStatus >= 30 * 60e3 && !r.recycled && !overSince) {
+        lastStatus = Date.now();
+        log(`[douyin-watchdog] 看了一眼：抖音窗口 ${memRead}GB（到 ${cfg.maxEdgeGB}GB 重开）${probe.error ? `；读内存出了问题：${probe.error}` : ''}`);
+      }
       if (!r.recycled && !overSince && Date.now() - lastPageCheck >= Math.max(5, Number(cfg.everyMin) || 30) * 60e3) {
         lastPageCheck = Date.now();
         await checkDouyinPages({ cfg, isBusy, log });
       }
+    } catch (error) {
+      log(`[douyin-watchdog] 这一轮出错了：${error?.message ?? error}`);
     } finally { running = false; }
   };
   const first = setTimeout(tick, 2 * 60e3);

@@ -74,7 +74,8 @@ export class AutonomousComments {
   }
   evidence(input) {
     if (!evidencePattern.test(input.evidenceId) || !videoIdentity(input.videoId)) throw fail('评论必须引用已实际观察的同一抖音作品。', 400);
-    const observation = this.personaMemory.snapshot().recentObservations?.find(item => item.id === input.evidenceId);
+    // 本机补丁（2026-10-31）：草稿是隔一阵才发的，在全部观察里找（10-30、10-31 两条确认过的都因只查最近 20 条没发成）
+    const observation = this.personaMemory.findObservation?.(input.evidenceId) ?? this.personaMemory.snapshot().recentObservations?.find(item => item.id === input.evidenceId);
     if (!observation || observation.videoId !== input.videoId || observation.url !== `https://www.douyin.com/video/${input.videoId}` || !observation.sources?.includes(this.source) || observation.privacy !== 'internal-reference' || observation.visibility !== 'account-visible-unverified') throw fail('没有找到当前入口对同一作品的真实观察，未评论。');
     return observation;
   }
@@ -122,10 +123,10 @@ export class AutonomousComments {
       if (!post) { let commenter = await (this.getCommenter ? this.getCommenter() : this.controller?.getCommenter?.()); if (!commenter) { const { CommentBrowser } = await import('./comment-browser.mjs'); this.ownedCommenter ??= new CommentBrowser({ source: this.source, videoLimits: this.videoLimits, stateDir: this.stateDir }); commenter = this.ownedCommenter; } if (typeof commenter.post !== 'function') throw fail('当前评论适配尚未提供可核对的发布接口。'); post = commenter.post.bind(commenter); }
       const result = await post({ expectedVideoId: input.videoId, text: input.text }, { signal: combined, authorize, autonomousRunId: watchRunId });
       const confirmed = clicking && result?.confirmed === true && result.videoId === input.videoId && identifier(result.commentId), uncertain = !confirmed && (clicking || result?.deliveryUncertain === true || result?.confirmed === true);
-      this.update(operationId, { status: confirmed ? 'confirmed' : uncertain ? 'uncertain' : 'not-sent', completedAt: new Date(this.now()).toISOString(), ...(identifier(result?.operationId) ? { browserOperationId: result.operationId } : {}), ...(confirmed ? { commentId: result.commentId } : {}) });
+      this.update(operationId, { status: confirmed ? 'confirmed' : uncertain ? 'uncertain' : 'not-sent', completedAt: new Date(this.now()).toISOString(), ...(identifier(result?.operationId) ? { browserOperationId: result.operationId } : {}), ...(confirmed ? { commentId: result.commentId } : {}), ...(!confirmed && typeof result?.reason === 'string' ? { reason: result.reason.slice(0, 200) } : {}) }); // 本机补丁 2026-10-30：没发出也记原因（之前 11 次 not-sent 都不知道为什么）
       return { confirmed, deliveryUncertain: uncertain, operationId, videoId: input.videoId, ...(confirmed ? { commentId: result.commentId } : { reason: uncertain ? '评论发布结果未确认，已暂停后续评论，请在抖音核对。' : result?.reason || '没有发布可核对的新评论，未改用其他发送方式。', ...(result?.needsUserAction ? { needsUserAction: true } : {}) }) };
     } catch (error) {
-      if (reserved) try { this.update(operationId, { status: clicking ? 'uncertain' : 'not-sent', completedAt: new Date(this.now()).toISOString() }); } catch { /* 保留原预留记录，不能证明未发出时不重试。 */ }
+      if (reserved) try { this.update(operationId, { status: clicking ? 'uncertain' : 'not-sent', completedAt: new Date(this.now()).toISOString(), reason: String(error?.message ?? error).slice(0, 200) }); } catch { /* 保留原预留记录，不能证明未发出时不重试。 */ }
       if (clicking) return { confirmed: false, deliveryUncertain: true, operationId, videoId: input.videoId, reason: '发布期间中断，原评论结果需人工核对，未再次发送。' }; throw error;
     } finally { finished = true; try { releaseDispatch?.(); const owner = read(this.files.send, null); if (owner?.pid === process.pid && owner.token === token) fs.unlinkSync(this.files.send); } finally { this.active = null; completion.resolve(); } }
   }

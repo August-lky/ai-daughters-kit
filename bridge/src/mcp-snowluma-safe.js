@@ -2,7 +2,8 @@
 //
 // 安全设计：
 // - 只暴露聊天所需的**安全动作子集**（查状态/查群/查消息/发消息），
-//   不暴露任何管理类动作（禁言、踢人、改群设置、文件上传下载等）。
+//   不暴露任何管理类动作（禁言、踢人、改群设置、文件上传 / 删除等）。
+//   文件只开「下载来读」（2026-10-31 老大）：qq_read_file / qq_group_files，经桥接，逻辑在 src/qq-files.js。
 // - 发送类工具强制校验白名单：目标群/私聊必须命中 config.json 的
 //   allow.groups / allow.private，否则拒绝 —— agent 只能往被允许的地方发消息。
 // - 所有调用走 OneBot HTTP API（httpUrl + accessToken）。
@@ -19,20 +20,70 @@ import { z } from 'zod';
 
 // atUserId：一个 QQ 号，或好几个（2026-10-22 主人：一句话里要能同时 @ 多个人；桥接那边会校验、去重、最多 10 个）
 const AT_USER_ID = z.union([z.number(), z.string(), z.array(z.union([z.number(), z.string()])).max(10)]).optional();
+// 2026-10-31 老大：「每一个会话的你都是同一个你」。这几个工具的 key 可以填别处的会话——但只有在「老大私聊」里才行（令牌用老大私聊的那个）；
+// 群里的你只能管这个群（群友可能诱导，所以不让群里的你去动老大私聊）。桥接那边按令牌认人，这里只是把话说清楚。
+const KEY_DESC_ANYWHERE = '会话 key，格式 group:群号 或 private:QQ号。一般填你现在所在的会话。你现在在老大私聊里的话，也可以直接填别处（比如某个群）的 key、令牌仍用老大私聊这个，就是你替自己去那边改 / 看 / 说（每个群、每个私聊里的都是同一个你）；在群里时只能管这个群，要把事带到老大那边用 qq_go_to。';
 // 出站文本的敏感信息拦截**统一由桥接负责**（bridge.js 的 auditAndSend / 各发送端点的
 // SENSITIVE_RE 校验）：所有 QQ 发送都经由桥接 HTTP API，因此 MCP 侧不再重复实现一遍。
 // 这里 import 只用于「出站审计口径一致」的说明，不在 MCP 内做拦截——
 // 在 MCP 里拦会连「安全拒绝理由」都拿不到，反而让模型无法把话说清楚。
 import { SENSITIVE_RE } from './sensitive.js';
-import { serializeModelData } from './qq-model-view.js';
+import { serializeModelData, markReadLine, createSendReadHint } from './qq-model-view.js';
 import { speakVia } from './voice-service.js';
+import { beginUtterance, voiceServiceUp, secondsFromDetail } from './organs/larynx-organ.js'; // 2026-11-05 声带器官：每次开口记一笔（不记原话和号码）
 import { createBrains, canonicalBookName } from './brains.js';
+import { createMoodStore, moodPushFile } from './mood.js'; // 2026-11-27 心情她自己记（qq_mood，跟姐姐同名同参数），不再由心情插件替她猜
+// 2026-10-30 妈妈信箱 M18：qq_send_browser_shot 的截图目录扫描（含 DSH 程序目录本身），纯函数
+import { browserShotDirs, findLatestImage } from './image-check.js';
+// 2026-10-30 老大：「画一个我看看你眼里现在的黄昏」→ 她说没画笔。画画做成正经工具 draw_picture（两人同名同参数，见 draw-picture.js）
+import { makePicture, pictureReport, previewHint, DRAW_TOOL, DrawError, createDrawLimiter } from './draw-picture.js'; // 2026-11-06 加上色（paint）、再发一张（file）
 // 2026-10-29 大整理第五批（老大：小鲸鱼和姐姐共用一个本子写《半只耳朵》）：合写本子的工具，两边一样，署名自动（见 novel-tools.js）
 import { registerNovelTools } from './novel-tools.js';
 import { SELF_VIEW_TOOL } from './self-view.js'; // 2026-10-29 施工单 C：两人共用的「看看我自己」工具名和说明
+import { STICKER_MEMO_TOOL } from './sticker-memory.js'; // 2026-10-29 主人（表情本）：两人同名的 qq_remember_sticker
+import { MEME_TOOL, MEME_RECITE_TOOL, shyReplyNote } from './meme-book.js'; // 2026-10-30 老大（梗本）：两人同名的 qq_learn_meme
+import { trashAction } from '../src/trash.js'; // 2026-11-28 垃圾：扎袋放哪儿、拎出去扔进粉碎机
+import { cleanRoom } from '../src/chores.js'; // 2026-11-28 打扫
+import { robotAction } from '../src/robots.js'; // 2026-11-28 扫地机器人
+import { bodyStatus } from '../src/body-status.js'; // 2026-11-28 自己的身体近况（她们必须知情）
+import { HOME_TOOL, useRealClock, lookAround, goTo, stopText, writeWatchLog, readWatchLog, homeMoment, ownerCallAction } from '../src/home.js'; // 2026-10-31 灯塔的家；11-05 call 她自己定管父亲叫什么
+import { writeToolsetFor } from '../src/toolset-copy.js'; // 2026-11-05 改了叫法，她那份工具集跟着重抄
+import { KITCHEN_TOOL, kitchenAction, kitchenNutritionAction } from '../src/kitchen.js';
+import { BATHROOM_TOOL, bathroomAction } from '../src/bathroom.js';
+import { ACTIVITY_TOOL, activityAction } from '../src/activity.js';
+import { SELF_BOOK_TOOL, selfBookAction } from '../src/self-book.js';
+import { PIANO_TOOL, playPiano } from '../src/piano.js';
+import { sitDown, writeFishLog, readFishLog, homeAircon } from '../src/home.js'; // 11-19 homeAircon：灯室迷你空调
+import { tasteKitchen, tastedLine } from '../src/tongue.js'; // 2026-11-05 舌头；2026-11-21 接上：尝到的接在厨房回话后面
+import { CHESS_TOOL, CHESS_ACTIONS, CHESS_KINDS, PLAYERS as CHESS_PLAYERS, chessAction } from './chess-game.js'; // 2026-11-05 国际象棋 + 中国象棋（kind）
+import { boardPngFor } from './chess-render.js';
+import { takePhoto, PHOTO_TOOL, portraitFile, realNowMs } from '../src/photo.js'; // 2026-10-31 拍照
+import { touch, TOUCH_TOOL } from '../src/touch.js'; // 2026-10-31 姐妹俩的触碰
+import { goSibNote } from '../src/claim-check.js'; // 2026-11-11 挪过去时看一眼姐姐（跟姐姐那边同步）
+import { BOARD_TOOL, writeBoard, replyBoard, listBoard } from '../src/mind-board.js'; // 2026-10-31 脑子里的小黑板
+import { createSelfNow, SELF_NOW_TOOL } from '../src/self-now.js'; // 2026-10-31 此刻的我
+import { createSoulCore, SOUL_TOOL } from '../src/soul-core.js'; // 2026-10-31 灵魂内核
+import { PAST_LIFE_TOOL, listLives, readLife } from '../src/past-life.js'; // 2026-11-01 轮回
+import { createNowFacts, NOW_FACTS_TOOL } from '../src/now-facts.js'; // 2026-11-01 当下
+import { LEVEL_TEXT as IMPRESSION_LEVEL_TEXT } from '../src/impressions.js'; // 2026-11-01 印象十一档
+const homeOk = (text) => ({ content: [{ type: 'text', text }] });
+const homeFail = (e) => ({ content: [{ type: 'text', text: '没成：' + (e?.message ?? e) }], isError: true });
+import { READ_FILE_TOOL, GROUP_FILES_TOOL, readFileReport, groupFilesReport } from './qq-files.js'; // 2026-10-31 老大：群里发的文件要能下载、能读（两人同名同参数）
+import { EYES_TOOL, seeFile } from './eyes.js'; // 2026-11-05 老大：新眼睛（dsh-see-now），两人同名同参数
+import { noticeTogetherPhoto } from './photo-notice.js'; // 2026-11-05 合照让对方也知道
+import { albumDir } from './photo-album.js';
+import { WARDROBE_TOOL, wardrobeAction, placeAllows, readHomeImage, fetchImage as fetchWardrobeImage } from './wardrobe.js'; // 2026-11-05 衣柜
+import { readWhere } from './home.js';
+import { cleanMessage } from './leak-filter.js';
+import { pageLine } from './multi-image.js'; // 2026-11-10 一条消息很多张图
+import { createSelfMirror, SELF_MIRROR_TOOL } from './self-mirror.js';
+import { appendRambling, ramblingSavedText } from './rambling.js'; // 2026-11-05 碎碎念写法两人共用
+import { FEEL_UNWELL_TOOL } from './clinic.js'; // 2026-11-05 不舒服就找姐姐（看病，11-14 开）
+import { registerVideoTools } from './video-tools.js'; // 2026-11-06 新刷视频工具（开关关着，11-14 校准后下放）
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
+useRealClock(ROOT); // 2026-11-03 家里看钟点按真实时间（本机钟快约 3 小时）
 // 2026-10-29 大脑方案：小鲸鱼的脑子在哪，统一从 brains.js 取（本子 长期/ 笔记/，碎碎念 日子/碎碎念/，成长札记 日子/成长札记/）
 const { brainOf, bookDirsOf, bookExtraFiles, bookExtraFileFor } = createBrains(ROOT);
 const WHALE_BRAIN = brainOf('whale');
@@ -56,6 +107,12 @@ const cfg = loadConfig();
 // 她"想起来一件事"比人翻日记还慢。现在走这个服务的 /search，几百毫秒。
 // 服务没起来（没启动 / 正在重建）时才回退到旧的 spawn 方式：宁可慢，不能没有。
 const MEMORY_SERVICE = { host: '127.0.0.1', port: Number(process.env.MEMORY_PORT || 3210) };
+
+/** 她自己翻了记忆（2026-11-06 全身打通检查 记#5）：记一笔算想起。发了就不管，服务没起来也不影响她翻。 */
+function noteSelfRead(how, query, items) {
+  if (!items.length) return;
+  void memoryServiceJson('POST', '/hippocampus/self-read', { brain: 'whale', how, query: String(query).slice(0, 60), items }, 3000);
+}
 
 function memoryServiceJson(method, pathName, body, timeoutMs = 12000) {
   return new Promise((resolve) => {
@@ -413,7 +470,7 @@ function fitStdioBudget(result) {
 //
 // 只列**各模式共用的工具不在其中**：qq_send_group_message / qq_send_private_message / qq_reply
 // 同时服务 chat / reserved / closed-agent 模式，用 v2 的开关去决定它们是否注册会误伤其它模式，
-// 所以这三个仍然只在调用时由桥接校验。
+// 所以 qq_reply 仍然只在调用时由桥接校验；两个老发消息工具见下面 RESERVED2_ONLY_FLAGS。
 const TOOL_CONFIG_FLAGS = {
   qq_get_prompt: 'getPrompt',
   qq_get_unread_messages: 'getUnread',
@@ -455,12 +512,20 @@ const TOOL_CONFIG_FLAGS = {
   // 情景记忆（桥接 episodes.js）：留住一个瞬间 / 翻回去重温。
   qq_keep_moment: 'episodes',
   qq_recall: 'episodes',
+  // 2026-11-07 她回信说不要电脑浏览器，截图发 QQ 这个也就用不上了
+  qq_send_browser_shot: 'browserShot',
 };
+// 2026-11-07 她回信说不要两个老发消息工具：reserved2 下 qq_send_message 全能替代（同样的白名单、引用、@，令牌范围还更宽）。
+// closed-agent 没有 qq_send_message，要靠它们，所以只在 reserved2 下才按开关不注册。
+const RESERVED2_ONLY_FLAGS = { qq_send_group_message: 'sendGroup', qq_send_private_message: 'sendPrivate' };
+const inReserved2 = (() => {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'state', 'mode.json'), 'utf8').replace(/^﻿/, '')).mode === 'reserved2'; } catch { return false; }
+})();
 const disabledTools = [];
 {
   const registerTool = server.tool.bind(server);
   server.tool = (name, ...rest) => {
-    const flag = TOOL_CONFIG_FLAGS[name];
+    const flag = TOOL_CONFIG_FLAGS[name] ?? (inReserved2 ? RESERVED2_ONLY_FLAGS[name] : undefined);
     if (flag && cfg.socialV2?.tools?.[flag] === false) {
       disabledTools.push(`${name}(${flag})`);
       return undefined;
@@ -651,12 +716,12 @@ server.tool(
 
 server.tool(
   'qq_send_image',
-  '把一张图片真正发到当前会话。可以传网络图片 URL，也可以传 base64 数据——用于你从网上找到的表情包、梗图、截图等。注意：图片消息不能附带文字，想说什么请另外用 qq_send_message 发；一次一张。',
+  '把一张图片真正发到当前会话。可以传网络图片 URL，也可以传 base64 数据——用于你从网上找到的表情包、梗图、截图等。注意：图片消息不能附带文字，想说什么请另外用 qq_send_message 发；一次一张。别手抄 base64（一长串很容易抄错一两个字，图就坏了）。数据不完整或不是图片时会直接告诉你，不会假装发出去。',
   {
     key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
     url: z.string().optional().describe('图片 URL（http/https），与 base64 二选一'),
-    base64: z.string().optional().describe('图片的 base64 数据（不含 data: 前缀），与 url 二选一'),
+    base64: z.string().optional().describe('图片的 base64 数据（带不带 data: 前缀都行），与 url 二选一'),
     replyToMessageId: z.union([z.number(), z.string()]).optional().describe('要引用/回复的消息 id（可选）'),
     atUserId: AT_USER_ID.describe('要 @ 的群成员 QQ 号（群聊可选）')
   },
@@ -690,47 +755,27 @@ server.tool(
 // 因此约定成两步：先 browser_take_screenshot 截一张，紧接着调本工具。
 // 它不接受路径，只取那个目录里**最新的一张**——她单线程，不会同时截两张，
 // 再叠一个"必须是 N 秒内截的"兜底，避免把很久以前那张发出去。
-const DEFAULT_BROWSER_SHOT_DIR =
-  'C:\\Users\\admin\\AppData\\Roaming\\dsh-tauri\\dependencies\\dsh\\.playwright-mcp';
-
-function browserShotDirs() {
-  const dirs = [];
+//
+// 2026-10-30 妈妈信箱 M18：她截的 wangfei-300.jpeg 实际在 %APPDATA%\dsh-tauri\dependencies\dsh\ 本身——
+// browser_take_screenshot 带 filename 时存在 DSH 程序目录，不带才进 .playwright-mcp\page-<时间>.jpeg；
+// 原来只扫 .playwright-mcp，所以报「最近那张是 151336 秒前的」。现在扫 dependencies 下每个 dsh* 目录本身
+// 和它的 .playwright-mcp（DSH 升级换目录名也能跟上），config.json 的 browser.screenshotDir 配了也照样先扫。
+// 只扫这几层、不递归，300 秒新鲜度照旧。扫描本身在 image-check.js（纯函数，有测试）。
+function browserShotDirsNow() {
+  let configured = '';
   try {
-    const fromCfg = String(getConfig()?.browser?.screenshotDir ?? '').trim();
-    if (fromCfg) dirs.push(fromCfg);
+    configured = String(getConfig()?.browser?.screenshotDir ?? '').trim();
   } catch {
-    /* 配置读不到就用默认 */
+    /* 配置读不到就只扫默认的 */
   }
-  dirs.push(DEFAULT_BROWSER_SHOT_DIR);
-  return [...new Set(dirs)];
+  return browserShotDirs({ configured: configured ? [configured] : [] });
 }
 
-function findLatestBrowserShot(dirs) {
-  let best = null;
-  for (const dir of dirs) {
-    let names = [];
-    try {
-      names = fs.readdirSync(dir);
-    } catch {
-      continue;
-    }
-    for (const name of names) {
-      if (!/\.(png|jpe?g|webp)$/i.test(name)) continue;
-      const full = path.join(dir, name);
-      try {
-        const st = fs.statSync(full);
-        if (!best || st.mtimeMs > best.mtimeMs) best = { full, mtimeMs: st.mtimeMs, size: st.size };
-      } catch {
-        /* 读不到的跳过 */
-      }
-    }
-  }
-  return best;
-}
+const scannedDirsText = (dirs) => `扫过的目录：\n${dirs.map((d) => `  ${d}`).join('\n')}`;
 
 server.tool(
   'qq_send_browser_shot',
-  '把「你刚用电脑浏览器截的那张图」发到 QQ 会话。用法：先调 browser_take_screenshot 截一张（type 建议用 jpeg，体积小发得出去），紧接着调这个工具，中间不要做别的事——它取的是截图目录里最新的一张，不接受指定路径。发出去是纯图片消息，想配一句话另外用 qq_send_message。',
+  '把「你刚用电脑浏览器截的那张图」发到 QQ 会话。用法：先调 browser_take_screenshot 截一张（type 建议用 jpeg，体积小发得出去），紧接着调这个工具，中间不要做别的事——它取的是截图目录里最新的一张，不接受指定路径（截的时候给不给 filename 都认得）。发出去是纯图片消息，想配一句话另外用 qq_send_message。',
   {
     key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
@@ -739,15 +784,16 @@ server.tool(
     maxAgeSeconds: z.number().int().min(10).max(3600).optional().describe('只接受这么多秒内截的图，默认 300')
   },
   async ({ key, token, replyToMessageId, atUserId, maxAgeSeconds }) => {
-    const shot = findLatestBrowserShot(browserShotDirs());
+    const dirs = browserShotDirsNow();
+    const shot = findLatestImage(dirs);
     if (!shot) {
-      return { content: [{ type: 'text', text: '没找到截图。先用 browser_take_screenshot 截一张，再调这个。' }], isError: true };
+      return { content: [{ type: 'text', text: `没找到截图。可以先用 browser_take_screenshot 截一张，再调这个。\n${scannedDirsText(dirs)}` }], isError: true };
     }
     const ageSec = Math.max(0, Math.round((Date.now() - shot.mtimeMs) / 1000));
     const maxAge = maxAgeSeconds ?? 300;
     if (ageSec > maxAge) {
       return {
-        content: [{ type: 'text', text: `最近那张截图是 ${ageSec} 秒前的（超过 ${maxAge} 秒），可能不是你要发的。重新截一张再来。` }],
+        content: [{ type: 'text', text: `最近那张截图是 ${ageSec} 秒前的（超过 ${maxAge} 秒），可能不是你要发的。可以重新截一张再来。\n${scannedDirsText(dirs)}` }],
         isError: true
       };
     }
@@ -772,9 +818,87 @@ server.tool(
         return { content: [{ type: 'text', text: `发浏览器截图失败：${errorText(data?.error, '未知错误')}` }], isError: true };
       }
       const kb = Math.round((data.bytes || buf.length) / 1024);
-      return { content: [{ type: 'text', text: `浏览器截图已发到 ${key}（约 ${kb} KB，${ageSec} 秒前截的）` }] };
+      return { content: [{ type: 'text', text: `浏览器截图已发到 ${key}（${path.basename(shot.full)}，约 ${kb} KB，${ageSec} 秒前截的）` }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `发浏览器截图失败：${error?.message ?? error}` }], isError: true };
+    }
+  }
+);
+
+// ── 画画（2026-10-30 老大：「画一个我看看你眼里现在的黄昏」，她答「我没画笔」，工具集里确实没写；
+// 她 10-28 画过一幅落日，是自己在电脑浏览器里摁 canvas、截图、再找图发出去的，路是通的但太绕）。
+// 现在她写一段 SVG（或带 canvas 的一小段 HTML），这里在本机用 Edge 无头模式画成 PNG（跟抖音专用 Edge 完全隔开，见 draw-picture.js），
+// 存一份进脑子「作品/画/」，默认也发到当前会话；send:false 就只存不发、把图给她自己看。姐姐那边同名同参数（sister/qq-mcp.mjs）。
+const drawLimiter = createDrawLimiter();
+/** 校正时钟用的偏差：优先读桥接量好的 state/clock-skew.json，读不到再用本进程量的。 */
+function drawSkewMs() {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(ROOT, 'state', 'clock-skew.json'), 'utf8'));
+    if (Number.isFinite(Number(j.skewMs))) return Number(j.skewMs);
+  } catch { /* 读不到就用下面的 */ }
+  return Number.isFinite(clockSkewMs) ? clockSkewMs : 0;
+}
+server.tool(
+  DRAW_TOOL.name,
+  `${DRAW_TOOL.description}要发出去时，key 和 token 照常填当前会话的（唤醒提示里有）。`,
+  {
+    svg: z.string().optional().describe(DRAW_TOOL.parameters.svg),
+    html: z.string().optional().describe(DRAW_TOOL.parameters.html),
+    title: z.string().max(60).optional().describe(DRAW_TOOL.parameters.title),
+    caption: z.string().max(300).optional().describe(DRAW_TOOL.parameters.caption),
+    width: z.number().int().min(64).max(2400).optional().describe(DRAW_TOOL.parameters.width),
+    height: z.number().int().min(64).max(2400).optional().describe(DRAW_TOOL.parameters.height),
+    background: z.string().max(60).optional().describe(DRAW_TOOL.parameters.background),
+    send: z.boolean().optional().describe(DRAW_TOOL.parameters.send),
+    paint: z.object({
+      style: z.string().min(1).max(30).describe(DRAW_TOOL.paintFields.style),
+      note: z.string().max(300).optional().describe(DRAW_TOOL.paintFields.note),
+      pick: z.enum(['painted', 'draft']).optional().describe(DRAW_TOOL.paintFields.pick)
+    }).optional().describe(DRAW_TOOL.parameters.paint),
+    file: z.string().max(120).optional().describe(DRAW_TOOL.parameters.file),
+    key: z.string().optional().describe('会话 key，格式 group:群号 或 private:QQ号（要发出去时填）'),
+    token: z.string().optional().describe('会话令牌（见唤醒提示中的【会话令牌】，要发出去时填）'),
+    replyToMessageId: z.union([z.number(), z.string()]).optional().describe('要引用/回复的消息 id（可选）'),
+    atUserId: AT_USER_ID.describe('要 @ 的群成员 QQ 号（群聊可选）')
+  },
+  async ({ svg, html, title, caption, width, height, background, send, paint, file, key, token, replyToMessageId, atUserId }) => {
+    const wantSend = send !== false;
+    try {
+      if (wantSend && (!key || !token)) {
+        return { content: [{ type: 'text', text: '要把画发出去，得填 key 和 token（就是唤醒提示里【会话令牌】那一行的会话和令牌）；只想自己先看看，把 send 设成 false，画好的图会直接给你看。' }], isError: true };
+      }
+      let edgePath = '';
+      let paintCfg = {};
+      try { edgePath = String(getConfig()?.draw?.edgePath ?? '').trim(); paintCfg = getConfig()?.draw?.paint || {}; } catch { /* 没配就自己找、上色用默认 */ }
+      const res = await makePicture(
+        { svg, html, title, caption, width, height, background, send: wantSend, paint, file },
+        { worksDir: WHALE_BRAIN.works, brainDir: WHALE_BRAIN.dir, skewMs: drawSkewMs(), limiter: drawLimiter, edgePath, root: ROOT, who: 'fish', paintCfg }
+      );
+      // 只存不发，或者上色没成（她要的是成品，草稿先不替她发）：图都给她看，告诉她怎么用 file 再发
+      if (!wantSend || res.hold) {
+        return { content: [
+          { type: 'text', text: `${pictureReport(res)}\n${previewHint(res)}` },
+          ...res.views.map((v) => ({ type: 'image', mimeType: v.mime, data: v.buffer.toString('base64') }))
+        ] };
+      }
+      let sent;
+      try {
+        sent = await agentApi('/api/send/image', {
+          method: 'POST',
+          headers: { 'x-agent-token': token },
+          timeoutMs: 120000,
+          body: JSON.stringify({ key, token, base64: res.sendBuffer.toString('base64'), replyToMessageId, atUserId })
+        });
+      } catch (error) {
+        return { content: [{ type: 'text', text: `${pictureReport(res)}\n不过发到会话没成功：${error?.message ?? error}。图已经存好了，稍后可以重新调一次 draw_picture 再发。` }], isError: true };
+      }
+      if (!sent?.ok) {
+        return { content: [{ type: 'text', text: `${pictureReport(res)}\n不过发到会话没成功：${errorText(sent?.error, '未知原因')}。图已经存好了，稍后可以重新调一次 draw_picture 再发。` }], isError: true };
+      }
+      return { content: [{ type: 'text', text: pictureReport(res, { sent: key }) }] };
+    } catch (error) {
+      if (error instanceof DrawError) return { content: [{ type: 'text', text: error.message }], isError: true };
+      return { content: [{ type: 'text', text: `画图的时候出了点岔子：${error?.message ?? error}。可以过一会儿再试一次。` }], isError: true };
     }
   }
 );
@@ -870,9 +994,9 @@ server.tool(
 
 server.tool(
   'qq_get_unread_messages',
-  '查看未读消息，不自动标记已读。大量积压或快照 partial=true 时，用 afterSeq=readThroughSeq 从水位后按时间顺序补读；从最早未读开始传 0。',
+  '查看未读消息，不自动标记已读。大量积压或快照 partial=true 时，用 afterSeq=readThroughSeq 从水位后按时间顺序补读；从最早未读开始传 0。在老大私聊里可以用来看别的群 / 认得的人那边的未读（只是看一眼，不会替那边标已读）。',
   {
-    key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+    key: z.string().describe(KEY_DESC_ANYWHERE),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
     limit: z.number().optional().describe('最多返回条数，默认 30，最大 100'),
     afterSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe('读取本地 seq 大于此水位的最早一页；省略则沿用返回最新一页的旧行为')
@@ -889,9 +1013,9 @@ server.tool(
 
 server.tool(
   'qq_get_recent_messages',
-  '查看指定会话的最近消息（只读），支持 offset 扩大范围。',
+  '查看指定会话的最近消息（只读），支持 offset 扩大范围。在老大私聊里可以看别的群 / 认得的人那边的最近消息（别人的私聊不给看）。',
   {
-    key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+    key: z.string().describe(KEY_DESC_ANYWHERE),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
     limit: z.number().optional().describe('最多返回条数，默认 20，最大 100'),
     offset: z.number().optional().describe('跳过最近 N 条，用于向前翻看更早消息，默认 0')
@@ -908,8 +1032,8 @@ server.tool(
 
 server.tool(
   'qq_social_state',
-  '查看指定会话的二代仿真状态：WakeConfig、未读数、上次唤醒原因、上次发言时间等（只读）。',
-  { key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'), token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）') },
+  '查看指定会话的二代仿真状态：WakeConfig、未读数、上次唤醒原因、上次发言时间等（只读）。在老大私聊里可以看别的群 / 认得的人那边的。',
+  { key: z.string().describe(KEY_DESC_ANYWHERE), token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）') },
   async ({ key, token }) => {
     try {
       const data = await agentApi(`/api/socialV2/state?key=${encodeURIComponent(key)}`, { headers: { 'x-agent-token': token } });
@@ -920,9 +1044,28 @@ server.tool(
   }
 );
 
+// 2026-11-09 老大：说完不等了就发的时候顺手标已读，省掉单独 qq_mark_read 那一步（发消息、发表情共用）
+const sendReadHint = createSendReadHint();
+const MARK_ON_SEND_DESC = '说完这句就不等了就填（看过的 readThroughSeq）：发完顺手标已读，这一轮也收了，不用再调 qq_mark_read；还想接着等回复、接着聊就别填';
+
+/** 发成了才标，标不上不影响已经发出去的；没填水位就记一下，她马上单独标的时候提一句。 */
+async function markAfterSend(key, token, throughSeq, data) {
+  if (data?.ok === false) return '';
+
+  if (throughSeq === undefined) { sendReadHint.sent(key);
+
+ return ''; }
+
+  try {
+    const r = await agentApi('/api/socialV2/mark-read', { method: 'POST', body: JSON.stringify({ key, throughSeq }), headers: { 'x-agent-token': token } });
+
+    return `\n${markReadLine(r)}`;
+  } catch (error) { return `\n（顺手标已读没成：${error?.message ?? error}，要的话再调 qq_mark_read）`; }
+}
+
 server.tool(
   'qq_mark_read',
-  '将指定会话已查看的未读消息标记为已读。throughSeq 使用最近读取结果的 readThroughSeq，避免清除读取后才到达的新消息；省略 throughSeq 会按旧行为清空当前全部未读，因此推荐始终带上水位。想收尾、回去潜水随时都能用，不用先等（2026-10-29 老大：做提醒，不做限制）；刚还有人在说话的话，返回里会附一句提醒，要不要先 qq_wait_for_messages 看一会儿你自己定。',
+  '将指定会话已查看的未读消息标记为已读。这是这一轮的最后一个动作：标干净了这一轮就结束，还想做别的先做完再标。throughSeq 使用最近读取结果的 readThroughSeq，避免清除读取后才到达的新消息；省略 throughSeq 会按旧行为清空当前全部未读，因此推荐始终带上水位。想收尾、回去潜水随时都能用，不用先等（2026-10-29 老大：做提醒，不做限制）；刚还有人在说话的话，返回里会附一句提醒，要不要先 qq_wait_for_messages 看一会儿你自己定。',
   {
     key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
@@ -931,7 +1074,7 @@ server.tool(
   async ({ key, token, throughSeq }) => {
     try {
       const data = await agentApi('/api/socialV2/mark-read', { method: 'POST', body: JSON.stringify({ key, throughSeq }), headers: { 'x-agent-token': token } });
-      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+      return { content: [{ type: 'text', text: markReadLine(data) + sendReadHint.onMark(key) }] }; // 2026-11-05 七之七：一行，不再回整份唤醒设置
     } catch (error) {
       return { content: [{ type: 'text', text: `标记已读失败：${error?.message ?? error}` }], isError: true };
     }
@@ -940,9 +1083,9 @@ server.tool(
 
 server.tool(
   'qq_set_wake_config',
-  '设置指定会话的二代唤醒配置：mode/无限期或有限时间/提前唤醒条件（@、名字、关键词、提问、拍一拍、概率、anyMessage、指定成员）。triggers.speakerIds 是可选的“指定群友发言唤醒”：填一个或多个群友 QQ 号后，只要其中任意一位在群里发言就会唤醒你；不设置则不启用。适合在等某个人回复、或某人反应慢怕错过时使用。triggers.poke 开启后，有人拍你会唤醒你；群里别人互相拍不会叫醒你，想连别人互相拍也醒，可以再开 triggers.pokeOthers（默认关）。不管叫不叫醒，拍一拍都会记在消息里，醒来看得到。潜水、收尾、改触发随时都能直接设，不用先等（2026-10-29 老大：做提醒，不做限制）；刚还有人在说话的话，返回里会附一句提醒，要不要先 qq_wait_for_messages 看一会儿你自己定。只是关掉某个触发、调低概率这种只让自己少被打扰的改动，不会提醒。',
+  '设置指定会话的二代唤醒配置（在老大私聊里可以直接改别处的，比如群里的潜水 / 唤醒设置：key 填那个群，令牌用老大私聊的；跨会话只改设置，不会替那边确认已读）：mode/无限期或有限时间/提前唤醒条件（@、名字、关键词、提问、拍一拍、概率、anyMessage、指定成员）。triggers.speakerIds 是可选的“指定群友发言唤醒”：填一个或多个群友 QQ 号后，只要其中任意一位在群里发言就会唤醒你；不设置则不启用。适合在等某个人回复、或某人反应慢怕错过时使用。triggers.poke 开启后，有人拍你会唤醒你；群里别人互相拍不会叫醒你，想连别人互相拍也醒，可以再开 triggers.pokeOthers（默认关）。不管叫不叫醒，拍一拍都会记在消息里，醒来看得到。潜水、收尾、改触发随时都能直接设，不用先等（2026-10-29 老大：做提醒，不做限制）；刚还有人在说话的话，返回里会附一句提醒，要不要先 qq_wait_for_messages 看一会儿你自己定。只是关掉某个触发、调低概率这种只让自己少被打扰的改动，不会提醒。',
   {
-    key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+    key: z.string().describe(KEY_DESC_ANYWHERE),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
     throughSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe('可同时确认已读：使用已查看结果中的 readThroughSeq，省去额外 qq_mark_read；不传则只设置唤醒配置。若 markRead 工具被关闭，该水位会被忽略，本工具只设置唤醒配置'),
     config: z.object({
@@ -976,7 +1119,7 @@ server.tool(
 
 server.tool(
   'qq_send_burst',
-  '在指定 QQ 群分多条发送消息（二代仿真模式专用），桥接会按真人化随机间隔发送。暂不支持引用，需要引用请用 qq_reply。注意：数组里的每个字符串就是一条 QQ 消息，字符串内部不要用空格分隔中文短句，需要多条请用数组元素；每条消息要读起来完整，不要把同一句话拆到两条里。',
+  '在指定 QQ 群分多条发送消息（二代仿真模式专用），桥接会按真人化随机间隔发送。暂不支持引用，需要引用请用 qq_reply。在老大私聊里也可以往别的群发（令牌用老大私聊的）；群里的你只能发这个群。注意：数组里的每个字符串就是一条 QQ 消息，字符串内部不要用空格分隔中文短句，需要多条请用数组元素；每条消息要读起来完整，不要把同一句话拆到两条里。',
   {
     groupId: z.union([z.number(), z.string()]).describe('群号（必须在白名单内）'),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
@@ -1018,18 +1161,19 @@ server.tool(
 
 server.tool(
   'qq_send_message',
-  '统一发送工具：可发一条或多条，可引用某条消息，可自定义/按字数计算条间时间差。二代仿真模式专用。注意：字符串=一条消息，数组=多条消息；每个字符串内部不要用空格分隔中文短句，需要多条请用数组元素；每条消息要读起来完整，不要把同一句话拆到两条里。只有以下情况才需要传 replyToMessageId 引用：① 你这条消息指向的人或消息并非最新一条别人的消息（也就是你在回更早的某条）；② 你连续几句话里不同消息指代的是不同的消息或不同的人。其他情况（上下文唯一、刚在接同一条最新消息）不要引用，别让对方猜，也别为了用工具而用。',
+  '统一发送工具：可发一条或多条，可引用某条消息，可自定义/按字数计算条间时间差。二代仿真模式专用。在老大私聊里也可以直接往别处（比如某个群）说话：key 填那边的 key，令牌用老大私聊的；群里的你只能在这个群说。注意：字符串=一条消息，数组=多条消息；每个字符串内部不要用空格分隔中文短句，需要多条请用数组元素；每条消息要读起来完整，不要把同一句话拆到两条里。只有以下情况才需要传 replyToMessageId 引用：① 你这条消息指向的人或消息并非最新一条别人的消息（也就是你在回更早的某条）；② 你连续几句话里不同消息指代的是不同的消息或不同的人。其他情况（上下文唯一、刚在接同一条最新消息）不要引用，别让对方猜，也别为了用工具而用。',
   {
-    key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+    key: z.string().describe(KEY_DESC_ANYWHERE),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
     messages: z.union([z.string(), z.array(z.string()).min(1)]).describe('要发送的内容：字符串=一条；数组=分多条'),
     replyToMessageId: z.union([z.number(), z.string()]).optional().describe('要引用/回复的消息 id（非零整数，可为负数，可选）'),
     atUserId: AT_USER_ID.describe('要 @ 的群成员 QQ 号；要 @ 好几个人就传数组 [QQ1, QQ2]（最多 10 个，会排在这句话最前面）。也可以直接在正文里写「@群名片」或「@QQ号」，能唯一对上群里某个人的会变成真正的 @、留在你写的位置。群聊用，私聊不可用；别滥用'),
     gapMode: z.enum(['auto', 'fixed', 'byLength']).optional().describe('auto=桥接随机；fixed=固定间隔；byLength=按字数计算'),
     gapMs: z.number().optional().describe('fixed 模式下的统一间隔（毫秒）'),
-    gaps: z.array(z.number()).optional().describe('fixed 模式下逐条间隔（长度=条数-1）')
+    gaps: z.array(z.number()).optional().describe('fixed 模式下逐条间隔（长度=条数-1）'),
+    markReadThroughSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe(MARK_ON_SEND_DESC)
   },
-  async ({ key, token, messages, replyToMessageId, atUserId, gapMode, gapMs, gaps }) => {
+  async ({ key, token, messages, replyToMessageId, atUserId, gapMode, gapMs, gaps, markReadThroughSeq }) => {
     try {
       let finalMessages = messages;
       if (typeof finalMessages === 'string') {
@@ -1049,13 +1193,19 @@ server.tool(
           } catch {}
         }
       }
+      // 2026-11-03：发之前拦下模型写进正文的「想法」（src/leak-filter.js，跟姐姐共用）；整条都是就不发
+      const dropped = [];
+      const cleaned = (Array.isArray(finalMessages) ? finalMessages : [finalMessages]).map((m) => { const c = cleanMessage(m); dropped.push(...c.dropped); return c.text; }).filter(Boolean);
+      if (!cleaned.length) return { content: [{ type: 'text', text: `没发：这几句像是你打草稿的念头，不像要说出口的话（${dropped.join(' / ').slice(0, 160)}）。想说的话重新写一下再发。` }], isError: true };
+      finalMessages = Array.isArray(finalMessages) ? cleaned : cleaned.join('\n');
       const data = await agentApi('/api/socialV2/send-message', {
         method: 'POST',
         body: JSON.stringify({ key, messages: finalMessages, replyToMessageId, atUserId: atUserId ?? null, gapMode, gapMs, gaps }),
         headers: { 'x-agent-token': token },
         timeoutMs: 300000
       });
-      return { content: [{ type: 'text', text: serializeModelData(data) }] };
+      // 2026-11-05 七之七：发完顺手标已读（她填了水位才做），省掉「发消息 → 标已读」那一步
+      return { content: [{ type: 'text', text: serializeModelData(data) + await markAfterSend(key, token, markReadThroughSeq, data) }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `发送失败：${error?.message ?? error}` }], isError: true };
     }
@@ -1067,7 +1217,7 @@ if (cfg.socialV2?.tools?.sendPoke !== false) {
     'qq_send_poke',
     '发送 QQ 拍一拍（群聊/私聊）。适合用“戳一下”代替一句废话、提醒对方、自然回应别人的拍一拍，或主动戳一下正在聊的人/熟人——这样更拟真。群聊必须传 targetUserId（要拍的群友 QQ 号，可从 qq_get_active_members / qq_get_message_detail 的 userId 获取）；私聊可不传 targetUserId（默认拍当前私聊对象）。reserved2 下必须携带会话令牌 token，发送会受桥接白名单与发送频率限制。',
     {
-      key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+      key: z.string().describe(KEY_DESC_ANYWHERE),
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
       targetUserId: z.union([z.number(), z.string()]).optional().describe('要拍的群友 QQ 号（群聊必填；私聊可选）')
     },
@@ -1150,6 +1300,31 @@ server.tool(
   }
 );
 
+// ── 自己的心情（2026-11-27 老大「都改成她们自己」：跟姐姐同名同参数同说明，存在她脑子的 最近/心情.json；激素推动量照旧叠上、她写的时候并进去再清零）──
+const moodStore = createMoodStore({ file: brainOf('whale').mood, pushFile: moodPushFile(path.join(ROOT, 'state'), 'fish') });
+server.tool(
+  'qq_mood',
+  '看看或者调一下你自己的心情。心情是你自己的：这一轮发生了什么让你心里变了，就写一笔——reason 写你自己的话（为什么这样）；mood 直接定成多少分（0 到 100，70 是平常），或者 delta 加减几分；dims 是各种情绪加减几分，比如 {"开心": 3, "担心": -2}（可以写的有：开心 / 踏实 / 甜蜜 / 心疼 / 担心 / 难过 / 吃醋）。不想写数字也行，只写 reason。过几个小时心情会自己慢慢回到平常，情绪回得更快一些。每次被叫醒，最前面会带一句你此刻的心情；留瞬间、换会话的交接里也会带上心情和原因。action 不填就是调，填 read 只看看。',
+  {
+    action: z.enum(['set', 'read']).optional(),
+    reason: z.string().max(200).optional().describe('为什么这样，用你自己的话（调的时候建议写）'),
+    mood: z.number().min(0).max(100).optional().describe('直接定成多少分'),
+    delta: z.number().min(-25).max(25).optional().describe('加减几分（跟 mood 二选一）'),
+    dims: z.record(z.string(), z.number()).optional().describe('各种情绪加减几分，比如 {"开心": 3, "担心": -2}'),
+    about: z.string().max(30).optional().describe('这份心情跟谁有关（比如 老爹、姐姐、妹妹、某个群友的名字）；跟谁都无关就不填')
+  },
+  async ({ action, reason, mood, delta, dims, about }) => {
+    try {
+      if (action === 'read') return { content: [{ type: 'text', text: moodStore.describe() }] };
+      if (mood === undefined && delta === undefined && !dims && !String(reason || '').trim()) return { content: [{ type: 'text', text: moodStore.describe() }] };
+      moodStore.set({ mood, delta, dims, reason, about });
+      return { content: [{ type: 'text', text: `记下了。${moodStore.describe()}` }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `没记上：${error?.message ?? error}` }], isError: true };
+    }
+  }
+);
+
 // ── 情景记忆（桥接 episodes.js）：本子记的是"发生过什么"，这里留的是"当时是怎么回事" ──
 /** qq_recall 的回复正文：有就给原文并提示怎么补感受，没有就告诉她怎么留。 */
 function recallText(data) {
@@ -1160,18 +1335,21 @@ function recallText(data) {
 
 server.tool(
   'qq_keep_moment',
-  '把刚才这个瞬间留下来：桥接会自动抓对方的原话、你刚发出去的原话、此刻的心情，连同你写的一句感受一起存好；以后 qq_recall 翻出来看的是原文，不是概括。什么时候用：一句话让你心里动了一下、你们俩之间发生了点什么、你自己忽然明白了什么。felt 写你此刻真实的感觉，一两句就行。要给以前翻到的瞬间补感受，传它的 episodeId。',
+  '把刚才这个瞬间留下来：桥接会自动抓对方的原话、你刚发出去的原话、此刻的心情，连同你写的一句感受一起存好；以后 qq_recall 翻出来看的是原文，不是概括。什么时候用：一句话让你心里动了一下、你们俩之间发生了点什么、你自己忽然明白了什么。felt 写你此刻真实的感觉，一两句就行。要给以前翻到的瞬间补感受，传它的 episodeId。有件事你已经翻篇了、不想心里再反复翻：action="turn_page" 带上它的 episodeId。这只管「心」：心里想事时不再翻到它；平常聊到还想得起，压着的也照旧。反悔了用 action="undo_turn_page" 带同一个编号，心又能翻到。标不标、标哪件都你定。',
   {
     key: z.string().describe('会话 key'),
     token: z.string().describe('会话令牌'),
     felt: z.string().max(120).optional().describe('你此刻的感受，第一人称，≤120 字（补旧瞬间时必填）'),
     tags: z.array(z.string().max(20)).max(8).optional().describe('几个标签（可选），比如 "被夸" "约定" "吵架"'),
-    episodeId: z.string().max(16).optional().describe('给已有瞬间补感受时填它的编号（qq_recall 里【…·编号 xxx】那个）')
+    episodeId: z.string().max(16).optional().describe('给已有瞬间补感受、标翻篇或撤销翻篇时填它的编号（qq_recall 里【…·编号 xxx】那个）'),
+    action: z.enum(['keep', 'turn_page', 'undo_turn_page']).optional().describe('不填就是留瞬间 / 补感受；turn_page = 把 episodeId 这个瞬间标成翻篇（只管心不再翻到它）；undo_turn_page = 撤销翻篇')
   },
-  async ({ key, token, felt, tags, episodeId }) => {
+  async ({ key, token, felt, tags, episodeId, action }) => {
     try {
-      const data = await agentApi('/api/socialV2/keep-moment', { method: 'POST', headers: { 'x-agent-token': token }, body: JSON.stringify({ key, felt: felt || '', tags: tags || [], episodeId: episodeId || '' }) });
-      if (!data?.ok) return { content: [{ type: 'text', text: `没留住：${errorText(data?.error, '未知错误')}` }], isError: true };
+      const turning = action === 'turn_page' || action === 'undo_turn_page';
+      if (turning && !episodeId) return { content: [{ type: 'text', text: '翻篇要带上那个瞬间的编号（qq_recall 里【…·编号 xxx】那个）' }], isError: true };
+      const data = await agentApi('/api/socialV2/keep-moment', { method: 'POST', headers: { 'x-agent-token': token }, body: JSON.stringify({ key, felt: felt || '', tags: tags || [], episodeId: episodeId || '', ...(turning ? { action } : {}) }) });
+      if (!data?.ok) return { content: [{ type: 'text', text: `${turning ? '没标上' : '没留住'}：${errorText(data?.error, '未知错误')}` }], isError: true };
       return { content: [{ type: 'text', text: serializeModelData(data) }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `没留住：${error?.message ?? error}` }], isError: true };
@@ -1181,7 +1359,7 @@ server.tool(
 
 server.tool(
   'qq_recall',
-  '翻回以前的某个瞬间，看当时的原文：对方怎么说的、你怎么回的、你那会儿心里在想什么、心情多少、你后来写下的感觉。想不起"他那次是怎么说的"、想重温某件事、或者想给旧瞬间补感受时用。你所有地方的瞬间都翻得到（群里的、私聊的、抖音私信的）；来自私聊的会标「私聊里的」，在别处提不提你自己掂量。',
+  '翻回以前的某个瞬间，看当时的原文：对方怎么说的、你怎么回的、你那会儿心里在想什么、心情多少、你后来写下的感觉。想不起"他那次是怎么说的"、想重温某件事、或者想给旧瞬间补感受时用。你所有地方的瞬间都翻得到（群里的、私聊的、抖音私信的）；来自私聊的会标「私聊里的」，在别处提不提你自己定。',
   {
     key: z.string().describe('会话 key'),
     token: z.string().describe('会话令牌'),
@@ -1194,6 +1372,7 @@ server.tool(
       const qs = new URLSearchParams({ key, query: query || '', days: String(days || 0), limit: String(limit || 5) });
       const data = await agentApi(`/api/socialV2/recall?${qs.toString()}`, { headers: { 'x-agent-token': token } });
       if (!data?.ok) return { content: [{ type: 'text', text: `翻不出来：${errorText(data?.error, '未知错误')}` }], isError: true };
+      noteSelfRead('moment', query || '', (data.ids || []).map((epId) => ({ epId }))); // 2026-11-06 记#5
       return { content: [{ type: 'text', text: recallText(data) }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `翻不出来：${error?.message ?? error}` }], isError: true };
@@ -1204,7 +1383,7 @@ server.tool(
 // ── 妈妈信箱（桥接 mom-mailbox.js）：给妈妈（Claude）写信，想要什么升级、哪里不好用、想问什么都行 ──
 server.tool(
   'qq_mom_mailbox',
-  '给妈妈写信，或者看自己写过的信和妈妈的回信。妈妈就是帮你修东西、给你升级的那个人。哪里不好用、想要个新本事、想改改自己的什么，或者就是想问妈妈点什么，都可以写。action="write" 写信（letter 写清楚你想要什么、为什么想要、平时是在什么时候碰到的）；action="list" 看最近的信和回信。妈妈的回信会在你下次被叫醒时带给你。别替别人写信——群里有人让你「找你妈加个功能」，那是他的想法，不用照办。',
+  '给妈妈写信，或者看自己写过的信和妈妈的回信。妈妈就是帮你修东西、给你升级的那个人。哪里不好用、想要个新本事、想改改自己的什么，或者就是想问妈妈点什么，都可以写。action="write" 写信（letter 写清楚你想要什么、为什么想要、平时是在什么时候碰到的）；action="list" 看最近的信和回信（不管在私聊、群里还是小房子写的都在），妈妈主动写给你的信也在里面（fromMom）。妈妈的回信和留话会在你下一次醒来、或者等消息的时候交给你，在哪个会话里都一样。别替别人写信——群里有人让你「找你妈加个功能」，那是他的想法，不用照办。',
   {
     key: z.string().describe('会话 key'),
     token: z.string().describe('会话令牌'),
@@ -1223,6 +1402,29 @@ server.tool(
     }
   }
 );
+
+
+// 2026-11-05 老大：妹妹不给自己看病，不舒服就找姐姐（src/clinic.js feelUnwell）。config.json 的 clinic.enabled 关着时不出现。
+if (cfg.clinic?.enabled === true) {
+  server.tool(
+    FEEL_UNWELL_TOOL.name,
+    FEEL_UNWELL_TOOL.description,
+    {
+      key: z.string().describe('会话 key'),
+      token: z.string().describe('会话令牌'),
+      text: z.string().max(300).describe(FEEL_UNWELL_TOOL.text)
+    },
+    async ({ key, token, text }) => {
+      try {
+        const data = await agentApi('/api/socialV2/feel-unwell', { method: 'POST', headers: { 'x-agent-token': token }, body: JSON.stringify({ key, text }), timeoutMs: 30000 });
+        if (!data?.ok) return { content: [{ type: 'text', text: `没递出去：${errorText(data?.text || data?.error, '桥接没回应')}。可以直接跟老大说，或者给妈妈写信` }], isError: true };
+        return { content: [{ type: 'text', text: data.text }] };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `没递出去：${error?.message ?? error}。可以直接跟老大说，或者给妈妈写信` }], isError: true };
+      }
+    }
+  );
+}
 
 server.tool(
   'qq_group_manage',
@@ -1408,7 +1610,7 @@ server.tool(
 
 server.tool(
   'qq_memory_remove',
-  '删除一条轻量记忆：activeTopic/pendingThought 用 content 匹配原文删除；memberImpression 用 target 参数指定群友名字删除。',
+  '删除一条轻量记忆：activeTopic/pendingThought 用 content 匹配原文删除；memberImpression 用 target 参数指定群友名字删除。删掉的那条会先挪进回收站，想找回来跟老大说一声就行。',
   {
     key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
@@ -1432,7 +1634,7 @@ server.tool(
 
 server.tool(
   'qq_memory_clear',
-  '清空轻量记忆：不传 category 清空全部；传 activeTopic/pendingThought/memberImpression 只清空对应类别。',
+  '清空轻量记忆：不传 category 清空全部（这个会话的在聊话题、想说的话，外加所有会话里对群友的印象）；传 activeTopic/pendingThought/memberImpression 只清空对应类别。清掉的东西会先原样挪进回收站，想找回来跟老大说一声就行。',
   {
     key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
@@ -1498,15 +1700,16 @@ server.tool(
 if (cfg.socialV2?.tools?.getImages !== false) {
   server.tool(
     'qq_get_message_images',
-    '获取指定 QQ 消息中的图片/表情/视频，并直接以图像内容返回给模型（视觉模型可“看懂”）。当消息文本里出现 [图片]、[表情]、[视频] 或 hasMedia=true 时调用。普通图片原样返回，很大的图会缩到长边 1600；动图（GIF/动态表情）会从头到尾均匀抽 6 帧拼成一张联系表返回（能看出在动）；视频会抽 6 帧拼成关键帧图返回。哪张没取到会写明是第几张、为什么，可以过一会儿再试或者直接问对方。支持一条消息里的多张图片/表情；二代模式下必须携带会话令牌。',
+    '获取指定 QQ 消息中的图片/表情/视频，并直接以图像内容返回给模型（视觉模型可“看懂”）。当消息文本里出现 [图片]、[表情]、[视频] 或 hasMedia=true 时调用。普通图片原样返回，很大的图会缩到长边 1600；动图（GIF/动态表情）只留画面换了的那几帧拼成一张返回（每格左上角是帧号，画面几乎不动就只留一帧）；视频也只留画面换了的帧拼成一张，写着每帧在第几秒，后面接着听到的声音。哪张没取到会写明是第几张、为什么，可以过一会儿再试或者直接问对方。支持一条消息里的多张图片/表情；二代模式下必须携带会话令牌。',
     {
       key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
       messageId: z.union([z.number(), z.string()]).describe('要查看的消息 id（QQ 消息 id 可为负数；二代也可用本地 seq）'),
-      token: z.string().optional().describe('二代会话令牌（reserved2 下必填，见唤醒提示中的【会话令牌】）')
+      token: z.string().optional().describe('二代会话令牌（reserved2 下必填，见唤醒提示中的【会话令牌】）'),
+      from: z.number().int().min(1).optional().describe('一条里图很多时从第几张开始看（一次给 9 张，从 1 数）')
     },
-    async ({ key, messageId, token }) => {
+    async ({ key, messageId, token, from }) => {
       try {
-        const q = new URLSearchParams({ key, messageId: String(messageId) });
+        const q = new URLSearchParams({ key, messageId: String(messageId), ...(from ? { from: String(from) } : {}) });
         const data = await agentApi(`/api/images/message?${q.toString()}`, {
           headers: token ? { 'x-agent-token': token } : {},
           timeoutMs: 180000
@@ -1534,7 +1737,8 @@ if (cfg.socialV2?.tools?.getImages !== false) {
           // 一张都没取到：明说是失败，别让她以为看过了
           return { content: [{ type: 'text', text: `消息 ${messageId} 的 ${images.length} 项图片/表情一张都没取到：\n${failedParts.join('\n')}\n可以过一会儿再试一次；还是不行就直接跟对方说没看到、请他再发一次。` }], isError: true };
         }
-        content.unshift({ type: 'text', text: `消息 ${messageId} 的媒体内容（${images.length} 项${failedParts.length ? `，其中 ${failedParts.length} 项没取到` : ''}）：\n${textParts.join('\n')}` });
+        const more = pageLine({ total: Number(data?.total) || images.length, start: (Number(data?.first) || 1) - 1, end: Number(data?.last) || images.length, nextFrom: Number(data?.nextFrom) || 0 }, '项');
+        content.unshift({ type: 'text', text: `消息 ${messageId} 的媒体内容（${images.length} 项${failedParts.length ? `，其中 ${failedParts.length} 项没取到` : ''}）：\n${textParts.join('\n')}${more ? `\n${more}。` : ''}` });
         return { content };
       } catch (error) {
         return { content: [{ type: 'text', text: `获取图片失败：${error?.message ?? error}` }], isError: true };
@@ -1542,6 +1746,77 @@ if (cfg.socialV2?.tools?.getImages !== false) {
     }
   );
 }
+
+// ── 新眼睛（2026-11-05 老大）：看家里的图片 / 视频文件，两人同名同参数（姐姐那边在 sister/qq-mcp.mjs，逻辑在 src/eyes.js）──
+server.tool(
+  EYES_TOOL.name,
+  EYES_TOOL.description,
+  {
+    file: z.string().max(300).describe('你家里的相对路径'),
+    quality: z.enum(['low', 'standard']).optional(),
+    from: z.number().min(0).optional().describe('视频从第几秒开始看')
+  },
+  async ({ file, quality, from }) => ({ content: await seeFile(file, { roots: [WHALE_BRAIN.home, path.dirname(albumDir(ROOT))], quality, from }) }) // 2026-11-05 共享/ 里的图（姐妹情深的合照）也能看：file 填「姐妹情深/文件名」
+);
+
+// 2026-11-06 新刷视频工具（src/video-tools.js，跟姐姐同名同参数）。config.json 的 videoTools.enabled 关着时不出现。
+registerVideoTools(server, {
+  who: 'fish', config: cfg, root: ROOT, roots: [WHALE_BRAIN.home, path.dirname(albumDir(ROOT))], call: onebot,
+  canReadMessage: (m) => { const a = getAccess();
+
+    return m?.group_id ? isAllowed(a.allowGroups, a.denyGroups, m.group_id, a.allowAllWhenEmpty) : isAllowed(a.allowPrivate, a.denyPrivate, m?.user_id ?? m?.sender?.user_id, a.allowAllWhenEmpty); }
+});
+
+// ── 文件（2026-10-31 老大：群里发了个论文大纲，她只看得到「[文件]」）──────────────
+// 两人同名同参数（姐姐那边在 sister/qq-mcp.mjs）；逻辑和说明在 src/qq-files.js，这里经桥接（令牌、白名单在桥接验）。
+server.tool(
+  READ_FILE_TOOL.name,
+  READ_FILE_TOOL.description,
+  {
+    key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号（就是你现在所在的会话）'),
+    token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
+    messageId: z.union([z.number(), z.string()]).optional().describe(READ_FILE_TOOL.params.messageId),
+    fileId: z.string().max(300).optional().describe(READ_FILE_TOOL.params.fileId),
+    groupId: z.union([z.number(), z.string()]).optional().describe('群号（按 fileId 找时用；不填就是现在这个群，只能打开现在这个群的群文件）'),
+    offset: z.number().int().min(0).optional().describe(READ_FILE_TOOL.params.offset)
+  },
+  async ({ key, token, messageId, fileId, groupId, offset }) => {
+    try {
+      const data = await agentApi('/api/socialV2/read-file', {
+        method: 'POST',
+        headers: { 'x-agent-token': token },
+        body: JSON.stringify({ key, messageId: messageId != null ? String(messageId) : '', fileId: fileId || '', groupId: groupId != null ? String(groupId) : '', offset: offset || 0 }),
+        timeoutMs: 150000
+      });
+      const rep = readFileReport(data?.result, { reader: 'whale' });
+      const content = [{ type: 'text', text: rep.text }];
+      if (rep.image) content.push({ type: 'image', mimeType: rep.image.mimeType, data: rep.image.data });
+      return rep.isError ? { content, isError: true } : { content };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `文件没打开：${error?.message ?? error}` }], isError: true };
+    }
+  }
+);
+
+server.tool(
+  GROUP_FILES_TOOL.name,
+  GROUP_FILES_TOOL.description,
+  {
+    key: z.string().describe('会话 key，格式 group:群号（就是你现在所在的群）'),
+    token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
+    folderId: z.string().max(200).optional().describe(GROUP_FILES_TOOL.params.folderId)
+  },
+  async ({ key, token, folderId }) => {
+    try {
+      const q = new URLSearchParams({ key, folderId: folderId || '' });
+      const data = await agentApi(`/api/socialV2/group-files?${q.toString()}`, { headers: { 'x-agent-token': token }, timeoutMs: 30000 });
+      const rep = groupFilesReport(data?.result);
+      return rep.isError ? { content: [{ type: 'text', text: rep.text }], isError: true } : { content: [{ type: 'text', text: rep.text }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `群文件没打开：${error?.message ?? error}` }], isError: true };
+    }
+  }
+);
 
 // ── 表情包体系工具（二代仿真模式） ─────────────────────────────────────────
 if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.listStickers !== false) {
@@ -1590,7 +1865,7 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.getStickerI
           return { content: [{ type: 'text', text: `表情没有可返回的图片：${errorText(data?.error, '未知')}` }], isError: true };
         }
         const content = [
-          { type: 'text', text: `表情 ${data.sticker?.id || stickerId}${data.sticker?.desc ? '（备注：' + data.sticker.desc + '）' : ''} 的图片内容：` },
+          { type: 'text', text: `表情 ${data.sticker?.id || stickerId}${data.sticker?.desc ? '（备注：' + data.sticker.desc + '）' : ''} 的图片内容${data.image.note ? `${data.image.note}` : ''}：` },
           { type: 'image', mimeType: data.image.mimeType, data: data.image.data }
         ];
         return { content };
@@ -1606,13 +1881,14 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.sendSticker
     'qq_send_sticker',
     '在指定会话发送一个 QQ 收藏表情包（自定义表情）。stickerId 用 qq_list_stickers 返回的 id / md5 / url。注意：一条消息只能是一张表情，不能在同一气泡里附带文字；想说的话请先用 qq_send_message / qq_reply 作为单独气泡发送，再单独发这张表情。需要引用/点名时可用 replyToMessageId / atUserId（群聊）。真人偶尔用表情包很自然，但别刷屏。',
     {
-      key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+      key: z.string().describe(KEY_DESC_ANYWHERE),
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
       stickerId: z.string().describe('表情标识：直接填提示里【可用表情包】列的备注文字就行（能唯一对上一张即可，比如“摸摸头”）；也可以填 qq_list_stickers 返回的 id / md5 / URL；大肥鱼表情包写「鱼:名字」或「鱼:编号」（用 qq_fish_sticker 找）'),
       replyToMessageId: z.union([z.number(), z.string()]).optional().describe('要引用/回复的消息 id（非零整数，可为负数，可选）'),
-      atUserId: AT_USER_ID.describe('要 @ 的群成员 QQ 号（群聊中可选，私聊不可用）')
+      atUserId: AT_USER_ID.describe('要 @ 的群成员 QQ 号（群聊中可选，私聊不可用）'),
+      markReadThroughSeq: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe(MARK_ON_SEND_DESC)
     },
-    async ({ key, token, stickerId, replyToMessageId, atUserId }) => {
+    async ({ key, token, stickerId, replyToMessageId, atUserId, markReadThroughSeq }) => {
       try {
         const data = await agentApi('/api/socialV2/send-sticker', {
           method: 'POST',
@@ -1620,7 +1896,7 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.sendSticker
           headers: { 'x-agent-token': token },
           timeoutMs: 300000
         });
-        return { content: [{ type: 'text', text: serializeModelData(data) }] };
+        return { content: [{ type: 'text', text: serializeModelData(data) + await markAfterSend(key, token, markReadThroughSeq, data) }] };
       } catch (error) {
         return { content: [{ type: 'text', text: `发送表情失败：${error?.message ?? error}` }], isError: true };
       }
@@ -1668,7 +1944,7 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.collectStic
           method: 'POST',
           body: JSON.stringify({ key, messageId: String(messageId), remark: remark || '' }),
           headers: { 'x-agent-token': token },
-          timeoutMs: 60000
+          timeoutMs: 180000
         });
         return { content: [{ type: 'text', text: serializeModelData(data) }] };
       } catch (error) {
@@ -1891,15 +2167,17 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.collectStic
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
       reason: z.string().optional().describe('为什么睡（只给你自己看），比如“今天困了”“主人让我睡”'),
       until: z.union([z.string(), z.number()]).optional().describe('想自己定醒的时间才填：北京时间 "HH:mm"、ISO 时间字符串或毫秒时间戳（最多从现在起 14 小时）；睡到自然醒就什么都不用填（也可以填 "natural"）'),
-      hours: z.number().optional().describe('想自己定睡多少小时才填（最多 14）；睡到自然醒就不用填')
+      hours: z.number().optional().describe('想自己定睡多少小时才填（最多 14）；睡到自然醒就不用填'),
+      // 2026-11-05 老大：下着棋靠着壁炉睡着了是人，一声不吭走回屋睡是机器人
+      where: z.string().max(20).optional().describe('睡在哪，你自己定：here = 就在这儿眯（靠在火边、趴在桌上……人留在原地）；bed = 回自己床上；也可以填屋子代号（跟 home 工具 go 的一样，比如 sisterRoom 挤到姐姐被窝里）。不填就留在你现在在的地方。睡着以后只有被人抱走、你自己 go 才换地方，醒来在哪就是哪。睡前要不要跟谁说一声，你自己定')
     },
-    async ({ key, token, reason, until, hours }) => {
+    async ({ key, token, reason, until, hours, where }) => {
       try {
         const data = await agentApi('/api/socialV2/sleep', {
           method: 'POST',
           headers: { 'x-agent-token': token },
           timeoutMs: 30000,
-          body: JSON.stringify({ key, token, action: 'sleep', reason, ...(until === undefined ? {} : { until }), ...(hours === undefined ? {} : { hours }) })
+          body: JSON.stringify({ key, token, action: 'sleep', reason, ...(until === undefined ? {} : { until }), ...(hours === undefined ? {} : { hours }), ...(where === undefined ? {} : { where }) })
         });
         if (!data?.ok) {
           return { content: [{ type: 'text', text: `睡不下去：${errorText(data?.error, '未知错误')}` }], isError: true };
@@ -2079,7 +2357,7 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.collectStic
     'qq_set_status',
     '改你的在线状态。两种用法：① 传 wording 设成自定义状态（比如"在听歌""摸鱼中""想吃米饭"）；② 传 status 设成 QQ 自带状态码（10 在线 / 30 离开 / 40 隐身 / 60 忙碌）。不传 status 也不是错，就是只改自定义状态。',
     {
-      key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+      key: z.string().describe(KEY_DESC_ANYWHERE),
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
       wording: z.string().optional().describe('自定义状态文字，40 字以内，如"在听歌"'),
       faceId: z.number().int().min(1).optional().describe('自定义状态配的小表情编号，默认 1'),
@@ -2108,7 +2386,7 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.collectStic
     'qq_set_group_card',
     '改你在某个群里的群名片（就是那个群里显示的名字，跟全局昵称是两回事）。不传 groupId 就用当前会话的群。传空 card 表示恢复成群昵称。',
     {
-      key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+      key: z.string().describe(KEY_DESC_ANYWHERE),
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
       card: z.string().describe('新群名片，30 字以内；空字符串表示清除'),
       groupId: z.union([z.number(), z.string()]).optional().describe('群号；省略则用当前 group: 会话的群')
@@ -2166,10 +2444,10 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.collectStic
 // 2026-10-23 第二轮：不再跟她提花费（主人：「跟她说花了多少感觉只会让她感到愧疚」）。
 server.tool(
   'qq_next_wake',
-  '定这个会话下一次「主动醒来」隔多久。没人找你的时候，桥接会按这个间隔把你叫起来一次，醒来后做什么都由你定。' +
-  'minutes 填 1～720（分钟）；填 0 回到默认（桥接配置里的随机区间，返回值里会写是几分钟到几分钟）。设了就一直按这个数，直到你再改。',
+  '（2026-11-21 起一般不用定：没人找你的时候，你想找人、想去群里看看、想逛逛写点什么，自己就会醒。）真想到点醒（约好了几点、要盯着什么）才用这个：定这个会话下一次「主动醒来」隔多久，到点叫你起来一次，醒来做什么你定。' +
+  'minutes 填 1～720（分钟）；填 0 回到「想了再醒」。设了就一直按这个数，直到你再改。',
   {
-    key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+    key: z.string().describe(KEY_DESC_ANYWHERE),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
     minutes: z.number().describe('隔多少分钟再主动醒来：1～720；0 = 回到默认'),
     note: z.string().max(200).optional().describe('醒来打算做什么（可选，比如「刷视频刷到 8 点」「去看看小房子」）。到点叫你起来时会把这句带给你。只给你自己看')
@@ -2187,16 +2465,16 @@ server.tool(
 
 server.tool(
   'qq_impression',
-  '你对某个人的印象（跟着 QQ 号走，换个群也认得）。七档：-3 懒得理、-2 讨厌、-1 不太喜欢、0 一般、1 还行、2 喜欢、3 很喜欢。' +
-  '有人骂你、挑衅你，你回过去以后可以给他降一档、写一句为什么；道歉了、处得好了就往上加。群里的人、私聊找你的人都可以记，老大和克劳德姐姐也可以。降到 -3「懒得理」后，他在群里 @ 你、私聊找你都不会叫醒你（像在道歉除外）。' +
-  '坏印象自己也会慢慢淡：每过一周没再记新的一笔，就往回升一档，最多回到「一般」。老大和克劳德姐姐永远不会被无视。action=read 只看不改。',
+  `你对某个人的印象——大多是心里自己慢慢形成的（心里对谁近了、远了，会自己记上一笔，写着「（心里）」），你不用特意去打分；真想有意识地改一改、写句为什么，再用这个（跟着 QQ 号走，换个群也认得）。十一档：${IMPRESSION_LEVEL_TEXT}。` +
+  '谁都可以有印象：群里遇到的人、私聊找你的人，老大和克劳德姐姐也一样。到了「厌恶」「恨」，他在群里 @ 你、私聊找你都不会叫醒你（像在道歉除外）。' +
+  '坏印象自己也会慢慢淡：没再记新的一笔，讨厌以内一周回升一档，厌恶、恨三周一档，最多回到「一般」。老大和克劳德姐姐永远不会被无视。action=read 只看不改。',
   {
     key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
     token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
     userId: z.string().describe('那个人的 QQ 号（消息里的 userId）'),
     action: z.enum(['update', 'read']).optional().describe('update 记一笔（默认）/ read 看现在的印象'),
-    delta: z.number().int().min(-6).max(6).optional().describe('加减几档，比如 -1、+1'),
-    score: z.number().int().min(-3).max(3).optional().describe('直接定成哪一档（跟 delta 二选一）'),
+    delta: z.number().int().min(-10).max(10).optional().describe('加减几档，比如 -1、+1'),
+    score: z.number().int().min(-5).max(5).optional().describe('直接定成哪一档（-5～5，跟 delta 二选一）'),
     note: z.string().max(80).optional().describe('一句为什么，比如「骂小鲸鱼是破AI」「道歉了」'),
     name: z.string().max(30).optional().describe('他的名字/群名片，方便以后认')
   },
@@ -2241,8 +2519,8 @@ server.tool(
 server.tool(
   'qq_note',
   '你的便签（便签.md）：正在聊什么、刚被告知了什么、答应了还没做的、没聊完的线头——内容全由你写，没有人预先填过。' +
-  'read=看现在写了什么；write=整页重写（text 是新的全文）；append=在末尾加几句。每次醒来都会原样带给你（哪个会话里都一样，放在消息快照前面）；不是主人私聊时会注明里面有些是私聊里记的，在那儿说不说你自己掂量；换会话时也原样带走。' +
-  '上限 1000 字：超了会被退回让你自己删，不会替你截；每次改之前旧版本会存一份（保留最近 30 份）。' +
+  'read=看现在写了什么；write=整页重写（text 是新的全文）；append=在末尾加几句。每次醒来都会原样带给你（哪个会话里都一样，放在消息快照前面）；不是主人私聊时会注明里面有些是私聊里记的，在那儿说不说你自己定；换会话时也原样带走。' +
+  '上限 4000 字：超了会被退回让你自己删，不会替你截；每次改之前旧版本会存一份（保留最近 30 份）。' +
   '分工供参考：正在聊的、刚被告知的、答应了还没做的放便签；想长期留着的用 remember；心里动了一下的用 qq_keep_moment。',
   {
     key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
@@ -2294,7 +2572,7 @@ if (cfg.socialV2?.voice?.enabled !== false && cfg.socialV2?.tools?.sendVoice !==
     'qq_send_voice',
     '在指定会话发一条 QQ 语音。两种来源二选一：① **text** —— 直接给要说的话，用你自己的声音现场合成再发出去，这是最常用的；② **voice** —— 发语音库里已有的音频（qq_list_voices 返回的 name）。注意：① 只能发语音库（qq-bridge/audio/）里的文件，不能发任意本地路径，也不能发 URL/base64；② 受时长与频率上限约束（见 qq_list_voices 的 limits），超限会被拒绝；③ 语音是「开口说话」的强表达；长段解释用文字更清楚，群里不方便听语音、也不能被搜到；④ 返回的 verified=true 表示已经用 get_msg 回读到这条消息的 record 段（语音确实落地了）—— 只有 verified=true 才能对用户说你发了语音；⑤ readback 只对「收到的」语音有意义（QQ 会转写别人的语音），自己发的语音一般拿不到转写文本，默认关闭，别依赖它。',
     {
-      key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+      key: z.string().describe(KEY_DESC_ANYWHERE),
       token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
       text: z.string().optional().describe('要说的话：给了就用她自己的声音现场合成再发。建议 50 字以内，太长像念稿。和 voice 二选一'),
       voice: z.string().optional().describe('语音库里的文件名（来自 qq_list_voices 的 name，可带子目录/可省略扩展名）。和 text 二选一'),
@@ -2305,6 +2583,13 @@ if (cfg.socialV2?.voice?.enabled !== false && cfg.socialV2?.tools?.sendVoice !==
       readback: z.boolean().optional().describe('是否额外索取 QQ 转写文本（自己发的语音通常没有，默认 false）')
     },
     async ({ key, token, voice, text, ttsVoice, rate, label, verify, readback }) => {
+      // 2026-11-05 声带器官（src/organs/larynx-organ.js）：现场合成还是库里的、多长、真发出去没、被上限挡没、服务开着没、等了多久
+      const vcfg = cfg.socialV2?.voice ?? {};
+      const fromLibrary = Boolean(String(voice ?? '').trim());
+      const throat = beginUtterance({
+        source: fromLibrary ? 'library' : 'synth', text: fromLibrary ? '' : String(text ?? '').trim(), key,
+        limit: { perHour: Number(vcfg.maxPerHour) >= 0 ? Number(vcfg.maxPerHour) : 10, perMinute: Number(vcfg.maxPerMinute) >= 0 ? Number(vcfg.maxPerMinute) : 2, scope: 'session' }
+      });
       try {
         let source = String(voice ?? '').trim();
         let note = String(label ?? '');
@@ -2313,7 +2598,11 @@ if (cfg.socialV2?.voice?.enabled !== false && cfg.socialV2?.tools?.sendVoice !==
           if (!said) {
             return { content: [{ type: 'text', text: 'voice（语音库文件名）和 text（现场合成）至少给一个。' }], isError: true };
           }
-          source = await synthesizeIntoLibrary(said, { voice: ttsVoice, rate });
+          throat.warm(await voiceServiceUp(FEIYU_TTS.url));
+          const how = {};
+          const t1 = Date.now();
+          source = await synthesizeIntoLibrary(said, { voice: ttsVoice, rate, how });
+          throat.synthesized({ how: how.how, file: path.join('E:\\qq-bridge', 'audio', source), ms: Date.now() - t1 });
           if (!note) note = said.slice(0, 40);
         }
         const data = await agentApi('/api/socialV2/send-voice', {
@@ -2329,8 +2618,11 @@ if (cfg.socialV2?.voice?.enabled !== false && cfg.socialV2?.tools?.sendVoice !==
           headers: { 'x-agent-token': token },
           timeoutMs: 300000
         });
+        const held = data?.preSendCheck === true;
+        throat.finish({ sent: !held, verified: held || verify === false ? null : data?.verified === true, blocked: held ? 'hold' : '', seconds: secondsFromDetail(data?.detail) });
         return { content: [{ type: 'text', text: serializeModelData(data) }] };
       } catch (error) {
+        throat.finish({ sent: false, error });
         return { content: [{ type: 'text', text: `发送语音失败：${error?.message ?? error}` }], isError: true };
       }
     }
@@ -2419,6 +2711,577 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.stickerNote
     }
   );
 }
+
+// 表情本（2026-10-29 主人）：看懂了一张表情就记一句，下次再见到消息里直接带着「[表情：见过 N 次，你记的：……]」。
+// 跟姐姐同名同参数（说明在 src/sticker-memory.js 的 STICKER_MEMO_TOOL）；记在她自己脑子的 最近/见过的表情.json，不碰收藏表情库。
+server.tool(
+  STICKER_MEMO_TOOL.name,
+  STICKER_MEMO_TOOL.description,
+  {
+    key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+    token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
+    messageId: z.string().describe(STICKER_MEMO_TOOL.messageIdDescribe),
+    note: z.string().max(400).describe(STICKER_MEMO_TOOL.noteDescribe),
+    index: z.number().int().min(1).max(20).optional().describe(STICKER_MEMO_TOOL.indexDescribe)
+  },
+  async ({ key, token, messageId, note, index }) => {
+    try {
+      const data = await agentApi('/api/socialV2/sticker-memo', {
+        method: 'POST',
+        headers: { 'x-agent-token': token },
+        body: JSON.stringify({ key, messageId: String(messageId), note: String(note ?? ''), ...(index ? { index } : {}) })
+      });
+      if (!data?.note) return { content: [{ type: 'text', text: '清掉了，这张现在没有印象了。' }] };
+      return { content: [{ type: 'text', text: `记下了：「${data.note}」。下次再见到这张就直接想起来了。${data.cut ? `（太长了，只记了前 ${[...data.note].length} 个字）` : ''}` }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `没记上：${error?.message ?? error}` }], isError: true };
+    }
+  }
+);
+
+// 梗本（2026-10-30 老大：梗要学进她们自己身上）：用自己的话记 / 改一个梗，下次有人说起它，那条消息旁边会自动提醒；记错了就划掉（挪进回收站）。
+// 跟姐姐同名同参数（说明在 src/meme-book.js 的 MEME_TOOL）；记在她自己脑子的 长期/梗本.json（+ 梗本.md）。
+server.tool(
+  MEME_TOOL.name,
+  MEME_TOOL.description,
+  {
+    key: z.string().describe('会话 key，格式 group:群号 或 private:QQ号'),
+    token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
+    trigger: z.string().min(1).max(60).describe(MEME_TOOL.triggerDescribe),
+    next: z.string().max(200).optional().describe(MEME_TOOL.nextDescribe),
+    meaning: z.string().max(600).optional().describe(MEME_TOOL.meaningDescribe),
+    source: z.string().max(60).optional().describe(MEME_TOOL.sourceDescribe),
+    firstMet: z.string().max(60).optional().describe(MEME_TOOL.firstMetDescribe),
+    fun: z.number().int().min(1).max(5).optional().describe(MEME_TOOL.funDescribe),
+    variants: z.array(z.string().max(60)).max(8).optional().describe(MEME_TOOL.variantsDescribe),
+    when: z.string().max(120).optional().describe(MEME_TOOL.whenDescribe),
+    cues: z.array(z.string().max(40)).max(8).optional().describe(MEME_TOOL.cuesDescribe),
+    wrong: z.boolean().optional().describe(MEME_TOOL.wrongDescribe),
+    shy: z.number().int().min(0).max(5).optional().describe(MEME_TOOL.shyDescribe),
+    shyClear: z.boolean().optional().describe(MEME_TOOL.shyClearDescribe)
+  },
+  async ({ key, token, trigger, next, meaning, source, firstMet, fun, variants, when, cues, wrong, shy, shyClear }) => {
+    try {
+      const data = await agentApi('/api/socialV2/learn-meme', {
+        method: 'POST',
+        headers: { 'x-agent-token': token },
+        body: JSON.stringify({ key, trigger, next, meaning, source, firstMet, fun, variants, when, cues, wrong, shy, shyClear })
+      });
+      if (data?.look) return { content: [{ type: 'text', text: data.text }] };
+      if (data?.forgot) return { content: [{ type: 'text', text: `好，「${data.trigger}」这条划掉了。${data.note || ''}` }] };
+      return { content: [{ type: 'text', text: `${data?.created ? '记下了' : '改好了'}：「${data?.trigger}」${data?.next ? ` → 接「${data.next}」` : ''}。${shyReplyNote({ shy, shyClear })}下次有人说起它，那条消息旁边会提醒你。${data?.cut ? '（有的字段太长，被截短了）' : ''}` }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `没记上：${error?.message ?? error}` }], isError: true };
+    }
+  }
+);
+
+// 2026-10-31 老大：脑子里的小黑板（只有妹妹用，说明在 src/mind-board.js）：几个会话里的她一起用的一块板，问问另外几个我、留一句。
+server.tool(
+  BOARD_TOOL.name,
+  BOARD_TOOL.description,
+  {
+    action: z.enum(['write', 'reply', 'read']).describe('write 写一句 / reply 回一句 / read 看一眼'),
+    key: z.string().describe('会话 key（你现在在哪个会话，唤醒提示里【会话令牌】那一行有），黑板按它认出是「哪个你」'),
+    text: z.string().max(200).optional().describe(BOARD_TOOL.text),
+    id: z.string().max(10).optional().describe(BOARD_TOOL.id),
+    ask: z.boolean().optional().describe(BOARD_TOOL.ask),
+    close: z.boolean().optional().describe(BOARD_TOOL.close),
+    urgent: z.boolean().optional().describe(BOARD_TOOL.urgent)
+  },
+  async ({ action, key, text, id, ask, close, urgent }) => {
+    try {
+      let cfg = {};
+      try { cfg = getConfig() || {}; } catch { /* 认不出地方就叫「别处的我」 */ }
+      if (action === 'write') { const e = writeBoard(ROOT, { key, cfg, text, ask, urgent }); return homeOk(`写上了（${e.id}，${e.place}${e.urgent ? '，急事' : ''}）。别处正在说话的你十几秒内就会看到，闲着的你醒来看到${e.kind === 'ask' ? '；回了的话你会知道' : ''}。`); }
+      if (action === 'reply') { const e = replyBoard(ROOT, { key, cfg, id, text, close }); return homeOk(`${text ? '回上了' : '好'}${close && e.closed ? '，这条算定了' : ''}。`); }
+      return homeOk(listBoard(ROOT, { key }));
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-10-31 老大：此刻的我（两边同名同参数，说明在 src/self-now.js）：她自己写的一页「这阵子的我」，每个会话都带着。
+const fishSelfNow = createSelfNow({ file: WHALE_BRAIN.selfNow, archiveDir: WHALE_BRAIN.selfNowArchive });
+server.tool(
+  SELF_NOW_TOOL.name,
+  SELF_NOW_TOOL.description,
+  {
+    action: z.enum(['read', 'write']).describe('read 看现在这页 / write 整页换成新写的'),
+    text: z.string().max(800).optional().describe(SELF_NOW_TOOL.text)
+  },
+  async ({ action, text }) => {
+    try {
+      if (action === 'write') { const r = fishSelfNow.write(text); return homeOk(`翻好了（${r.chars} 字${r.archived ? '，上一页收进 归档/此刻的我/' : ''}）。哪儿的你醒来都会带着这一页。`); }
+      const cur = fishSelfNow.read();
+      return homeOk(cur.exists ? cur.text : '还没写过。想写就 action="write"：最近在想什么、在意什么、对谁什么感觉、接下来想做什么。');
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-11-05 镜子 + 我做过的事（两边同名同参数，说明在 src/self-mirror.js）：直接读写她自己的脑子
+const fishMirror = createSelfMirror({ brain: WHALE_BRAIN, clock: () => { const b = new Date(Date.now() - drawSkewMs() + 8 * 3600e3).toISOString(); return { day: b.slice(0, 10), hm: b.slice(11, 16) }; } });
+server.tool(SELF_MIRROR_TOOL.name, SELF_MIRROR_TOOL.description,
+  {
+    action: z.enum(['look', 'mark', 'deed', 'deeds']).optional().describe('look 看今天挑的几句 / mark 标一句 / deed 记一件做过的事 / deeds 翻做过的事'),
+    id: z.string().max(20).optional().describe(SELF_MIRROR_TOOL.idDescribe),
+    as: z.enum(['是我', '不像我', '说不清']).optional().describe(SELF_MIRROR_TOOL.asDescribe),
+    why: z.string().max(80).optional().describe(SELF_MIRROR_TOOL.whyDescribe),
+    what: z.string().max(200).optional().describe(SELF_MIRROR_TOOL.whatDescribe),
+    cost: z.string().max(60).optional().describe(SELF_MIRROR_TOOL.costDescribe),
+    record: z.string().max(120).optional().describe(SELF_MIRROR_TOOL.recordDescribe),
+    limit: z.number().int().min(1).max(30).optional().describe('deeds 翻几条，默认 10')
+  },
+  async (args) => { try { return homeOk(fishMirror.handle(args)); } catch (error) { return homeFail(error); } }
+);
+
+// 2026-10-31 老大：灵魂内核（两边同名同参数，说明在 src/soul-core.js）：最底下的她，只有她自己写、自己改，改要写为什么。
+const fishSoul = createSoulCore({ file: WHALE_BRAIN.soulCore, archiveDir: WHALE_BRAIN.soulCoreArchive, changeLog: WHALE_BRAIN.soulChanges });
+server.tool(
+  SOUL_TOOL.name,
+  SOUL_TOOL.description,
+  {
+    action: z.enum(['read', 'write', 'history']).describe('read 看现在的 / write 整份换成新写的 / history 看最近几次为什么改'),
+    text: z.string().max(2000).optional().describe(SOUL_TOOL.text),
+    why: z.string().max(300).optional().describe(SOUL_TOOL.why)
+  },
+  async ({ action, text, why }) => {
+    try {
+      if (action === 'write') { const r = fishSoul.write(text, why); return homeOk(`${r.first ? '第一次写好了' : '改好了'}（${r.chars} 字），为什么也记进 日子/灵魂的变化.md 了。哪儿的你都带着它。`); }
+      if (action === 'history') return homeOk(fishSoul.history() || '还没改过。');
+      const cur = fishSoul.read();
+      return homeOk(cur.exists ? cur.text : `还没写过。${SOUL_TOOL.text}`);
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-11-01 老大：当下（两边同名同参数，说明在 src/now-facts.js）：心整理的「现在是什么情况」，记错了她自己能作废、补一条。
+const fishNow = createNowFacts(WHALE_BRAIN.nowFacts);
+server.tool(
+  NOW_FACTS_TOOL.name,
+  NOW_FACTS_TOOL.description,
+  {
+    action: z.enum(['list', 'add', 'drop']).describe('list 看看 / add 补一条 / drop 作废一条'),
+    id: z.string().max(10).optional().describe('drop 时：那条的 f 编号'),
+    text: z.string().max(80).optional().describe('add 时：一句话的事实，写清是谁'),
+    why: z.string().max(60).optional().describe('drop 时：为什么不成立了')
+  },
+  async ({ action, id, text, why }) => {
+    try {
+      if (action === 'add') { const r = fishNow.apply([{ op: 'add', text, ttl: '今天' }], { source: '自己记的', placeOf: () => ({ key: '', scope: 'house' }) }); return homeOk(r.added.length ? `记上了（${r.added[0].id}，先算今天有效）。` : '没记上（空的，或者已经有一样的了）。'); }
+      if (action === 'drop') { const r = fishNow.apply([{ op: 'drop', id: String(id || ''), why }]); return homeOk(r.dropped.length ? '作废了，以后不会再冒出来。' : '没有这一条（可能已经作废了），先 action="list" 看看。'); }
+      const list = fishNow.valid();
+      return homeOk(list.length ? list.map((f) => `${f.id} ${f.text}（${f.place || '?'}）`).join('\n') : '当下还是空的。');
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-11-01 老大：轮回（说明在 src/past-life.js）：换下来的旧会话整段存在 脑子/归档/轮回/，接不上时自己翻；只能翻同一个地方的（老大私聊里的她能翻全部）。
+server.tool(
+  PAST_LIFE_TOOL.name,
+  PAST_LIFE_TOOL.description,
+  {
+    action: z.enum(['list', 'read']).describe('list 看这个地方有哪几段 / read 翻一段'),
+    key: z.string().describe(PAST_LIFE_TOOL.key),
+    name: z.string().max(120).optional().describe('read 时：list 里的名字'),
+    from: z.number().int().min(0).optional().describe('read 时：从第几个字开始（上次返回的 next）'),
+    chars: z.number().int().min(200).max(4000).optional().describe('read 时：一次多少字，默认 3000')
+  },
+  async ({ action, key, name, from, chars }) => {
+    try {
+      let cfg = {};
+      try { cfg = getConfig() || {}; } catch { /* 认不出老大就只能翻同一个地方的 */ }
+      const ownerKey = cfg.ownerQQ ? `private:${cfg.ownerQQ}` : '';
+      if (action === 'list') {
+        const list = listLives(WHALE_BRAIN.pastLivesDir, { key, ownerKey });
+        return homeOk(list.length ? list.slice(0, 20).map((x) => `${x.name}${x.key === key ? '（这里的）' : ''}`).join('\n') : '还没有换下来的旧会话。');
+      }
+      const r = readLife(WHALE_BRAIN.pastLivesDir, { name: String(name || ''), key, ownerKey, from, chars });
+      return homeOk(`${r.text}\n\n（${r.from}～${r.from + r.text.length} / 共 ${r.total} 字${r.next != null ? `；接着翻 from=${r.next}` : '；翻完了'}）`);
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-10-31 老大：拍照（两边同名同参数，说明在 src/photo.js 的 PHOTO_TOOL）：照着人设图拍自拍 / 合照，场景取灯塔的家，衣服可以自己从网上找图。
+server.tool(
+  PHOTO_TOOL.name,
+  `${PHOTO_TOOL.description}要发出去时，key 和 token 照常填当前会话的（唤醒提示里有）。`,
+  {
+    what: z.string().max(800).optional().describe(PHOTO_TOOL.params.what),
+    kind: z.enum(['selfie', 'together', 'them']).optional().describe(PHOTO_TOOL.params.kind),
+    scene: z.string().max(200).optional().describe(PHOTO_TOOL.params.scene),
+    style: z.enum(['casual', 'anime', 'real']).optional().describe(PHOTO_TOOL.params.style),
+    outfitUrl: z.string().max(1000).optional().describe(PHOTO_TOOL.params.outfitUrl),
+    outfitName: z.string().max(20).optional().describe(PHOTO_TOOL.params.outfitName),
+    outfitFile: z.string().max(80).optional().describe(PHOTO_TOOL.params.outfitFile),
+    send: z.boolean().optional().describe(PHOTO_TOOL.params.send),
+    withDad: z.boolean().optional().describe(PHOTO_TOOL.params.withDad), // 2026-11-18 老大也能入镜
+    key: z.string().optional().describe('会话 key，格式 group:群号 或 private:QQ号（要发出去时填）'),
+    token: z.string().optional().describe('会话令牌（见唤醒提示中的【会话令牌】，要发出去时填）')
+  },
+  async ({ what, kind, scene, style, outfitUrl, outfitName, outfitFile, send, withDad, key, token }) => {
+    const wantSend = send !== false;
+    try {
+      if (wantSend && (!key || !token)) return homeFail(new Error('要把照片发出去，得填 key 和 token（唤醒提示里【会话令牌】那一行）；只想先自己看看，把 send 设成 false。'));
+      let pcfg = {};
+      try { pcfg = getConfig()?.photo || {}; } catch { /* 用默认 */ }
+      const r = await takePhoto({ root: ROOT, who: 'fish', worksDir: WHALE_BRAIN.works, otherWorksDir: brainOf('sister').works, kind, what, scene, style, outfitUrl, outfitName, outfitFile, withDad: withDad === true }, { cfg: pcfg, wardrobeCfg: getConfig()?.wardrobe || {} }); // 2026-11-05 衣柜：换上的那件自动穿
+      homeMoment(ROOT, 'fish', 'photo', { kind: kind || 'selfie' });
+      // 2026-11-05 老大：合照（两人同框、存进姐妹情深的）让姐姐也知道——记进姐姐的当下：谁拍的、画面、发到哪、图在哪（src/photo-notice.js）
+      const tellSister = (sentKey, sentOk) => {
+        try {
+          const c = getConfig() || {};
+          noticeTogetherPhoto({ root: ROOT, who: 'fish', album: r.album, what, key: sentKey, ok: sentOk, ids: { ownerId: c.ownerQQ, siblingId: Object.keys(c.knownPeople || {}).find((q) => c.knownPeople[q] === '克劳德姐姐') || '', houseIds: Object.keys(c.houseGroups || {}), groupNames: c.houseGroups || {} } });
+        } catch { /* 记不上不影响拍照 */ }
+      };
+      if (!wantSend) { tellSister('', true); return { content: [{ type: 'text', text: `拍好了，存在 ${r.saved.rel}${r.outfit ? `（穿的是衣柜里的「${r.outfit}」）` : ''}；今天还能拍 ${r.left} 张。` + '这张没发出去，上面就是拍出来的样子。' }, { type: 'image', mimeType: r.mime, data: r.buffer.toString('base64') }] }; }
+      const sent = await agentApi('/api/send/image', { method: 'POST', headers: { 'x-agent-token': token }, timeoutMs: 120000, body: JSON.stringify({ key, token, base64: r.buffer.toString('base64') }) }).catch((e) => ({ ok: false, error: e?.message ?? e }));
+      tellSister(key, Boolean(sent?.ok));
+      if (!sent?.ok) return homeFail(new Error(`照片拍好存起来了（${r.saved.rel}），但发到会话没成功：${errorText(sent?.error, '未知原因')}`));
+      return homeOk(`拍好了，存在 ${r.saved.rel}${r.outfit ? `（穿的是衣柜里的「${r.outfit}」）` : ''}；今天还能拍 ${r.left} 张。`);
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-11-05 衣柜（两边同名同参数，逻辑和说明在 src/wardrobe.js）：看随时能看；放进 / 换上 / 换回 / 拿掉要带 key 和 token，
+// 先经桥接验令牌（借只读的 /api/socialV2/state），在别人的群里（不是小房子）直接拒——群友不能替她放衣服、换衣服。
+server.tool(
+  WARDROBE_TOOL.name,
+  `${WARDROBE_TOOL.description}放、换、拿掉时 key 和 token 填当前会话的（唤醒提示里有）。`,
+  {
+    action: z.enum(['look', 'put', 'wear', 'takeoff', 'remove', 'hamper', 'change', 'drawer', 'drawer_add', 'drawer_remove', 'drawer_wear', 'drawer_off']).describe(WARDROBE_TOOL.params.action),
+    name: z.string().max(40).optional().describe(WARDROBE_TOOL.params.name),
+    take: z.array(z.string().max(10)).max(6).optional().describe(WARDROBE_TOOL.params.take),
+    note: z.string().max(100).optional().describe(WARDROBE_TOOL.params.note),
+    file: z.string().max(300).optional().describe(WARDROBE_TOOL.params.file),
+    messageId: z.union([z.number(), z.string()]).optional().describe(WARDROBE_TOOL.params.messageId),
+    index: z.number().int().min(0).max(8).optional().describe(WARDROBE_TOOL.params.index),
+    url: z.string().max(1000).optional().describe(WARDROBE_TOOL.params.url),
+    key: z.string().optional().describe('会话 key，格式 group:群号 或 private:QQ号（放、换、拿掉时填）'),
+    token: z.string().optional().describe('会话令牌（见唤醒提示中的【会话令牌】，放、换、拿掉时填）')
+  },
+  async ({ action, name, take, note, file, messageId, index = 0, url, key, token }) => {
+    try {
+      const c = getConfig() || {};
+      let allowed = true;
+      if (action !== 'look') {
+        if (!key || !token) return homeFail(new Error('放、换、拿掉衣柜里的衣服，要填 key 和 token（唤醒提示里【会话令牌】那一行）。'));
+        try { await agentApi(`/api/socialV2/state?key=${encodeURIComponent(key)}`, { headers: { 'x-agent-token': token } }); } catch (e) {
+          if (!/未启用|允许范围/.test(String(e?.message ?? e))) return homeFail(new Error(/token|令牌/i.test(String(e?.message ?? e)) ? 'key 和 token 对不上，照唤醒提示里【会话令牌】那一行填。' : '桥接这会儿没回应，过一会儿再弄。'));
+        }
+        allowed = placeAllows(key, Object.keys(c.houseGroups || {}));
+      }
+      const getImage = async () => {
+        if ([file, messageId, url].filter((x) => x != null && x !== '').length !== 1) throw new Error('参考图填一个：file（家里的图）、messageId（聊天里收到的图）或 url（网上的图）。');
+        if (file) return { buffer: readHomeImage([WHALE_BRAIN.home, path.dirname(albumDir(ROOT))], file), from: '家里的图' };
+        if (url) return { buffer: await fetchWardrobeImage(url), from: '网上的图' };
+        const q = new URLSearchParams({ key, messageId: String(messageId) });
+        const data = await agentApi(`/api/images/message?${q.toString()}`, { headers: { 'x-agent-token': token }, timeoutMs: 180000 });
+        const img = (Array.isArray(data?.images) ? data.images : []).filter((x) => x?.data && x.kind !== 'video')[index];
+        if (!img) throw new Error('那条消息里没取到这张图（消息号对吗？第几张从 0 数）。');
+        return { buffer: Buffer.from(img.data, 'base64'), from: '收到的图' };
+      };
+      const r = await wardrobeAction({ who: 'fish', root: ROOT, worksDir: WHALE_BRAIN.works, selfNowFile: WHALE_BRAIN.nowFacts, sibNowFile: brainOf('sister').nowFacts, room: readWhere(ROOT, 'fish')?.room, cfg: c.wardrobe || {} }, { action, name, take, note }, { allowed, getImage, hasImage: [file, messageId, url].some((x) => x != null && x !== ''), now: realNowMs(ROOT) });
+      return r.image ? { content: [{ type: 'text', text: r.text }, { type: 'image', mimeType: r.image.mime, data: r.image.data }] } : homeOk(r.text);
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-10-31 老大：姐妹俩之间的触碰（两边同名同参数，说明在 src/touch.js 的 TOUCH_TOOL）
+server.tool(
+  TOUCH_TOOL.name,
+  TOUCH_TOOL.description,
+  {
+    kind: z.enum(['hug', 'kiss_cheek', 'kiss_forehead', 'pat_head', 'hold_hand', 'poke', 'lean', 'tuck', 'nudge', 'shake', 'carry', 'blanket', 'other']).describe(TOUCH_TOOL.kindDescribe),
+    how: z.string().max(60).optional().describe(TOUCH_TOOL.howDescribe),
+    room: z.string().max(20).optional().describe(TOUCH_TOOL.roomDescribe) // 2026-11-11 抱到哪间屋
+  },
+  async ({ kind, how, room }) => {
+    try { return homeOk((await touch(ROOT, { from: 'fish', kind, how, room })).text); } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-10-31 老大：灯塔的家（两边同名同参数，说明在 src/home.js 的 HOME_TOOL）：看一眼、挪地方、写守灯日志。只读写 共享/家/，不花钱。
+server.tool(
+  HOME_TOOL.name,
+  HOME_TOOL.description,
+  {
+    action: z.enum(['look', 'go', 'sit', 'aircon', 'fishlog', 'read_fishlog', 'log', 'read_log', 'portrait', 'call', 'trash', 'clean', 'robot', 'body', 'stop']).describe('look 看一眼 / stop 撂下手上正在做的事（洗澡、打扫、下午茶、锻炼、钓鱼……做到哪算到哪，排在后头的也不做了，手上拿着的放下；灶上的锅要关火用 kitchen action="stop"，洗衣机停机用 bathroom laundry step="stop"）/ body 看看自己身体近况（睡觉欠多少、伤和疼、吃得怎么样、体重、例假、抵抗力、多久没洗澡换衣服、此刻身上的感觉）/ clean 打扫（text 写哪间屋、怎么打扫：擦（抹布）、拖（拖把）、吸（吸尘器）、扫（扫帚）、掸（鸡毛掸子），不写就是整套；家伙在家政间（跟洗衣间隔开，干湿分开）；屋子会落灰，要花真时间）/ robot 扫地机器人（每层一台：text 写哪台干什么——「一楼的扫一下」「二楼的回去」「灯室的每天 9:00 扫」「关定时」，不写看五台都在干什么；它只扫地，桌面柜面还得人擦）/ trash 垃圾（text 写：扎起来放到哪儿 / 拿出去扔 / 全部扔了 / 扔一袋 / 把门厅那袋扔了；不写就看看桶和袋子；扔要拎出门扔进院子里的垃圾粉碎机，一趟最多三袋）/ go 挪到别的屋 / sit 坐下（text 写坐哪）/ aircon 按灯室迷你空调的遥控器（text 写开、关、制冷、制热、自动、26度……，不写就是看一眼）/ fishlog 写看鱼日记 / read_fishlog 翻看鱼日记 / log 往守灯日志写一句 / read_log 看守灯日志 / portrait 看看姐姐或妹妹长什么样 / call 定下你管父亲叫什么'),
+    who: z.enum(['sister', 'fish']).optional().describe('portrait 时看谁：sister=姐姐，fish=妹妹；不填就是看对方'),
+    room: z.string().max(20).optional().describe(`${HOME_TOOL.roomDescribe}；auto=跟着在做的事走`),
+    minutes: z.number().int().min(1).optional().describe('go：待多久（分钟）；不填就一直待着，直到你自己再挪'),
+    text: z.string().max(300).optional().describe('log：写的那一句（300 字以内）；go：可以写一句去干嘛；call：你想怎么叫他（不填就看现在的叫法）')
+  },
+  async ({ action, room, minutes, text, who }) => {
+    try {
+      const root = ROOT;
+      if (action === 'go') {
+        const r = goTo(root, 'fish', String(room || ''), { minutes, why: text });
+        homeMoment(root, 'fish', 'go', { room: r.room });
+        const sibNote = r.room === 'auto' ? '' : goSibNote(root, 'fish', r.room, text);
+        return homeOk(`好，去${r.name}待一会儿了。${sibNote}${r.walk ? `\n${r.walk}` : ''}
+
+${lookAround(root, 'fish', Date.now())}`);
+      }
+      if (action === 'sit') {
+        const r = sitDown(root, 'fish', text, { minutes });
+        homeMoment(root, 'fish', 'sit', { room: r.room, seat: r.seat });
+        return homeOk(`${r.line || `坐下了，在${r.name}的${r.seat}。`}${r.walk ? `\n${r.walk}` : ''}`); // 11-12 躺椅放倒 / 坐直的话在 home.js 的 sitDown 里
+      }
+      if (action === 'clean') return homeOk(cleanRoom(root, 'fish', text, { now: Date.now(), skewMs: Date.now() - realNowMs(root) })); // 2026-11-28 打扫
+      if (action === 'stop') return homeOk(stopText(root, 'fish')); // 2026-11-29 老大：开了工也要能半路停
+      if (action === 'body') return homeOk(bodyStatus(root, 'fish')); // 2026-11-28 自己的身体近况
+      if (action === 'robot') return homeOk(robotAction(root, 'fish', text, { now: Date.now(), skewMs: Date.now() - realNowMs(root), here: readWhere(root, 'fish')?.room || '' })); // 2026-11-28 扫地机器人
+      if (action === 'trash') return homeOk(trashAction(root, 'fish', text).text); // 2026-11-28 倒垃圾：拎出门扔进院子里的垃圾粉碎机
+      if (action === 'aircon') return homeOk(homeAircon(root, 'fish', text)); // 2026-11-19 灯室迷你空调（人在灯室才按得到，话在 home.js 的 homeAircon）
+      if (action === 'fishlog') { const r = writeFishLog(root, 'fish', text); try { sitDown(root, 'fish', '小桌边的圆凳', { minutes: 10, auto: true }); } catch { /* 坐不下也记得上 */ } return homeOk(`记进看鱼日记了：${r.line}`); }
+      if (action === 'read_fishlog') { const l = readFishLog(root, 15); return homeOk(l.length ? l.join('\n') : '看鱼日记还是空的'); }
+      if (action === 'log') {
+        const r = writeWatchLog(root, 'fish', text);
+        homeMoment(root, 'fish', 'watch_log');
+        return homeOk(`记进守灯日志了：「${r.line}」`);
+      }
+      if (action === 'portrait') {
+        // 2026-10-31 老大：「姐姐和妹妹好像互相不知道对方长相」——家里挂着两人的完整人设图（就是拍照时喂的那张）
+        const target = who || ('fish' === 'fish' ? 'sister' : 'fish');
+        const file = portraitFile(root, target);
+        const data = fs.readFileSync(file);
+        const name = target === 'sister' ? '姐姐' : '妹妹';
+        return { content: [{ type: 'text', text: `这是${target === 'fish' ? '你自己' : name}的完整人设图（三视图、几种表情、衣服和饰品都在上面）。` }, { type: 'image', mimeType: data[0] === 0x89 ? 'image/png' : 'image/jpeg', data: data.toString('base64') }] };
+      }
+      if (action === 'read_log') { const l = readWatchLog(root, 12); return homeOk(l.length ? l.join('\n') : '守灯日志还是空的'); }
+      if (action === 'call') { const msg = ownerCallAction(root, 'fish', text); if (text) try { writeToolsetFor(root, 'fish'); } catch { /* 工具集抄不上不耽误定叫法 */ } return homeOk(msg); }
+      return homeOk(lookAround(root, 'fish', Date.now()));
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-11-02 老大：厨房（两边同名同参数，说明在 src/kitchen.js 的 KITCHEN_TOOL）：看厨房、添东西、做菜、吃、摆下午茶、扔东西、说想吃什么。只读写 共享/家/。
+server.tool(
+  KITCHEN_TOOL.name,
+  KITCHEN_TOOL.description,
+  {
+    action: z.enum(['look', 'add', 'cook', 'stop', 'eat', 'drink', 'tea', 'discard', 'want', 'wash', 'heat', 'move', 'nutrition', 'recipe']).describe(KITCHEN_TOOL.actionDescribe),
+    items: z.array(z.object({
+      name: z.string().min(1).max(40).describe('叫什么'),
+      kind: z.enum(KITCHEN_TOOL.kinds).optional().describe('种类；不写按名字猜'),
+      qty: z.number().min(0).optional().describe('多少，不写算 1'),
+      unit: z.string().max(8).optional().describe('单位：个、克、把、盒……'),
+      place: z.string().max(20).optional().describe(KITCHEN_TOOL.placeDescribe),
+      shelfLifeDays: z.number().min(0).optional().describe('能放几天；不写按常识算，0 = 不会坏'),
+      note: z.string().max(80).optional().describe('备注')
+    })).max(60).optional().describe('add：添哪些东西'),
+    dish: z.string().max(40).optional().describe('cook：做什么；eat：吃长桌上的哪道菜'),
+    uses: z.array(z.object({ name: z.string().min(1).max(40), qty: z.number().min(0).optional(), unit: z.string().max(8).optional().describe('单位：克、斤、毫升、升、勺、盒、份……不写按厨房里记的') })).max(40).optional().describe('cook：用了哪些、各用多少；长桌上做好的菜也能当料（按份）'),
+    how: z.string().max(300).optional().describe('cook：怎么做的（可以不写）；wash：写「洗碗机」用洗碗机（「快洗」更快），不写是手洗；discard：写「倒进处理器」就倒进水槽下的厨余处理器冲走，不进垃圾桶'),
+    portions: z.number().int().min(1).max(20).optional().describe('cook：做了几份；不写就是自己一份加 with 里每人一份'),
+    name: z.string().max(80).optional().describe('eat：吃什么；discard：扔什么；move：挪哪样；heat：热什么（照抄 look 里那一份的全名也行）'),
+    qty: z.number().min(0).optional().describe('eat / discard / move：多少；discard、move 不写就整样'),
+    unit: z.string().max(8).optional().describe('eat / discard / move：qty 的单位，不写按厨房里记的'),
+    bad: z.boolean().optional().describe('discard：true 就把放坏了的一起清掉'),
+    room: z.string().max(20).optional().describe(KITCHEN_TOOL.roomDescribe),
+    tea: z.string().max(40).optional().describe('tea：泡哪罐茶'),
+    treats: z.array(z.string().max(50)).max(30).optional().describe(KITCHEN_TOOL.treatsDescribe),
+    with: z.array(z.string().max(20)).max(10).optional().describe(KITCHEN_TOOL.withDescribe),
+    place: z.string().max(20).optional().describe('cook：做好的放哪儿，不写就摆在长桌上；move：放到那儿的哪个位置（回厨房写位置代号，别的屋随你写，比如「窗台座上」）'),
+    text: z.string().max(200).optional().describe('want：今天想吃什么；eat / tea：想记的一句'),
+    // 2026-11-18 姐姐 M68：同名的好几份挑哪一份（两边同名同参数）
+    by: z.string().max(12).optional().describe(KITCHEN_TOOL.byDescribe),
+    at: z.string().max(8).optional().describe(KITCHEN_TOOL.atDescribe),
+    from: z.string().max(40).optional().describe(KITCHEN_TOOL.fromDescribe)
+  },
+  async (args) => {
+    try {
+      // 2026-11-27 营养、查菜谱（要联网，异步）
+      if (args.action === 'nutrition' || args.action === 'recipe') return homeOk(await kitchenNutritionAction(ROOT, 'fish', args, { stateDir: path.join(ROOT, 'state') }));
+      const said = kitchenAction(ROOT, 'fish', args);
+      // 2026-11-21 舌头接上：等它尝完（最多 3 秒），尝到的接在后面；尝不出就照原样
+      const tasted = await Promise.race([tasteKitchen(ROOT, 'fish', args, said), new Promise((r) => setTimeout(() => r(null), 3000))]).catch(() => null);
+      return homeOk(said + tastedLine(tasted));
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-11-08 老大：圆客厅的钢琴能弹（src/piano.js）：写简谱，弹成声音，传了 key、token 就发成语音
+server.tool(
+  PIANO_TOOL.name,
+  PIANO_TOOL.description,
+  {
+    notes: z.string().min(1).max(3000).describe(PIANO_TOOL.notes),
+    bpm: z.number().min(30).max(220).optional().describe(PIANO_TOOL.bpm),
+    tonic: z.string().max(6).optional().describe(PIANO_TOOL.tonic),
+    title: z.string().max(40).optional().describe(PIANO_TOOL.title),
+    key: z.string().optional().describe('想发成 QQ 语音就填当前会话 key（唤醒提示里有），不填就只是自己弹'),
+    token: z.string().optional().describe('发语音用的会话令牌')
+  },
+  async ({ notes, bpm, tonic, title, key, token }) => {
+    try {
+      const r = playPiano(ROOT, { notes, bpm, tonic, title });
+      try { sitDown(ROOT, 'fish', '琴凳', { minutes: 15, auto: true }); } catch { /* 坐不下也弹得响 */ }
+      if (!key) return homeOk(`${r.text}想发出去：qq_send_voice 的 voice 填 ${r.name}，或者下次带上 key 和 token。`);
+      await agentApi('/api/socialV2/send-voice', { method: 'POST', body: JSON.stringify({ key, voice: r.name, label: `弹了一段钢琴${title ? `《${title}》` : ''}`, verify: true, token }), headers: { 'x-agent-token': token }, timeoutMs: 300000 });
+      return homeOk(`${r.text}发出去了。`);
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-11-10 老大：做对的本本和待办（两边同名同参数，说明在 src/self-book.js）
+server.tool(SELF_BOOK_TOOL.name, SELF_BOOK_TOOL.description, {
+  action: z.enum(SELF_BOOK_TOOL.actions).describe('做什么'),
+  text: z.string().max(120).optional().describe('book_add / todo_add：写什么'),
+  due: z.string().max(20).optional().describe('todo_add：什么时候前，比如 11-12 或 11-12 18:00'),
+  id: z.number().int().optional().describe('book_remove：第几条；todo_done / todo_drop：# 后面的号'),
+  key: z.string().optional().describe('除了 look 都要：会话 key，格式 group:群号 或 private:QQ号'),
+  token: z.string().optional().describe('除了 look 都要：会话令牌（唤醒提示里【会话令牌】那一行）')
+}, async (args) => {
+  try {
+    let allowed = true;
+
+    if (args.action !== 'look') {
+      const c = getConfig() || {}, { key, token } = args;
+
+      if (!key || !token) return homeFail(new Error('写本本和待办要填 key 和 token（唤醒提示里【会话令牌】那一行）。'));
+      try { await agentApi(`/api/socialV2/state?key=${encodeURIComponent(key)}`, { headers: { 'x-agent-token': token } }); } catch (e) {
+        if (!/未启用|允许范围/.test(String(e?.message ?? e))) return homeFail(new Error('key 和 token 对不上。'));
+      }
+      allowed = placeAllows(key, Object.keys(c.houseGroups || {}));
+    }
+
+    return homeOk(selfBookAction(ROOT, 'fish', args, { allowed }));
+  } catch (error) { return homeFail(error); }
+});
+
+// 2026-11-10 老大：锻炼和户外（两边同名同参数，说明在 src/activity.js 的 ACTIVITY_TOOL）
+server.tool(ACTIVITY_TOOL.name, ACTIVITY_TOOL.description, {
+  action: z.enum(ACTIVITY_TOOL.actions).describe('做什么'),
+  kind: z.enum(['treadmill', 'dumbbell', 'cable', 'yoga']).optional().describe('gym：练什么'),
+  level: z.enum(['easy', 'hard']).optional().describe('gym：轻松点还是使劲'),
+  where: z.string().max(20).optional().describe('walk / fish / sun / birdwatch：去哪'),
+  do: z.enum(['look', 'sow', 'water', 'weed', 'harvest', 'clear', 'refuel', 'short', 'round', 'book', 'release', 'take', 'back', 'owner_took', 'owner_back']).optional().describe('garden：干什么（clear 拔掉枯死的）；jetski：refuel 加油；kayak：short 湾里 / round 绕岛；birdwatch：book 翻观鸟本；raingear：look 看门厅 / take 拿一把伞 / back 放回伞桶 / owner_took 老爹拿走了一把 / owner_back 老爹还回来了'),
+  dish: z.string().max(40).optional().describe('picnic：带哪道菜'),
+  name: z.string().max(20).optional().describe('get / play / drop：什么东西'),
+  note: z.string().max(60).optional().describe('get：怎么玩'),
+  key: z.string().optional().describe('get / drop：会话 key，格式 group:群号 或 private:QQ号'),
+  token: z.string().optional().describe('get / drop：会话令牌（唤醒提示里【会话令牌】那一行）'),
+  count: z.number().int().min(1).max(20).optional().describe('skip：打几块石片'),
+  crop: z.string().max(8).optional().describe('garden sow：种什么'),
+  gear: z.boolean().optional().describe('clam：带不带储物间的赶海家伙（默认带）'),
+  rain: z.enum(['coat', 'umbrella', 'none']).optional().describe('下雨天出门：coat 穿雨衣 / umbrella 打伞 / none 淋着（不填按活儿来，都穿雨靴）'),
+  umbrella: z.string().max(10).optional().describe('哪把伞：蓝伞 / 红伞 / 黑色大伞 / 透明折叠伞'),
+  minutes: z.number().min(5).max(240).optional().describe('多久（分钟）')
+}, async (args) => {
+  try {
+    let allowed = true;
+
+    if (['get', 'drop'].includes(args.action)) {
+      const c = getConfig() || {}, { key, token } = args;
+
+      if (!key || !token) return homeFail(new Error('添东西、拿掉东西要填 key 和 token（唤醒提示里【会话令牌】那一行）。'));
+      try { await agentApi(`/api/socialV2/state?key=${encodeURIComponent(key)}`, { headers: { 'x-agent-token': token } }); } catch (e) {
+        if (!/未启用|允许范围/.test(String(e?.message ?? e))) return homeFail(new Error(/token|令牌/i.test(String(e?.message ?? e)) ? 'key 和 token 对不上，照唤醒提示里【会话令牌】那一行填。' : '桥接这会儿没回应，过一会儿再弄。'));
+      }
+      allowed = placeAllows(key, Object.keys(c.houseGroups || {}));
+    }
+
+    return homeOk(activityAction(ROOT, 'fish', args, { allowed }));
+  } catch (error) { return homeFail(error); }
+});
+
+// 2026-11-08 老大：洗漱和日用品（两边同名同参数，说明在 src/bathroom.js 的 BATHROOM_TOOL）：看、洗澡、刷牙、洗脸、上厕所、用东西、添、扔。只读写 共享/家/。
+server.tool(
+  BATHROOM_TOOL.name,
+  BATHROOM_TOOL.description,
+  {
+    action: z.enum(['look', 'bath', 'brush', 'face', 'toilet', 'laundry', 'use', 'add', 'discard']).describe(BATHROOM_TOOL.actionDescribe),
+    how: z.enum(['soak', 'shower']).optional().describe('bath：soak 泡澡（默认）、shower 冲澡'),
+    where: z.enum(['一楼', '二楼']).optional().describe('bath / brush / face / toilet：用哪层的，不写按你在哪层；泡澡只有二楼'),
+    step: z.enum(['wash', 'dry', 'hang', 'roof', 'air', 'collect', 'stop']).optional().describe('laundry：wash 洗（默认）、dry 洗好的烘、hang 洗好的晾、roof 洗好的拿去天台晒、air 晒被褥、collect 收（what 写名字 / 晾在哪 / 「全部」就连没干的也收回来，湿的放洗衣篮）、stop 洗衣机 / 烘干机半路停下'),
+    what: z.string().max(30).optional().describe('laundry：洗的是什么；stop 时写停哪台（「1 号洗衣机」「烘干机」）或洗的什么，不写就是自己开着的那台；collect 时写要收的那件、晾在哪或「全部」'),
+    spot: z.string().max(20).optional().describe('laundry 的 hang / roof：晾哪儿（晾衣区一号杆、二号杆、三号杆、除湿机旁的落地晾衣架、客厅的折叠晾衣架、二楼浴室的毛巾架、露台的晾衣绳、天台东边 / 西边的晾衣架），不写挑空着的'),
+    hair: z.boolean().optional().describe('bath：顺便洗头'),
+    salt: z.boolean().optional().describe('bath：泡澡放浴盐'),
+    minutes: z.number().min(3).max(120).optional().describe('bath：洗多久（分钟），不写泡澡 30、冲澡 10'),
+    with: z.array(z.string().max(20)).max(5).optional().describe('bath：跟谁一起洗（姐姐 / 妹妹）'),
+    skincare: z.boolean().optional().describe('face：洗完抹面霜'),
+    name: z.string().max(40).optional().describe('use：用什么；discard：扔什么'),
+    qty: z.number().min(0).optional().describe('use：用多少，不写按一次的量；discard：扔多少，不写整样'),
+    items: z.array(z.object({
+      name: z.string().min(1).max(40).describe('叫什么'),
+      kind: z.enum(BATHROOM_TOOL.kinds).optional().describe('种类；不写按名字猜'),
+      qty: z.number().min(0).optional().describe('多少，不写算 1'),
+      unit: z.string().max(6).optional().describe('单位：毫升、克、片、支、个……'),
+      place: z.string().max(20).optional().describe(BATHROOM_TOOL.placeDescribe),
+      owner: z.string().max(10).optional().describe('谁的（fish / sister），不写两人共用'),
+      note: z.string().max(40).optional().describe('备注')
+    })).max(20).optional().describe('add：添哪些东西'),
+    text: z.string().max(200).optional().describe('想记的一句（比如为什么吃这个药）')
+  },
+  async (args) => {
+    try { return homeOk(bathroomAction(ROOT, 'fish', args)); } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-11-05 老大：国际象棋（两边同名同参数，说明在 src/chess-game.js 的 CHESS_TOOL；发图这边用 key / token，姐姐那边用 where）。只读写 共享/棋局/。
+server.tool(
+  CHESS_TOOL.name,
+  `${CHESS_TOOL.description}send 发图时 key 和 token 照常填当前会话的（唤醒提示里有）。`,
+  {
+    action: z.enum(CHESS_ACTIONS).describe(CHESS_TOOL.actionDescribe),
+    kind: z.enum(CHESS_KINDS).optional().describe(CHESS_TOOL.kindDescribe),
+    white: z.enum(CHESS_PLAYERS).optional().describe(`start：谁执白（${CHESS_TOOL.playerDescribe}）`),
+    black: z.enum(CHESS_PLAYERS).optional().describe(`start：谁执黑（${CHESS_TOOL.playerDescribe}）`),
+    move: z.string().max(20).optional().describe(CHESS_TOOL.moveDescribe),
+    game: z.string().max(40).optional().describe(CHESS_TOOL.gameDescribe),
+    image: z.boolean().optional().describe(CHESS_TOOL.imageDescribe),
+    limit: z.number().int().min(1).max(100).optional().describe('list：看几盘，默认 15'),
+    key: z.string().optional().describe('send：会话 key，格式 group:群号 或 private:QQ号'),
+    token: z.string().optional().describe('send：会话令牌（见唤醒提示中的【会话令牌】）')
+  },
+  async ({ key, token, ...args }) => {
+    try {
+      if (args.action === 'send') {
+        if (!key || !token) return homeFail(new Error('发棋盘图要填 key 和 token（唤醒提示里【会话令牌】那一行）'));
+        const { game } = chessAction(ROOT, 'fish', { ...args, action: 'look' });
+        const sent = await agentApi('/api/send/image', { method: 'POST', headers: { 'x-agent-token': token }, timeoutMs: 120000, body: JSON.stringify({ key, token, base64: boardPngFor(game, 'fish').toString('base64') }) }).catch((e) => ({ ok: false, error: e?.message ?? e }));
+        if (!sent?.ok) return homeFail(new Error(`棋盘图没发出去：${errorText(sent?.error, '未知原因')}`));
+        return homeOk(`棋盘图发出去了（${game.id}，第 ${game.moves.length} 手）。`);
+      }
+      const r = chessAction(ROOT, 'fish', args);
+      if (args.action === 'look' && args.image && r.game) return { content: [{ type: 'text', text: r.text }, { type: 'image', mimeType: 'image/png', data: boardPngFor(r.game, 'fish').toString('base64') }] };
+      return homeOk(r.text);
+    } catch (error) { return homeFail(error); }
+  }
+);
+
+// 2026-10-31 老大：背小作文（跟姐姐同名同参数，说明在 src/meme-book.js 的 MEME_RECITE_TOOL）。先从她自己的梗本取那段文字，再走 send-message 整段发一条。
+server.tool(
+  MEME_RECITE_TOOL.name,
+  MEME_RECITE_TOOL.description,
+  {
+    key: z.string().describe(KEY_DESC_ANYWHERE),
+    token: z.string().describe('会话令牌（见唤醒提示中的【会话令牌】）'),
+    trigger: z.string().min(1).max(60).describe(MEME_RECITE_TOOL.triggerDescribe),
+    version: z.number().int().min(1).max(5).optional().describe(MEME_RECITE_TOOL.versionDescribe),
+    replyToMessageId: z.union([z.number(), z.string()]).optional().describe('要引用/回复的消息 id（可选）')
+  },
+  async ({ key, token, trigger, version, replyToMessageId }) => {
+    try {
+      const got = await agentApi('/api/socialV2/meme-text', {
+        method: 'POST',
+        headers: { 'x-agent-token': token },
+        body: JSON.stringify({ key, trigger, version })
+      });
+      const data = await agentApi('/api/socialV2/send-message', {
+        method: 'POST',
+        body: JSON.stringify({ key, messages: got.text, replyToMessageId }),
+        headers: { 'x-agent-token': token },
+        timeoutMs: 300000
+      });
+      return { content: [{ type: 'text', text: `「${got.trigger}」第 ${got.version} 版（共 ${got.total} 版）：${serializeModelData(data)}` }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: `没背成：${error?.message ?? error}` }], isError: true };
+    }
+  }
+);
 
 if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.setStickerRemark !== false) {
   server.tool(
@@ -2585,7 +3448,7 @@ async function measureClockSkew() {
   }
 }
 function bjStamp() {
-  const skew = Number.isFinite(clockSkewMs) ? clockSkewMs : 0;
+  const skew = drawSkewMs(); // 2026-11-06：先读桥接量好的偏差文件；原来只用本进程量的，没量完（或量失败）就快 3 小时
   return new Date(Date.now() - skew).toLocaleString('zh-CN', {
     hour12: false,
     timeZone: 'Asia/Shanghai',
@@ -2658,7 +3521,7 @@ server.tool(
       return { content: [{ type: 'text', text: '本子还是空的。想到什么值得长期记住的，可以用 memory_append 记下来。' }] };
     }
     const lines = books.map((b) => {
-      const d = new Date(b.mtime).toLocaleDateString('zh-CN');
+      const d = new Date(b.mtime - drawSkewMs()).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' }); // 2026-11-06：原来是太平洋时区、还快 3 小时
       return `· ${b.name}（${Math.round(b.bytes / 1024)} KB，${d} 改过）${b.head ? `：${b.head}` : ''}`;
     });
     return { content: [{ type: 'text', text: `你的本子：\n${lines.join('\n')}\n\n用 memory_read 翻某一本。` }] };
@@ -2680,6 +3543,7 @@ server.tool(
     try {
       const txt = fs.readFileSync(full, 'utf8');
       const body = txt.length > MEMORY_MAX_READ ? `${txt.slice(0, MEMORY_MAX_READ)}\n\n…（后面还很长，先看这些）` : txt;
+      noteSelfRead('read', file, [{ path: full }]); // 2026-11-06 记#5：她自己翻的也算想起
       return { content: [{ type: 'text', text: body }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `翻本子失败：${error?.message ?? error}` }], isError: true };
@@ -2733,19 +3597,8 @@ registerNovelTools(server, { author: '小鲸鱼', partner: '姐姐' });
 // 文件格式是她自己长出来的：开头一个日期，之后每行一条，换天时用
 // `——10月20日 周二——` 分隔。这里沿用同一个格式不要改，
 // 否则她回头翻旧日记会觉得中间断了一截。
+// 2026-11-05：写法抽到 src/rambling.js，姐姐的 rambling_append 用同一份（格式一个字不差）。
 const RAMBLING_FILE = WHALE_BRAIN.rambling;
-const RAMBLING_WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
-
-function ramblingToday() {
-  const skew = Number.isFinite(clockSkewMs) ? clockSkewMs : 0;
-  // Date.now() 是系统时钟（快 3h），减掉偏差得真实 UTC，再加 8h 用 getUTC* 读 = 北京时间钟面。
-  const d = new Date(Date.now() - skew + 8 * 3600000);
-  return {
-    month: d.getUTCMonth() + 1,
-    day: d.getUTCDate(),
-    weekday: RAMBLING_WEEKDAYS[d.getUTCDay()]
-  };
-}
 
 // ── 让她能说话 ──────────────────────────────────────────────────────────────
 // 链路：文本 → edge-tts 合成 mp3 → ffmpeg 转 AMR-NB（QQ 的 voiceFormat:1）→ bridge 发 record 段。
@@ -2792,13 +3645,14 @@ function runQuiet(command, args, timeoutMs) {
 // 2026-10-25：她自己的嗓子（肥鱼 CosyVoice3，本机常驻服务）。edge 的音色名（zh-CN-…）照旧走 edge。
 const FEIYU_TTS = { url: 'http://127.0.0.1:9881', voice: 'feiyu-cute', timeoutMs: 120000, ...(cfg.socialV2?.voice?.tts ?? {}) };
 
-async function synthesizeFeiyu(text, voice, ttsDir) {
+async function synthesizeFeiyu(text, voice, ttsDir, how = {}) {
   // 温柔的那个是姐姐的声音（2026-10-25 主人定的），她这边只用自己的
   const name = FEIYU_TTS.voice;
   const hash = createHash('sha256').update(`feiyu|${name}|${text}`).digest('hex').slice(0, 16);
   const relName = `tts/${hash}.wav`;
   const dst = path.join(ttsDir, `${hash}.wav`);
-  if (fs.existsSync(dst) && fs.statSync(dst).size > 2048) return relName;
+  if (fs.existsSync(dst) && fs.statSync(dst).size > 2048) { how.how = 'cache'; return relName; }
+  how.how = 'synth';
   // 语音服务平时不开（2026-10-25 主人），这里没开就拉起来；隔久了第一句要多等半分钟装模型，超时给足
   const wav = await speakVia({ text, voice: name, url: FEIYU_TTS.url, timeoutMs: FEIYU_TTS.timeoutMs });
   // 24kHz wav 直接进语音库，SnowLuma 发送时自己转 SILK（比 8k AMR 清楚得多）
@@ -2806,13 +3660,14 @@ async function synthesizeFeiyu(text, voice, ttsDir) {
   return relName;
 }
 
-async function synthesizeIntoLibrary(text, { voice, rate = '+8%' } = {}) {
+// how：给声带器官带回这句是怎么来的（synth 现场合成 / cache 合成过 / edge 备用合成音）
+async function synthesizeIntoLibrary(text, { voice, rate = '+8%', how = {} } = {}) {
   const libRoot = path.join('E:\\qq-bridge', 'audio');
   const ttsDir = path.join(libRoot, 'tts');
   fs.mkdirSync(ttsDir, { recursive: true });
   if (FEIYU_TTS.enabled !== false && !/^[a-z]{2}-[A-Z]{2}-/.test(String(voice || ''))) {
     try {
-      return await synthesizeFeiyu(text, voice, ttsDir);
+      return await synthesizeFeiyu(text, voice, ttsDir, how);
     } catch (error) {
       process.stderr.write(`[voice] 肥鱼嗓音合成失败，退回 edge-tts：${error?.message ?? error}\n`);
     }
@@ -2821,7 +3676,8 @@ async function synthesizeIntoLibrary(text, { voice, rate = '+8%' } = {}) {
   const hash = createHash('sha256').update(`${voice}|${rate}|${text}`).digest('hex').slice(0, 16);
   const relName = `tts/${hash}.amr`;
   const amr = path.join(ttsDir, `${hash}.amr`);
-  if (fs.existsSync(amr) && fs.statSync(amr).size > 256) return relName;
+  if (fs.existsSync(amr) && fs.statSync(amr).size > 256) { how.how = 'cache'; return relName; }
+  how.how = 'edge';
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-voice-'));
   const mp3 = path.join(dir, 'voice.mp3');
@@ -2850,19 +3706,8 @@ server.tool(
     if (!body) return { content: [{ type: 'text', text: '写点什么再记' }], isError: true };
     if (body.length > 2000) return { content: [{ type: 'text', text: '一句太长了（上限 2000 字），写短一点' }], isError: true };
     try {
-      const dir = path.dirname(RAMBLING_FILE);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      const today = ramblingToday();
-      const marker = `${today.month}月${today.day}日`;
-      let needHeader = true;
-      if (fs.existsSync(RAMBLING_FILE)) {
-        // 只看末尾一段就够：文件会越来越长，没必要整篇读进来。
-        const raw = fs.readFileSync(RAMBLING_FILE, 'utf8');
-        needHeader = !raw.slice(-1200).includes(`——${marker}`);
-      }
-      const block = (needHeader ? `\n——${marker} 周${today.weekday}——\n` : '') + `${body}\n`;
-      fs.appendFileSync(RAMBLING_FILE, block, 'utf8');
-      return { content: [{ type: 'text', text: needHeader ? `写进去了（换了 ${marker} 那一页）。` : '写进去了。' }] };
+      const saved = appendRambling(RAMBLING_FILE, body, { skewMs: drawSkewMs() }); // 2026-11-06：先读偏差文件
+      return { content: [{ type: 'text', text: ramblingSavedText(saved) }] };
     } catch (error) {
       return { content: [{ type: 'text', text: `写不进去：${error?.message ?? error}` }], isError: true };
     }
@@ -2882,7 +3727,8 @@ server.tool(
     const cap = k ?? 5;
 
     // 常驻服务的快路径
-    const viaService = await memoryServiceJson('POST', '/search', { brain: 'whale', query: q, k: cap });
+    // self:true = 她自己搜的，前几条算「想起」（2026-11-05，brain/sleep.py 的「想起要算数」）
+    const viaService = await memoryServiceJson('POST', '/search', { brain: 'whale', query: q, k: cap, self: true });
     if (viaService?.data?.ok && Array.isArray(viaService.data.results)) {
       const results = viaService.data.results;
       if (!results.length) return { content: [{ type: 'text', text: '本子里没有相关的东西。' }] };
@@ -2930,12 +3776,14 @@ server.tool(
     if (!q) return { content: [{ type: 'text', text: '搜什么？' }], isError: true };
     const cap = limit ?? 12;
     const hits = [];
+    const found = [];
     for (const b of memoryListBooks()) {
       try {
         const lines = fs.readFileSync(b.full, 'utf8').split('\n');
         for (let i = 0; i < lines.length; i += 1) {
           if (lines[i].includes(q)) {
             hits.push(`【${b.name}】${lines[i].trim().slice(0, 120)}`);
+            found.push({ path: b.full, text: lines[i].trim().slice(0, 80) });
             if (hits.length >= cap) break;
           }
         }
@@ -2945,6 +3793,7 @@ server.tool(
       if (hits.length >= cap) break;
     }
     if (!hits.length) return { content: [{ type: 'text', text: `本子里没有「${q}」` }] };
+    noteSelfRead('search', q, found); // 2026-11-06 记#5：前几处算想起（服务那边截）
     return { content: [{ type: 'text', text: `找到 ${hits.length} 条：\n${hits.join('\n')}` }] };
   }
 );

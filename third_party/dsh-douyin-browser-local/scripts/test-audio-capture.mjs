@@ -71,6 +71,7 @@ test('transcribe timeout attaches nothing and aborts the adapter signal', async 
   const result = await controller.capture(1);
   assert.equal(result.frames.length, 3);
   assert.equal('audio' in result, false);
+  assert.match(result.observation.note, /听写没赶上/, '超时要说清是没赶上，不是没声音');
   assert.ok(Date.now() - started < 1000 + 300 + 800, '超时不能拖太久');
   assert.equal(captured.aborted, true);
 });

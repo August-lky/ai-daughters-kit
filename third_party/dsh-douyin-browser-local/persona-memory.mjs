@@ -7,7 +7,9 @@ export const LEGACY_ROLE_CARD_FILE = 'D:/codex分局/大肥鱼/persona/role-card
 export const GENERATED_START = '<!-- DOUYIN_PERSONA_GENERATED:START -->';
 export const GENERATED_END = '<!-- DOUYIN_PERSONA_GENERATED:END -->';
 const MAX_CARD_BYTES = 65_536;
-const MAX_STATE_BYTES = 8 * 1024 * 1024;
+// 本机补丁（2026-10-31）：8MB → 24MB。兴趣和兴趣引用的证据从不归档（qq-bridge 的 douyin-persona-archive 每小时只挪 3 天前的观看），
+// 10-31 整理完还有 7.07MB，她一天刷多点就会顶到 8MB、自主观看跟着停。
+const MAX_STATE_BYTES = 24 * 1024 * 1024;
 const SOURCES = new Set(['api', 'dsh']);
 const WAIT = new Int32Array(new SharedArrayBuffer(4));
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -296,6 +298,12 @@ export class PersonaMemory {
       this.syncCard(state);
       return this.snapshot();
     });
+  }
+  // 本机补丁（2026-10-31）：按观察编号在全部证据里找（snapshot 只给最近 20 条）。
+  // 评论草稿要等她醒来确认、下次刷视频时才发，那时这条早滚出最近 20 条了。
+  findObservation(evidenceId) {
+    const found = this.readFiles().state?.observations.find(item => item.id === evidenceId);
+    return found ? structuredClone(found) : null;
   }
   snapshot() {
     const files = this.readFiles(), state = files.state ?? initial(0);

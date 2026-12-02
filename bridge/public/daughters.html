@@ -1,17 +1,27 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
+<script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>她们俩</title>
 <!--
   2026-10-29 老大：她们俩的页面（控制台施工单 A）。小鲸鱼和克劳德姐姐并排，看她们此刻在干什么、身体和心情、记忆和成长、
-  在外面玩的、运行情况，还能给她们留话、叫醒、让她睡、开关激素影子、切思考强度。
+  在外面玩的、运行情况，还能给她们留话、叫醒、让她睡、开关激素、切思考强度。
   数据全部来自桥接的 /api/daughters/*、/api/live/*（路由在 src/daughters-console.js）；令牌取法同 console.html（?token= 进来存 localStorage，请求带 x-console-token）。
   原生 JS + 内联 SVG，不依赖外网，不用构建工具。读不到的地方显示「暂时读不到」，不报错。所有数据都用 textContent 写进页面（不拼 HTML）。
   这个页面只给老大看：页面、接口、文案里的东西不许出现在发给她们的提示里。
+  2026-10-30 老大：加「耳朵」（听过的歌、旋律图、她听完说了什么）。器官一个器官一块：后端在 src/daughters-data.js 的 organs 里登记，
+  这里在 ORGAN_VIEWS 里加一项画法就行（后面的神经通路、睡眠、心率照这样加）。
+  2026-10-30 老大：照这个办法加了身体（vitals）、神经（nerves）、关系（bonds）、睡眠和梦（sleep）四块，后端在 src/daughters-organs.js。
+  2026-10-30 老大：控制台内容太多，做了「人体总览页」public/body.html（剪影上点器官）。这一页现在是「全部区块」，顶部导航：人体｜全部区块｜大脑。
+  从人体页点进来的地址是 /daughters.html?who=fish|sister&view=<块>&sec=<小节>：只显示那一块（块名 = 每行的 id 去掉 row-：now / body / memory / outside / ear / vitals /
+  nerves / bonds / sleep / ops / act），再滚到带 data-sec 的小节并闪一下；顶上有「← 人体」和「显示全部区块」。不带 view 就是原来的长页面。
+  2026-10-30 老大（收尾）：加「说话队列和状态中心」一整行（id row-queue，?view=queue 单看，顶上跳转条里叫「说话队列」）：小鲸鱼那边几路在说、谁在排队、等了多久、
+  平均 / 最长等待，和状态中心的版本、心情、正在做的事、条目。数据来自桥接的 /api/speech-queue、/api/state-center（只读，同一个控制台令牌），每 5 秒刷新；姐姐一个会话一条链，没有这块。
 -->
-<style>
+<style data-daughters-cards>
+/* 全部区块页（daughters.html）和器官详情页（organ.html）共用的样式。唯一源头是这个文件：改完跑 node scripts/sync-daughters-cards.mjs，原样抄进两页的 <style data-daughters-cards>。 */
 :root{
   --bg:#f5f6f2; --card:#ffffff; --ink:#26312c; --muted:#6b776f; --line:#dde2da; --accent:#2a9d8f; --accent2:#c0562b;
   --chip:#eef2ec; --ok:#2f9e5b; --bad:#c0392b; --warn:#b7791f; --think:#7b61c9; --shadow:0 1px 3px rgba(30,50,40,.08);
@@ -85,6 +95,7 @@ pre.txt,.txt{white-space:pre-wrap;word-break:break-word;margin:0}
 .ctx .fl{height:100%;background:var(--accent)} .ctx .fl.hot{background:var(--warn)} .ctx .fl.hotter{background:var(--bad)}
 svg.chart{width:100%;height:auto;display:block}
 svg.chart text{fill:var(--muted);font-size:10px}
+.chart-tip{position:fixed;z-index:50;display:none;max-width:320px;padding:4px 8px;border-radius:6px;background:var(--ink);color:var(--bg);font-size:12px;line-height:1.4;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.2)}
 .legend{display:flex;flex-wrap:wrap;gap:3px 8px;margin:4px 0}
 .legend button{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:transparent;border-radius:999px;padding:0 8px;font-size:12px}
 .legend button.off{opacity:.4}
@@ -130,28 +141,228 @@ svg.chart text{fill:var(--muted);font-size:10px}
 dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);max-width:420px;padding:16px 18px}
 dialog::backdrop{background:rgba(0,0,0,.35)}
 dialog .btns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+/* 器官块（耳朵……） */
+.organ-item{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:8px 0;background:var(--bg)}
+.organ-item:first-child{margin-top:0}
+.organ-head{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline}
+.organ-head b{font-size:14px}
+.organ-main{display:flex;flex-wrap:wrap;gap:10px;margin-top:6px;align-items:flex-start}
+.thumb{width:150px;flex:none;border:1px solid var(--line);border-radius:6px;background:var(--card);overflow:hidden;cursor:zoom-in}
+.thumb img{display:block;width:100%;height:auto}
+.thumb.none{cursor:default;min-height:60px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12.5px;padding:6px;text-align:center}
+.organ-side{flex:1;min-width:200px}
+.nums{display:flex;flex-wrap:wrap;gap:4px 6px;margin:2px 0 6px}
+.nums .chip b{font-variant-numeric:tabular-nums}
+.nums .chip.key{background:var(--accent);color:#fff}
+.said{border-left:3px solid var(--accent);padding:2px 10px;margin:4px 0;background:var(--card)}
+.said .who{color:var(--muted);font-size:12px;margin-right:6px}
+/* 新器官块：身体 / 神经 / 关系 / 睡眠和梦 */
+.org-cols{display:flex;flex-wrap:wrap;gap:6px 24px}
+.org-col{flex:1 1 240px;min-width:0}
+.bar1.wide .nm{width:6.6em}
+.bars.w2{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.bar1 .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hist{display:flex;gap:6px;align-items:flex-end;margin:6px 0 4px;max-width:360px}
+.hcol{flex:1;text-align:center;font-size:11.5px;min-width:0}
+.hbar{background:var(--accent);border-radius:3px 3px 0 0;margin:0 auto;width:70%}
+.hn{font-variant-numeric:tabular-nums}
+.ngbox{max-width:620px}
+svg.ngraph{width:100%;height:auto;display:block;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+svg.ngraph .ng-t{fill:var(--muted);font-size:2.6px}
+@media (max-width:600px){main{padding:10px 8px 60px}.cbody{padding:8px}.bar1.wide .nm{width:5.6em}.big{font-size:26px}.bars,.bars.w2{grid-template-columns:1fr}}
+/* 只看一块（从人体页点进来）：隐藏别的行和跳转条 */
+body.view-one .row,body.view-one nav.jump{display:none}
+body.view-one .row.is-target{display:grid}
+/* 2026-11-05 老大：器官 / 身体类的块归到「人体」页签，不在「全部区块」长页面里显示（只能从人体页 ?view= 进来单看） */
+body:not(.view-one) .row.organ-only{display:none}
+.viewbar{display:none;margin:10px 14px 0;gap:6px 14px;align-items:center;flex-wrap:wrap}
+body.view-one .viewbar{display:flex}
+/* 2026-11-05 老大：从人体页「完整页 →」进来的是这个器官的详细状态页：顶上只有一个「← 返回身体」，全站顶栏、看谁切换、跳转条、「显示全部区块」都收起来 */
+body.from-body .bar,body.from-body #viewName,body.from-body #showAll{display:none !important}
+body.from-body .viewbar{position:sticky;top:0;z-index:20;margin:0;padding:10px 14px;background:var(--bg);border-bottom:1px solid var(--line)}
+body.from-body [data-sec]{scroll-margin-top:60px}
+.viewbar a.back{font-weight:600;text-decoration:none;border:1px solid var(--accent);border-radius:6px;padding:2px 12px}
+[data-sec]{scroll-margin-top:72px}
+@media (max-width:640px){[data-sec]{scroll-margin-top:210px}}
+[data-sec].hl{animation:hl 2.4s ease-out 1}
+@keyframes hl{0%,35%{box-shadow:0 0 0 3px var(--accent);border-radius:6px}100%{box-shadow:0 0 0 3px transparent}}
+.seg a{border:0;background:transparent;padding:4px 14px;border-right:1px solid var(--line);text-decoration:none;color:inherit;display:inline-block}
+.seg a:last-child{border-right:0}
+.seg a[aria-current="page"]{background:var(--accent);color:#fff}
+.seg a:not([aria-current]):hover{color:var(--accent)}
+#imgDlg{max-width:96vw;padding:8px}
+#imgDlg img{display:block;max-width:92vw;max-height:80vh;height:auto}
+</style>
+<style data-theme-dark>
+/* 控制台统一深色主题（2026-11-05，老大看了 3D 大脑页喜欢它的深色，要所有控制台页面都换成同款）。
+   这一份是唯一的源头：改这里，再跑 node scripts/sync-theme.mjs，脚本把它原样抄进每个页面 head 末尾那段带 data-theme-dark 标记的 style 里。
+   （不用 link 引用：桥接的令牌闸门要请求头，样式表请求带不了，会 403。）
+   做法：每个页面原来都有自己的深色（data-theme="dark"），sync 脚本另在 head 最前面放一行脚本把主题固定成深色，
+   这里再把各页共用的颜色变量统一成 3D 大脑那一套（深海军蓝底、青色强调、金色点缀），并照顾按钮、输入框、表格、对话框这些。
+   只改样子，不动功能。:root:root:root 是为了压过各页自己的 :root[data-theme] 和媒体查询（特异性更高、又在最后）。 */
+
+:root:root:root {
+  color-scheme: dark;
+  /* 3D 大脑的那一套 */
+  --t-bg: #010810; --t-bg2: #041222; --t-panel: #071626; --t-panel2: #0a1d31; --t-sunken: #030d18;
+  --t-line: #173450; --t-line2: #22496b; --t-ink: #d7ecff; --t-ink-strong: #f2f9ff; --t-dim: #8fb3cf; --t-dim2: #6c8fac;
+  --t-accent: #46dfff; --t-accent-ink: #02131f; --t-accent-soft: rgba(70, 223, 255, .14); --t-gold: #ffb43c;
+  --t-ok: #4fd8a0; --t-bad: #ff7a7a; --t-warn: #ffc46b;
+
+  /* 各页通用的名字（daughters / body / library / brain / home / soul / chess） */
+  --bg: var(--t-bg); --card: var(--t-panel); --panel: rgba(7, 22, 38, .93); --ink: var(--t-ink); --muted: var(--t-dim);
+  --line: var(--t-line); --accent: var(--t-accent); --accent2: var(--t-gold); --chip: #0c2136;
+  --ok: var(--t-ok); --bad: var(--t-bad); --warn: var(--t-warn); --warm: var(--t-gold); --think: #b39bff; --sleepc: #9aa8ff;
+  --shadow: 0 0 0 1px rgba(80, 190, 255, .06), 0 8px 24px rgba(0, 0, 0, .45);
+  --add: #0f3324; --del: #3a1820; --fish: #6fc8ff; --sis: #ffae7a; --fishSoft: #0b2233; --sisSoft: #2a1a12; --warnBg: #3a1d14;
+  --grid: rgba(80, 190, 255, .06); --halo: var(--t-bg);
+
+  /* 控制台（console.html）自己的那一大套 */
+  --surface: var(--t-panel); --surface-subtle: #081a2c; --surface-sunken: var(--t-sunken); --surface-hover: #0d2540;
+  --surface-chip: #0c2136; --surface-chip-strong: #12304c; --surface-open: #081a2c;
+  --topbar-bg: rgba(1, 8, 16, .94); --save-bar-bg: rgba(4, 18, 34, .96); --overlay: rgba(0, 4, 10, .66);
+  --card-border: var(--t-line); --border: var(--t-line); --border-input: var(--t-line2); --border-chip: var(--t-line);
+  --border-strong: var(--t-line2); --border-dashed: var(--t-line2); --border-subtle: #0f2840;
+  --text: var(--t-ink); --text-strong: var(--t-ink-strong); --text-input: var(--t-ink); --text-secondary: var(--t-dim);
+  --label: var(--t-dim); --muted-soft: var(--t-dim2); --placeholder: #5f81a0; --icon: var(--t-dim); --eyebrow: var(--t-accent);
+  --code-fg: #9fd8ff; --code-fg-strong: #c4e8ff; --pre-fg: #a9c8e0;
+  --accent-hover: #7be9ff; --accent-border: var(--t-accent); --accent-soft-bg: var(--t-accent-soft); --accent-soft-bg-active: rgba(70, 223, 255, .2);
+  --accent-soft-fg: var(--t-accent); --accent-soft-fg-muted: #7fc6dd; --accent-border-soft: rgba(70, 223, 255, .35);
+  --accent-border-soft-hover: rgba(70, 223, 255, .5); --accent-border-active: var(--t-accent); --accent-border-hover: #7be9ff;
+  --accent-border-focus: var(--t-accent); --accent-ring: rgba(70, 223, 255, .12);
+  --danger: #2a1018; --danger-border: #6b2a35; --danger-hover-bg: #3a1622; --err: var(--t-bad);
+  --pill-blue-bg: rgba(70, 223, 255, .14); --pill-blue-fg: #7be9ff; --pill-green-bg: rgba(79, 216, 160, .14); --pill-green-fg: var(--t-ok);
+  --pill-red-bg: rgba(255, 122, 122, .14); --pill-red-fg: var(--t-bad);
+  --warn-bg: rgba(255, 180, 60, .1); --warn-border: rgba(255, 180, 60, .35); --warn-fg: var(--t-warn); --warn-fg-strong: var(--t-gold);
+  --dot-idle: #5fae9c; --dot-offline: #5a6f85; --focus-ring: var(--t-accent); --focus-ring-modal: var(--t-accent);
+  --toast-bg: #0c2136; --toast-fg: var(--t-ink);
+  --shadow-card: 0 0 0 1px rgba(80, 190, 255, .05), 0 10px 28px rgba(0, 0, 0, .4); --shadow-md: 0 4px 15px rgba(0, 0, 0, .4);
+  --shadow-pop: 0 15px 45px rgba(0, 0, 0, .55); --shadow-modal: 0 24px 80px rgba(0, 0, 0, .7); --shadow-log: 0 6px 30px rgba(0, 0, 0, .5);
+  --decor-a: rgba(70, 223, 255, .06); --decor-b: rgba(213, 59, 255, .05);
+}
+
+/* 底色：深海军蓝，上面一层很淡的青、紫光晕（跟 3D 大脑的背景一样的意思） */
+html:root:root { background: var(--t-bg); }
+body {
+  background: radial-gradient(1200px 700px at 12% -10%, rgba(0, 150, 220, .10), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(213, 59, 255, .06), transparent 55%), var(--t-bg) !important;
+  background-attachment: fixed !important;
+  color: var(--t-ink);
+  font-family: system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+::selection { background: rgba(70, 223, 255, .32); color: #fff; }
+a { color: var(--t-accent); }
+a:hover { color: #7be9ff; }
+hr { border-color: var(--t-line); }
+
+/* 按钮：深底、细青边，按下 / 选中是青色 */
+button, .btn, input[type="button"], input[type="submit"] {
+  color: var(--t-ink);
+  background-color: rgba(10, 30, 50, .75);
+  border-color: var(--t-line2);
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--t-accent); color: #fff; }
+button:disabled { opacity: .5; }
+button[aria-pressed="true"] { border-color: var(--t-accent); color: #fff; background-color: rgba(0, 120, 170, .45); }
+/* 各页「选中 / 主按钮」原来是强调色实底配白字；强调色换成亮青以后白字看不清，统一成 3D 大脑那种：半透明青底、青边、白字 */
+.seg button[aria-pressed="true"], .seg a[aria-current="page"], .tabs button[aria-pressed="true"], .btn, button.primary, button.active, .primary {
+  background: rgba(0, 120, 170, .5); border-color: var(--t-accent); color: #fff;
+}
+.btn:hover, button.primary:hover:not(:disabled), button.active:hover, .primary:hover { background: rgba(0, 140, 195, .62); }
+/* 小标签：实底改成同色淡底 + 同色字 */
+.badge.ok { background: rgba(79, 216, 160, .16); color: var(--t-ok); }
+.badge.warn { background: rgba(255, 196, 107, .16); color: var(--t-warn); }
+.badge.bad { background: rgba(255, 122, 122, .16); color: var(--t-bad); }
+.nums .chip.key { background: rgba(70, 223, 255, .16); color: var(--t-accent); }
+
+/* 输入框、下拉、多行 */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea {
+  color: var(--t-ink);
+  background-color: var(--t-sunken);
+  border-color: var(--t-line2);
+}
+input::placeholder, textarea::placeholder { color: #5f81a0; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--t-accent); box-shadow: 0 0 0 3px rgba(70, 223, 255, .16); }
+select option { background: var(--t-panel); color: var(--t-ink); }
+input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter { accent-color: var(--t-accent); }
+:focus-visible { outline-color: var(--t-accent); }
+
+/* 表格 */
+table { border-color: var(--t-line); }
+th { color: var(--t-dim); background-color: rgba(10, 30, 50, .6); border-color: var(--t-line); }
+td { border-color: var(--t-line); }
+tbody tr:hover td { background-color: rgba(70, 223, 255, .04); }
+
+/* 对话框、折叠块、代码 */
+dialog { color: var(--t-ink); background: var(--t-panel); border: 1px solid var(--t-line2); border-radius: 12px; box-shadow: 0 24px 80px rgba(0, 0, 0, .7); }
+dialog::backdrop { background: rgba(0, 4, 10, .66); }
+details > summary { color: var(--t-ink); }
+code, kbd, pre { color: #a9d8f5; }
+pre, code { background-color: rgba(3, 13, 24, .8); }
+mark { background: rgba(255, 180, 60, .28); color: #fff; }
+
+/* 滚动条 */
+* { scrollbar-color: #1d4566 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #16364f; border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #22557a; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 主题固定成深色了，各页原来的「深浅色」开关就收起来（开关本身的代码没动） */
+#themeBtn, #themeToggle { display: none !important; }
+
+/* ── 共用顶栏（public/nav.js 放进各页顶栏）：第一行站名 + 全站入口（当前页高亮）+ 最右北京时间，第二行是这一页自己的工具 ── */
+.site-bar-host { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; padding-bottom: 8px; justify-content: flex-start; }
+.site-dup { display: none !important; }
+#siteNav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#siteNav .site-name { font-size: 15px; font-weight: 700; letter-spacing: .12em; color: var(--t-ink-strong); white-space: nowrap; }
+#siteNav .site-links { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+#siteNav .site-links a {
+  color: var(--t-ink); text-decoration: none; font-size: 13px; line-height: 1.4; white-space: nowrap;
+  padding: 3px 10px; border: 1px solid var(--t-line2); border-radius: 14px; background: rgba(10, 30, 50, .7);
+}
+#siteNav .site-links a:hover { border-color: var(--t-accent); color: #fff; }
+#siteNav .site-links a[aria-current="page"] { border-color: var(--t-accent); color: #fff; background: rgba(0, 120, 170, .5); }
+/* 第一行：站名 + 全站入口 ……… 北京时间；第二行：这一页自己的工具（site-gap 是换行用的空元素） */
+#siteNav { order: -3; }
+#siteClock { order: -2; margin-left: auto; color: var(--t-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.site-gap { order: -1; flex: 0 0 100%; height: 0; }
+[data-site-tools] { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+@media (max-width: 760px) {
+  #siteNav { gap: 6px; }
+  #siteNav .site-name { display: none; }
+  #siteNav .site-links a { padding: 2px 8px; font-size: 12px; }
+}
 </style>
 </head>
 <body class="mode-both">
 <div class="bar">
   <h1>她们俩</h1>
+  <nav class="seg" id="navSeg" aria-label="页面">
+    <a href="/body.html" id="bodyLink">人体</a><a href="/daughters.html" id="allLink" aria-current="page">全部区块</a><a href="/brain.html" id="brainLink">大脑</a><a href="/library.html" id="libraryLink">图书馆</a><a href="/home.html" id="homeLink">家</a><a href="/soul.html" id="soulLink">灵魂</a>
+  </nav>
   <div class="seg" id="modeSeg" role="group" aria-label="看谁">
     <button data-m="fish">小鲸鱼</button><button data-m="sister">姐姐</button><button data-m="both">并排</button>
   </div>
   <div class="chips" id="onlineChips"></div>
   <span class="sp"></span>
-  <a class="ghost" id="brainLink" href="/brain.html">大脑</a>
   <button class="ghost" id="themeBtn" type="button">深浅色</button>
   <span class="dim small" id="clockNote"></span>
 </div>
 <nav class="jump" id="jump">
-  <a href="#row-now">此刻</a><a href="#row-body">身体和心情</a><a href="#row-memory">记忆和成长</a><a href="#row-outside">在外面玩</a><a href="#row-ops">运行情况</a><a href="#row-act">能做的操作</a><a href="#row-mail">妈妈信箱</a>
+  <a href="#row-now">此刻</a><a href="#row-memory">记忆和成长</a><a href="#row-outside">在外面玩</a><a href="#row-ops">运行情况</a><a href="#row-queue">说话队列</a><a href="#row-act">能做的操作</a><a href="#row-recycle">回收站</a><a href="#row-mail">妈妈信箱</a>
 </nav>
+<div class="viewbar" id="viewbar"><a class="back" id="backBody" href="/body.html">← 人体</a><span class="dim small" id="viewName"></span><a class="small" id="showAll" href="/daughters.html">显示全部区块</a></div>
 <div id="banner"></div>
 <main id="main"></main>
+<dialog id="imgDlg"><div id="imgDlgTitle" class="small dim" style="margin-bottom:4px"></div><img id="imgBig" alt="旋律图"><div class="btns"><button class="btn alt" id="imgNo" type="button">关闭</button></div></dialog>
 <dialog id="dlg"><div id="dlgText" class="txt"></div><div class="btns"><button class="btn alt" id="dlgNo" type="button">取消</button><button class="btn" id="dlgYes" type="button">确定</button></div></dialog>
 
-<script>
+<script data-daughters-cards>
+// 全部区块页（daughters.html）和器官详情页（organ.html）共用的小工具、卡片框架和各块的画法（2026-11-11 从 daughters.html 原样抽出来）。
+// 唯一源头是这个文件：改完跑 node scripts/sync-daughters-cards.mjs，原样抄进两页的 <script data-daughters-cards>。
+// 不用 <script src>：桥接的令牌闸门要请求头，脚本请求带不了（同 nav.js）。这里的顶层声明两页后面的脚本直接用，后面的脚本别再声明同名的。
 'use strict';
 // ───────────────────────── 小工具 ─────────────────────────
 const store = {
@@ -264,7 +475,25 @@ function lineChart({series, t0, t1, y0 = 0, y1 = 1, marks = [], bands = [], base
     s.append(sv('path', {d, fill: 'none', stroke: se.color, 'stroke-width': se.w || 1.6, 'stroke-linejoin': 'round'}, sv('title', {}, se.name || '')));
     if (pts.length === 1) s.append(sv('circle', {cx: x(pts[0][0]), cy: y(pts[0][1]), r: 2.5, fill: se.color}));
   }
+  // 2026-11-01 老大：「鼠标放上去也没有任何东西出来」——虚线只有 1 像素、又被曲线盖着，几乎指不中。
+  // 每条标记上面再盖一条 12 像素宽的透明线（画在曲线之后），指上去马上浮出说明，不等浏览器自带提示的延迟
+  for (const m of marks) {
+    const hit = sv('line', {x1: x(m.t), x2: x(m.t), y1: T, y2: H - B, stroke: 'transparent', 'stroke-width': 12, 'pointer-events': 'stroke', style: 'cursor:help'}, sv('title', {}, m.label || ''));
+    hit.addEventListener('mouseenter', (ev) => chartTip(m.label, ev));
+    hit.addEventListener('mousemove', (ev) => chartTip(m.label, ev));
+    hit.addEventListener('mouseleave', () => chartTip(''));
+    s.append(hit);
+  }
   return s;
+}
+function chartTip(text, ev) {
+  let tip = document.getElementById('chartTip');
+  if (!tip) { tip = h('div', {id: 'chartTip', class: 'chart-tip'}); document.body.append(tip); }
+  if (!text) { tip.style.display = 'none'; return; }
+  tip.textContent = text;
+  tip.style.display = 'block';
+  tip.style.left = `${Math.min(ev.clientX + 12, innerWidth - tip.offsetWidth - 8)}px`;
+  tip.style.top = `${ev.clientY + 14}px`;
 }
 const PALETTE = ['#2a9d8f', '#e07a3a', '#7b61c9', '#c0392b', '#3f7fbf', '#8a9a3c', '#d1578f', '#6b776f', '#b7791f', '#2f6f4f', '#a35d3c', '#4b4bb5', '#17a2b8', '#a0522d'];
 
@@ -413,7 +642,7 @@ function renderBody(who, c) {
   const b = clear(c.body);
   if (!d) { b.append(unavail(null)); return; }
   const m = d.mood || {};
-  b.append(h('div', {class: 'sub', text: '心情'}));
+  b.append(h('div', {class: 'sub', 'data-sec': 'mood', text: '心情'}));
   if (!m.ok) b.append(unavail(m));
   else {
     b.append(h('div', {style: 'display:flex;gap:16px;align-items:center;flex-wrap:wrap'}, h('div', {}, h('div', {class: 'big', text: String(m.score)}), h('div', {class: 'dim small', text: `${m.word}（平常 ${m.base}）`})),
@@ -425,11 +654,20 @@ function renderBody(who, c) {
     c.mood.setMeta(m.source, m.updatedAt);
   }
   const hm = d.hormones || {};
-  b.append(h('div', {class: 'sub', text: '激素（只记录，不影响她做事）'}));
+  b.append(h('div', {class: 'sub', 'data-sec': 'hormone', text: '激素'}));
   if (!hm.ok) { b.append(unavail(hm)); return; }
-  b.append(h('div', {class: 'small'}, h('span', {class: 'badge ' + (hm.enabled ? 'ok' : 'warn'), text: hm.enabled ? '影子记录开着' : '影子记录关着'}), hm.asleep ? ' · 现在在睡' : ''));
+  b.append(h('div', {class: 'small'}, h('span', {class: 'badge ' + (hm.enabled ? 'ok' : 'warn'), text: hm.enabled ? '在用：想找人、犯困、自然醒都按它' : '关着'}), hm.asleep ? ' · 现在在睡' : ''));
   if (hm.felt) b.append(h('div', {class: 'felt', text: `她现在的感受句：${hm.felt}`}));
-  b.append(h('div', {class: 'bars'}, (hm.keys || []).map((k) => barRow(k.name, hm.now[k.key] ?? 0, 1, (v) => num(v, 2)))));
+  b.append(h('div', {class: 'dim small', text: '心里的量（不是真激素，是程序按她碰到的事算的「想念、委屈、好奇」这些；11-26 起按 lv2 算）。鼠标停在名字上看说明。'}));
+  b.append(h('div', {class: 'bars'}, (hm.keys || []).map((k) => { const row = barRow(k.name, hm.now[k.key] ?? 0, 1, (v) => num(v, 2)); if (k.what) row.title = k.what; return row; })));
+  if ((hm.keys || []).some((k) => k.what)) b.append(h('details', {}, h('summary', {class: 'small dim', text: '这几样各是什么'}), h('div', {class: 'box small'}, hm.keys.filter((k) => k.what).map((k) => h('div', {}, h('b', {text: k.name + '：'}), k.what)))));
+  if ((hm.body || []).length) {
+    b.append(h('div', {class: 'sub', 'data-sec': 'hormone-body', text: '身体里的激素（身体核心算的，相对水平 0～1，0.5 左右算平常）'}));
+    b.append(h('div', {class: 'box small'}, hm.body.map((x) => h('div', {class: 'organ-item'},
+      h('div', {class: 'organ-head'}, h('b', {text: x.name}), h('span', {class: 'dim small', text: pcn(x.v)})),
+      h('div', {text: '管什么：' + x.what}),
+      (x.why || []).length ? h('div', {class: 'dim', text: '现在为什么：' + x.why.map((w) => `${w.k} ${w.v > 0 ? '+' : ''}${num(w.v, 2)}`).join('、')}) : null))));
+  }
   const now = Date.now(); const hid = HIDE_HORMONE[who];
   const keys = hm.keys || [];
   if (!c.hormInit) { c.hormInit = true; for (const k of keys) if (!DEFAULT_ON.includes(k.key)) hid.add(k.key); }
@@ -442,13 +680,13 @@ function renderBody(who, c) {
     for (const p of hm.points || []) { if (p.asleep && from === null) from = p.t; if (!p.asleep && from !== null) { bands.push([from, p.t]); from = null; } }
     if (from !== null) bands.push([from, now]);
     const first = (hm.points && hm.points.length) ? hm.points[0].t : now - 24 * 3600e3;
-    chartBox.append(lineChart({series, t0: Math.max(now - 24 * 3600e3, first - 600e3), t1: now, marks: (hm.would || []).map((w) => ({t: w.t, label: `${fmtTime(w.t)} 本来会：${w.what.join('、')}`})), bands, H: 190}));
+    chartBox.append(lineChart({series, t0: Math.max(now - 24 * 3600e3, first - 600e3), t1: now, marks: (hm.would || []).map((w) => ({t: w.t, label: `${fmtTime(w.t)} 冒出来：${w.what.join('、')}`})), bands, H: 190}));
   };
   keys.forEach((k, i) => legend.append(h('button', {type: 'button', class: hid.has(k.key) ? 'off' : '', onclick: (ev) => { if (hid.has(k.key)) hid.delete(k.key); else hid.add(k.key); ev.currentTarget.classList.toggle('off'); drawChart(); }}, h('i', {style: `background:${PALETTE[i % PALETTE.length]}`}), k.name)));
   b.append(legend, chartBox);
   drawChart();
-  b.append(h('div', {class: 'dim small', text: '灰底是睡着的时段；橙色虚线是「本来会触发」的时刻（鼠标放上去看是什么）。'}));
-  if ((hm.would || []).length) b.append(h('details', {}, h('summary', {class: 'small dim', text: `「本来会」的时刻 ${hm.would.length} 次`}), h('div', {class: 'box small'}, hm.would.slice().reverse().map((w) => h('div', {}, `${fmtDT(w.t)}  本来会：${w.what.join('、')}${w.felt ? `  （${w.felt}）` : ''}`)))));
+  b.append(h('div', {class: 'dim small', text: '灰底是睡着的时段；橙色虚线是冲动冒出来的时刻（鼠标放上去看是什么）。11-21 起这些冲动会真叫醒她，去不去、做不做她自己定。'}));
+  if ((hm.would || []).length) b.append(h('details', {}, h('summary', {class: 'small dim', text: `冲动冒出来 ${hm.would.length} 次`}), h('div', {class: 'box small'}, hm.would.slice().reverse().map((w) => h('div', {}, `${fmtDT(w.t)}  冒出来：${w.what.join('、')}${w.felt ? `  （${w.felt}）` : ''}`)))));
   if (hm.summary) b.append(h('details', {}, h('summary', {class: 'small dim', text: '今天的小结'}), h('pre', {class: 'box small txt', text: hm.summary})));
   c.horm.setMeta(hm.source, hm.updatedAt);
 }
@@ -518,6 +756,659 @@ function renderOutside(who, c) {
   b.append(h('div', {class: 'sub', text: '看老大电脑截到的屏幕'}), d.shots && d.shots.list && d.shots.list.length ? listBox(d.shots.list, (e) => `${fmtDT(e.at)}  ${e.name}`) : h('div', {class: 'dim small', text: (d.shots && d.shots.note) || '还没有存档'}));
 }
 
+// 4b. 器官块（耳朵……）：后端 organs 登记一项，这里 ORGAN_VIEWS 加一项画法。数据是 { ok, list, note, ... }，读不到显示「暂时读不到」。
+const IMG_CACHE = new Map(); // 图片名 → Promise<blob 地址 | null>（请求要带令牌头，所以不能直接 <img src>）
+function loadImage(name) {
+  if (!IMG_CACHE.has(name)) {
+    if (IMG_CACHE.size > 30) { const k = IMG_CACHE.keys().next().value; IMG_CACHE.get(k).then((u) => { if (u) URL.revokeObjectURL(u); }); IMG_CACHE.delete(k); }
+    const pr = fetch('/api/daughters/ear-image?name=' + encodeURIComponent(name), {headers: tokenHeaders()}).then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? URL.createObjectURL(b) : null)).catch(() => null);
+    IMG_CACHE.set(name, pr);
+    pr.then((u) => { if (!u && IMG_CACHE.get(name) === pr) IMG_CACHE.delete(name); }); // 没取到不记着，下次还会再试
+  }
+  return IMG_CACHE.get(name);
+}
+function openBigImage(url, title) {
+  const dlg = $('#imgDlg'); $('#imgBig').src = url; $('#imgDlgTitle').textContent = title || '';
+  $('#imgNo').onclick = () => dlg.close(); dlg.onclick = (e) => { if (e.target === dlg) dlg.close(); };
+  if (dlg.showModal) dlg.showModal();
+}
+const EAR_OPEN = new Set(); // 「展开」的细节记下来，页面每分钟重画也不会合上
+function earDetails(key, summary, content) {
+  const d = h('details', {}, h('summary', {class: 'small dim', text: summary}), content);
+  if (EAR_OPEN.has(key)) d.open = true;
+  d.addEventListener('toggle', () => { if (d.open) EAR_OPEN.add(key); else EAR_OPEN.delete(key); });
+  return d;
+}
+function earNums(n) {
+  const box = h('div', {class: 'nums'});
+  if (!n) { box.append(h('span', {class: 'dim small', text: '这条记录里没有数字'})); return box; }
+  const chip = (cls, label, ...vals) => box.append(h('span', {class: 'chip ' + cls}, label, ' ', ...vals.map((v, i) => [i ? ' / ' : '', h('b', {text: v == null ? '—' : String(v)})])));
+  const pc = (v) => (v == null ? null : Math.round(v * 100) + '%');
+  if (n.surprise) chip('key', '意外度 均/峰', n.surprise.mean, n.surprise.max);
+  if (n.tension) chip('key', '紧张度 均/峰', n.tension.mean, n.tension.max);
+  if (n.surprise) chip('', '意外点', n.surprise.peaks, '落回 ' + (pc(n.surprise.resolvedShare) ?? '—'));
+  if (n.tension) chip('', '落地', n.tension.resolutions + ' 次', '收束 ' + n.tension.cadences);
+  if (n.rhythm) chip('', '节奏', (n.rhythm.tempo ?? '—') + ' BPM', '切分 ' + (pc(n.rhythm.syncopationShare) ?? '—'), '弱拍重 ' + (pc(n.rhythm.weakAccentShare) ?? '—'));
+  if (n.consonance) chip('', '协和 和弦内/碰音', pc(n.consonance.chordToneShare), pc(n.consonance.clashShare));
+  if (n.leap) chip('', '最大跳', (n.leap.maxSemitones ?? '—') + ' 半音', '跳占 ' + (pc(n.leap.leapShare) ?? '—'));
+  if (n.dynamics) chip('', '响度起伏', n.dynamics.loudRange);
+  return box;
+}
+const ENGINE_NAME = {gpu: '显卡', cpu: 'CPU'};
+function renderEar(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(h('div', {class: 'dim small', text: '她俩读谱时听到的材料，和她听完以后说的话放在一起，用来调参。意外度 = 按前面的音猜下一个音猜不中的程度；紧张度 = 和弦离主和弦有多远（0 到 1）。'}));
+  if (!d.list || !d.list.length) { b.append(h('div', {class: 'dim', style: 'margin-top:8px', text: d.note || '还没有听过的歌'})); return; }
+  b.append(h('div', {class: 'dim small', style: 'margin:4px 0', text: `共 ${d.total} 首，显示最近 ${d.list.length} 首`}));
+  for (const it of d.list) {
+    const key = who + '|' + it.at;
+    const thumb = h('div', {class: 'thumb none', text: it.image.state === 'gone' ? '图已清理' : '这次没有图'});
+    if (it.image.state === 'ok') {
+      thumb.textContent = '载入中…';
+      loadImage(it.image.name).then((url) => {
+        if (!url) { thumb.className = 'thumb none'; thumb.textContent = '图已清理'; return; }
+        thumb.className = 'thumb'; thumb.title = '点开看大图'; clear(thumb).append(h('img', {src: url, alt: '旋律图', loading: 'lazy'}));
+        thumb.onclick = () => openBigImage(url, it.title + '  ' + fmtDT(it.at));
+      });
+    }
+    const said = it.said || {};
+    const saidBox = h('div', {});
+    saidBox.append(h('div', {class: 'sub', text: '她听完说了什么'}));
+    if (!said.ok) saidBox.append(h('div', {class: 'dim small', text: said.reason || '还没找到她说的'}));
+    else if (!said.list.length) saidBox.append(h('div', {class: 'dim small', text: '还没找到她说的'}));
+    else for (const m of said.list) saidBox.append(h('div', {class: 'said'}, h('span', {class: 'who', text: m.hm + ' · ' + m.session}), m.text));
+    const seg = it.seconds ? `${it.start || 0}–${(it.start || 0) + it.seconds} 秒` : '';
+    b.append(h('div', {class: 'organ-item'},
+      h('div', {class: 'organ-head'}, h('b', {text: '《' + (it.title || '—') + '》'}), h('span', {class: 'dim small', text: fmtDT(it.at)}), h('span', {class: 'chip', text: it.sourceLabel}),
+        h('span', {class: 'dim small', text: [seg, it.took != null ? `用时 ${it.took} 秒` : '', it.engine ? '引擎 ' + (ENGINE_NAME[it.engine] || it.engine) : ''].filter(Boolean).join(' · ')})),
+      h('div', {class: 'organ-main'}, thumb, h('div', {class: 'organ-side'}, earNums(it.numbers), saidBox)),
+      it.facts && it.facts.length ? earDetails(key + '|facts', `听觉通路 ${it.facts.length} 行`, h('div', {class: 'box small'}, it.facts.map((f) => h('div', {text: f})))) : null,
+      it.ear ? earDetails(key + '|ear', '本机耳朵的描述', h('pre', {class: 'box small txt', text: it.ear})) : null));
+  }
+}
+// 4c. 新器官块（2026-10-30）：身体 vitals / 神经 nerves / 关系 bonds / 睡眠和梦 sleep。数据都是 { ok, ... }，读不到显示原因（缺文件时是「还没有数据（刚接上，重启后开始记）」）。
+const int0 = (v) => (v == null || !Number.isFinite(+v) ? '—' : String(Math.round(+v))); // 整数（页面自带的 num(v, 0) 会把 60 吃成 6）
+const pcn = (v) => (v == null ? '—' : Math.round(v * 100) + '%');
+const sgn = (v, d = 2) => (v == null ? '—' : (v > 0 ? '+' : '') + num(v, d));
+function obar(name, v, max, o = {}) { // 带名字的进度条；o.color 填充色，o.fmt 数字怎么写，o.wide 名字栏宽一点
+  const f = v == null ? 0 : Math.max(0, Math.min(1, v / max));
+  return h('div', {class: 'bar1' + (o.wide ? ' wide' : ''), title: o.title || ''}, h('span', {class: 'nm', text: name}),
+    h('span', {class: 'tr'}, h('span', {class: 'fl', style: `display:block;width:${f * 100}%${o.color ? ';background:' + o.color : ''}`})), h('span', {class: 'vl', text: o.fmt ? o.fmt(v) : (v == null ? '—' : num(v, 2))}));
+}
+function organStamp(d, staleNote) {
+  const box = h('div', {class: 'dim small', style: 'margin-bottom:6px'}, `${d.source || ''} · 快照 ${fmtDT(d.updatedAt)}（${ago(d.updatedAt)}）`);
+  if (d.stale) box.append(h('span', {class: 'badge warn', style: 'margin-left:6px', text: staleNote || '好久没更新了，可能没开'}));
+  return box;
+}
+function spark(vals, o = {}) { // 小折线（不带坐标轴）：左上最大值、左下最小值，最后一点画个圆
+  const W = o.W || 260, H = o.H || 54, v = (vals || []).map((x) => (x == null ? null : +x));
+  const real = v.filter((x) => x != null);
+  if (real.length < 2) return h('div', {class: 'dim small', text: '曲线还没攒够（每分钟记一点）'});
+  const lo = o.min != null ? o.min : Math.min(...real), hi = o.max != null ? o.max : Math.max(...real), span = hi - lo || 1;
+  const x = (i) => 4 + (W - 8) * i / (v.length - 1), y = (val) => 6 + (H - 12) * (1 - (val - lo) / span);
+  let d = '', pen = false;
+  v.forEach((val, i) => { if (val == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(val).toFixed(1)}`; pen = true; });
+  const last = v.length - 1 - [...v].reverse().findIndex((q) => q != null);
+  const s = sv('svg', {class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', style: `max-width:${Math.round(W * 1.4)}px`});
+  s.append(sv('line', {x1: 4, x2: W - 4, y1: H - 6, y2: H - 6, stroke: 'currentColor', opacity: '.12'}), sv('path', {d, fill: 'none', stroke: o.color || 'var(--accent)', 'stroke-width': 1.6, 'stroke-linejoin': 'round'}),
+    sv('circle', {cx: x(last), cy: y(v[last]), r: 2.6, fill: o.color || 'var(--accent)'}), sv('text', {x: 4, y: 9}, int0(hi)), sv('text', {x: 4, y: H - 8}, int0(lo)));
+  return s;
+}
+function multiCurve(list, endAt, o = {}) { // 几条 0～1 的曲线叠在一起；横轴是最近两小时（每分钟一点）
+  const W = o.W || 560, H = o.H || 150, L = 30, R = 8, T = 8, B = 20;
+  const n = Math.max(0, ...list.map((s) => s.vals.length));
+  if (n < 2) return h('div', {class: 'dim small', text: '曲线还没攒够（每分钟记一点）'});
+  const x = (i, len) => L + (W - L - R) * (i + (n - len)) / (n - 1), y = (val) => T + (H - T - B) * (1 - Math.max(0, Math.min(1, val)));
+  const s = sv('svg', {class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img'});
+  for (let i = 0; i <= 4; i++) s.append(sv('line', {x1: L, x2: W - R, y1: y(i / 4), y2: y(i / 4), stroke: 'currentColor', opacity: '.12'}), sv('text', {x: L - 4, y: y(i / 4) + 3, 'text-anchor': 'end'}, num(i / 4, 2)));
+  for (let k = 0; k * 30 < n; k++) { const i = n - 1 - k * 30; s.append(sv('line', {x1: x(i, n), x2: x(i, n), y1: T, y2: H - B, stroke: 'currentColor', opacity: '.1'}), sv('text', {x: x(i, n), y: H - 6, 'text-anchor': k === 0 ? 'end' : 'middle'}, fmtTime(endAt - k * 30 * 60e3))); }
+  for (const se of list) {
+    let d = '', pen = false;
+    se.vals.forEach((val, i) => { if (val == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i, se.vals.length).toFixed(1)},${y(val).toFixed(1)}`; pen = true; });
+    if (d) s.append(sv('path', {d, fill: 'none', stroke: se.color, 'stroke-width': 1.6, 'stroke-linejoin': 'round'}, sv('title', {}, se.name)));
+  }
+  return s;
+}
+const TREND_NAME = {rising: '在往上走', falling: '在往下降', steady: '平稳'};
+const PHASE_NAME = {well: '没事', onset: '正在起来', sick: '难受着', recovering: '在缓过来'};
+const CAN_NAME = {replay: '回放整理记忆', dream: '做梦', wander: '走神', focus: '专心', interrupt: '容易被打断'};
+const BAND_NAME = {delta: 'δ 深睡', theta: 'θ 犯困', alpha: 'α 放松', beta: 'β 专注', gamma: 'γ 高频'};
+const ORGAN_NAME = {wave: '脑电波', heart: '心率', load: '长期负荷', energy: '精力', sick: '不适'};
+
+function renderVitals(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(organStamp(d, '好久没更新了（可能没开，或这个进程没在跑）'));
+  const w = d.wave || {}, ht = d.heart || {}, ld = d.load || {}, en = d.energy || {}, sk = d.sick || {}, rec = d.recent || {};
+  const cols = h('div', {class: 'org-cols'});
+  cols.append(h('div', {class: 'org-col', 'data-sec': 'heart'}, h('div', {class: 'sub', text: '心率'}),
+    h('div', {style: 'display:flex;align-items:baseline;gap:6px'}, h('span', {class: 'big', text: ht.bpm == null ? '—' : String(ht.bpm)}), h('span', {class: 'dim', text: '次/分'}), d.asleep ? h('span', {class: 'badge sleep', text: '睡着'}) : null),
+    h('div', {class: 'dim small', text: `心里的紧绷 ${pcn(ht.arousal)}　心率变异 ${ht.hrvMs == null ? '—' : ht.hrvMs + ' 毫秒'}　慢性紧张 ${pcn(ht.chronic)}`}),
+    h('div', {class: 'dim small', style: 'margin-top:4px', text: '最近两小时（每分钟一点）'}), spark(rec.bpm, {color: 'var(--bad)'})));
+  const bands = h('div', {});
+  for (const k of ['delta', 'theta', 'alpha', 'beta', 'gamma']) bands.append(obar(BAND_NAME[k], (w.bands || {})[k], 1, {fmt: pcn, wide: true, color: k === w.stage || (w.stage === 'rem' && k === 'theta') ? 'var(--accent)' : 'var(--muted)'}));
+  const can = h('div', {class: 'chips', style: 'margin-top:4px'});
+  for (const k of Object.keys(CAN_NAME)) can.append(h('span', {class: 'chip', title: w.can && w.can[k] == null ? '没有数据' : ''}, h('span', {class: 'dot ' + (w.can && w.can[k] ? 'ok' : '')}), CAN_NAME[k]));
+  cols.append(h('div', {class: 'org-col', 'data-sec': 'wave'}, h('div', {class: 'sub', text: '脑电波'}),
+    h('div', {}, h('span', {class: 'badge ' + (w.stage === 'delta' || w.stage === 'rem' ? 'sleep' : 'ok'), text: w.label || '—'}), h('span', {class: 'dim small', text: w.stageMin == null ? '' : `　在这个状态 ${int0(w.stageMin)} 分钟`})),
+    bands, h('div', {class: 'dim small', style: 'margin-top:4px', text: '现在能做的事（绿点 = 现在可以）：'}), can));
+  b.append(cols);
+  b.append(h('div', {class: 'sub', 'data-sec': 'load', text: '长期负荷 · 精力 · 不适'}));
+  const bp = ld.bp ? `${ld.bp.sys}/${ld.bp.dia}` : '—';
+  b.append(obar('长期负荷', ld.load, 1, {fmt: (v) => num(v, 2), wide: true, color: ld.load > 0.7 ? 'var(--bad)' : ld.load > 0.45 ? 'var(--warn)' : 'var(--accent)'}),
+    h('div', {class: 'dim small', style: 'margin:0 0 6px 0', text: `模拟血压 ${bp}（收缩压/舒张压）　趋势：${TREND_NAME[(ld.trend || {}).label] || (ld.trend || {}).label || '—'}${ld.trend && ld.trend.perDay != null ? `（每天 ${sgn(ld.trend.perDay, 2)}）` : ''}${ld.days != null ? `　已记 ${num(ld.days, 1)} 天` : ''}`}));
+  b.append(h('div', {'data-sec': 'energy'}, obar('精力', en.energy, 1, {fmt: (v) => num(v, 2), wide: true, color: en.energy < 0.25 ? 'var(--bad)' : 'var(--ok)'}),
+    h('div', {class: 'dim small', style: 'margin:0 0 6px 0', text: en.tired ? '精力偏低，累着' : ''})));
+  b.append(h('div', {'data-sec': 'sick'}, obar('不适', sk.discomfort, 1, {fmt: (v) => num(v, 2), wide: true, color: sk.discomfort > 0.5 ? 'var(--bad)' : sk.discomfort > 0.2 ? 'var(--warn)' : 'var(--accent)'}),
+    h('div', {class: 'dim small', style: 'margin:0 0 6px 0'}, `阶段：${PHASE_NAME[sk.phase] || sk.phase || '—'}　`, (sk.causes || []).length ? '病因：' + sk.causes.map((x) => `${x.label}${x.level != null ? '（' + num(x.level, 2) + '）' : ''}`).join('、') : '病因：没有', sk.netDown ? '　（网断着）' : '')));
+  b.append(h('div', {class: 'sub', 'data-sec': 'felt', text: '各器官的体感句'}));
+  const fl = Object.entries(d.felt || {}).filter(([, t]) => t);
+  b.append(fl.length ? h('div', {}, fl.map(([k, t]) => h('div', {class: 'felt'}, h('span', {class: 'dim small', text: (ORGAN_NAME[k] || k) + '：'}), t))) : h('div', {class: 'dim small', text: '现在没有说得出口的体感（都平平的）'}));
+  b.append(h('div', {class: 'sub', text: '精力 · 不适 · 激动度（最近两小时）'}));
+  const lg = [{name: '精力', color: 'var(--ok)', vals: rec.energy || []}, {name: '不适', color: 'var(--bad)', vals: rec.discomfort || []}, {name: '激动度', color: 'var(--think)', vals: rec.arousal || []}];
+  b.append(h('div', {class: 'legend'}, lg.map((s) => h('span', {class: 'chip'}, h('i', {style: `background:${s.color};width:9px;height:9px;border-radius:2px;display:inline-block`}), s.name))), multiCurve(lg, rec.endAt || d.updatedAt));
+}
+
+function renderNerves(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(organStamp(d));
+  b.append(h('div', {class: 'dim small', text: '神经通路图是个示意：脑区 / 器官当节点，信号沿着线传；学来的线是「某个特征 → 某个感受节点」反复一起出现后变粗的联想。只记录，不影响她做事。'}));
+  b.append(h('div', {class: 'sub', text: '7 种神经调质'}));
+  b.append(d.mods && d.mods.length ? h('div', {class: 'bars w2'}, d.mods.map((m) => obar(m.name, m.value, 1, {wide: true}))) : h('div', {class: 'dim small', text: '没有调质数据'}));
+  b.append(h('div', {class: 'sub', text: '调质对照：原来的心理量 vs 身体核心激素'}));
+  b.append(d.modsCompare && d.modsCompare.length ? h('div', {class: 'box small'}, [
+    h('div', {class: 'dim', text: '同一种调质算两份：「原来」是 hormones.js 的心理量换算的，「身体核心」是身体核心的激素换算的。11-23 起神经图用的是「身体核心」那份（读不到才回「原来」），「原来」那份照旧并排记着对照。'}),
+    ...d.modsCompare.map((m) => h('div', {}, `${m.name}　原来 ${num(m.old, 2)}　身体核心 ${num(m.physio, 2)}　差 ${m.old == null || m.physio == null ? '—' : (m.physio - m.old >= 0 ? '+' : '') + num(m.physio - m.old, 2)}`))
+  ]) : h('div', {class: 'dim small', text: '还没有身体核心那份（神经图要重启后才记它）'}));
+  b.append(h('div', {class: 'sub', text: '学来的强连线（前 10，按粗细）'}));
+  b.append(d.learned && d.learned.length ? h('div', {class: 'box small'}, d.learned.map((l) => h('div', {}, `${l.feat} → ${l.toName}（粗细 ${num(l.w, 2)}，强化过 ${l.n == null ? '—' : l.n} 次）`))) : h('div', {class: 'dim small', text: '还没学到线'}));
+  b.append(h('div', {class: 'sub', text: '活动度最高的 8 个节点'}));
+  b.append(d.top && d.top.length ? h('div', {class: 'bars w2'}, d.top.map((t) => obar(t.name, t.a, 1, {wide: true, title: `${t.group ? t.group + ' · ' : ''}平时 ${t.base == null ? '—' : num(t.base, 2)}${t.inh ? '，被压着 ' + num(t.inh, 2) : ''}`}))) : h('div', {class: 'dim small', text: '没有节点数据'}));
+  b.append(h('div', {class: 'sub', text: '最近的脉冲（新的在前，最多 20 条）'}));
+  b.append(d.pulses && d.pulses.length ? h('div', {class: 'box small scroll', style: 'max-height:260px'}, d.pulses.map((p) => h('div', {},
+    h('span', {class: 'dim', text: fmtTimeS(p.at) + '  '}), `${p.fromName} → ${p.toName}　强度 ${num(p.s, 2)}　`, h('span', {class: 'badge ' + (p.sign < 0 ? 'sleep' : 'ok'), text: p.sign < 0 ? '抑制' : '兴奋'}), p.src || p.cond ? h('span', {class: 'dim', text: `　来源：${[p.src, p.cond ? '学来的线' : ''].filter(Boolean).join('、')}`}) : null))) : h('div', {class: 'dim small', text: '最近没有脉冲'}));
+  b.append(h('div', {class: 'sub', text: '通路图（亮的是活跃节点，线是最近的脉冲）'}));
+  b.append(nerveGraph(d));
+}
+function nerveGraph(d) {
+  const g = d.graph || {};
+  if (!g.nodes || !g.nodes.length) return h('div', {class: 'dim small', text: d.hasTopology ? '没有节点坐标' : '还没有通路结构文件（nerves-topology，重启后会有），画不出图'});
+  const pos = new Map(g.nodes.map((n) => [n.id, n.xy])), top = new Set(g.top || []);
+  const s = sv('svg', {class: 'ngraph', viewBox: '0 0 100 104', role: 'img'});
+  (g.lines || []).forEach((l, i) => { // 新的在前：越新越实
+    const a = pos.get(l.from), z = pos.get(l.to); if (!a || !z) return;
+    s.append(sv('line', {x1: a[0], y1: a[1], x2: z[0], y2: z[1], stroke: l.sign < 0 ? 'var(--think)' : 'var(--warn)', 'stroke-width': (0.25 + 1.1 * (l.s || 0)).toFixed(2), opacity: (0.85 - i * 0.05).toFixed(2), 'stroke-linecap': 'round'}));
+  });
+  for (const n of g.nodes) {
+    const lit = n.a != null && n.base != null && n.a - n.base >= 0.05, hot = top.has(n.id);
+    s.append(sv('circle', {cx: n.xy[0], cy: n.xy[1], r: (lit || hot ? 1.1 + 2.4 * Math.max(0, Math.min(1, n.a || 0)) : 0.9).toFixed(2), fill: lit || hot ? 'var(--accent)' : 'var(--muted)', opacity: lit || hot ? '0.9' : '0.35'}, sv('title', {}, `${n.name}（${n.group}）活动度 ${n.a == null ? '—' : num(n.a, 2)}`)));
+    if (hot) s.append(sv('text', {x: n.xy[0] + (n.xy[0] > 70 ? -2.2 : 2.2), y: n.xy[1] + 1, class: 'ng-t', 'text-anchor': n.xy[0] > 70 ? 'end' : 'start'}, n.name));
+  }
+  s.append(sv('text', {x: 1, y: 102.5, class: 'ng-t'}, '橙线 = 兴奋　紫线 = 抑制　线越粗信号越强'));
+  return h('div', {class: 'ngbox'}, s);
+}
+
+function renderBonds(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(organStamp(d, '好久没更新了（心智每 5 分钟记一次，可能没开）'));
+  const felts = Object.values(d.felt || {}).filter(Boolean);
+  if (felts.length) b.append(h('div', {}, felts.map((t) => h('div', {class: 'felt', text: t}))));
+  b.append(h('div', {class: 'sub', 'data-sec': 'people', text: `亲近度（最亲的前 8 位，共 ${d.totalPeople == null ? '—' : d.totalPeople} 位；只显示名字）`}));
+  if (!d.people.length) b.append(h('div', {class: 'dim small', text: '还没有亲近度记录'}));
+  for (const p of d.people) b.append(h('div', {class: 'organ-item'}, h('div', {class: 'organ-head'}, h('b', {text: p.name}), p.kind === 'family' ? h('span', {class: 'chip', text: '家人'}) : null, h('span', {class: 'dim small', text: `${p.count == null ? '' : '说过 ' + p.count + ' 句　'}${p.lastAt ? '最近 ' + p.lastAt : ''}`})),
+    obar('亲近', p.closeness, 1, {wide: true}), obar('信任', p.trust, 1, {wide: true, color: 'var(--ok)'}), obar('疙瘩', p.hurt, 1, {wide: true, color: 'var(--bad)'}),
+    p.felt ? h('div', {class: 'felt', text: p.felt}) : null));
+  b.append(h('div', {class: 'sub', text: '群里的气氛（对她的推动）'}));
+  if (!d.groups.length) b.append(h('div', {class: 'dim small', text: '还没有群的气氛记录'}));
+  for (const g of d.groups) b.append(h('div', {class: 'organ-item'}, h('div', {class: 'organ-head'}, h('b', {text: g.name}), h('span', {class: 'chip', text: g.label || '—'}), h('span', {class: 'dim small', text: `${g.n == null ? '' : '近期 ' + g.n + ' 条'}${g.speakers == null ? '' : '，' + g.speakers + ' 人说话'}`})),
+    h('div', {class: 'bars w2'}, obar('开心', g.joy, 1, {wide: true, color: 'var(--ok)'}), obar('戾气', g.hostility, 1, {wide: true, color: 'var(--bad)'}), obar('热闹', g.liveliness, 1, {wide: true, color: 'var(--warn)'}), obar('平静', g.calm, 1, {wide: true})),
+    h('div', {class: 'dim small', text: `对她的推动：心情 ${sgn(g.push.valence)}　激动 ${sgn(g.push.arousal)}　（正数 = 往好 / 往兴奋带）`})));
+  const w = d.wander || {};
+  b.append(h('div', {class: 'sub', text: '走神'}), h('div', {class: 'small'}, `今天走神 ${w.today == null ? '—' : w.today} 次　下次约 ${w.nextAt || '—'}`));
+  b.append(w.lastThought ? h('div', {class: 'felt'}, h('div', {class: 'dim small', text: `最近一次串出的想法（${w.lastThought.at}）`}), w.lastThought.line || w.lastThought.pieces.map((x) => x.label).join(' → '), w.lastThought.pieces.some((x) => x.private) ? h('span', {class: 'chip', style: 'margin-left:6px', text: '含私聊'}) : null) : h('div', {class: 'dim small', text: '还没有串出过想法'}));
+  b.append(w.walks && w.walks.length ? h('div', {class: 'box small'}, w.walks.map((k) => h('div', {}, h('span', {class: 'dim', text: k.at + '  '}), (k.steps || []).map((s, i) => [i ? ` →${s.via ? '（' + s.via + '）' : ''} ` : '', s.label || '…', s.private ? '（私聊）' : '']), k.thought ? h('span', {class: 'dim', text: '　✦ 串出了想法'}) : null))) : h('div', {class: 'dim small', text: '还没有游走过'}));
+  b.append(h('div', {class: 'sub', 'data-sec': 'practice', text: '熟能生巧'}));
+  b.append(d.skills.length ? h('div', {}, d.skills.map((s) => h('div', {style: 'margin-bottom:4px'}, obar(s.label || s.skill, s.level, 1, {wide: true, title: `最高到过 ${s.peak == null ? '—' : num(s.peak, 2)}　${s.sessions == null ? '' : s.sessions + ' 回'}${s.calls == null ? '' : '，' + s.calls + ' 次'}`}), s.felt ? h('div', {class: 'dim small', style: 'margin-left:7.5em', text: s.felt + (s.lastAt ? `　最近 ${s.lastAt}` : '')}) : null))) : h('div', {class: 'dim small', text: '还没有技能记录'}));
+}
+
+function memItem(x) { return h('div', {}, h('b', {text: num(x.strength, 2) + ' '}), x.label, h('span', {class: 'dim', text: `（${x.kind || '—'}${x.private ? '·私聊' : ''}）`}), x.brief && x.brief !== x.label ? h('span', {class: 'dim', text: ' ' + x.brief}) : null, x.recalls || x.replays || x.offered ? h('span', {class: 'dim', text: `　用上 ${x.recalls || 0} 次，回放 ${x.replays || 0} 次${x.offered ? `，递过去没用上 ${x.offered} 次` : ''}`}) : null); }
+function renderStrength(s) {
+  if (!s || !s.ok) return unavail(s);
+  const mx = Math.max(1, ...(s.bins || []).map((x) => x.n || 0));
+  const hist = h('div', {class: 'hist'}, (s.bins || []).map((x) => h('div', {class: 'hcol', title: `强度 ${x.from}–${x.to}：${x.n} 块`}, h('div', {class: 'hn', text: String(x.n)}), h('div', {class: 'hbar', style: `height:${Math.max(2, Math.round(56 * (x.n || 0) / mx))}px`}), h('div', {class: 'hl dim', text: `${x.from}–${x.to}`}))));
+  // 2026-11-05（七之九）：「接没接进想起排序」按服务的真值显示（以前后端写死成没接）；想起只算她用上的
+  const wired = s.wiredIntoRecall == null ? null : h('span', {class: 'badge ' + (s.wiredIntoRecall ? 'ok' : 'warn'), text: s.wiredIntoRecall ? '强度已接进想起排序' : '强度没接进想起排序'});
+  const u = s.usage;
+  const usage = u ? h('div', {class: 'small'}, `想起：她用上 ${u.used} 次、自己搜 ${u.self} 次（这两种才加固）；递过去没用上 ${u.offered} 次（不加固）；睡眠回放 ${u.replay} 次`) : null;
+  return h('div', {}, s.note ? h('div', {class: 'dim small', text: s.note}) : null,
+    h('div', {class: 'small'}, wired, wired ? ' ' : '', `共 ${s.total} 块记忆，平均强度 ${num(s.avg, 2)}；用上 / 回放加固过 ${s.reinforced == null ? '—' : s.reinforced} 块；被说「记错了」降过权 ${s.demoted == null ? '—' : s.demoted} 块`),
+    usage,
+    hist, (s.byLayer || []).length ? h('div', {class: 'chips', style: 'margin:4px 0'}, s.byLayer.map((k) => h('span', {class: 'chip', text: `${k.layer}${k.halfLife == null ? '（不淡）' : '（半衰期 ' + k.halfLife + ' 天）'} ${k.n} 块·均 ${num(k.avg, 2)}`}))) : null,
+    (s.byKind || []).length ? h('div', {class: 'chips', style: 'margin:4px 0'}, s.byKind.map((k) => h('span', {class: 'chip', text: `${k.kind} ${k.n} 块·均 ${num(k.avg, 2)}`}))) : null,
+    ...[['最强的 5 条', s.strongest], ['最弱的 5 条', s.weakest], ['被加固最多的 5 条', s.mostReinforced]].map(([t, l]) => (l && l.length ? h('div', {}, h('div', {class: 'sub', text: t}), h('div', {class: 'box small'}, l.map(memItem))) : null)));
+}
+function renderReport(r) {
+  if (!r || !r.ok) return unavail(r);
+  const k = r.counts || {};
+  const chips = h('div', {class: 'chips', style: 'margin:4px 0'}, h('span', {class: 'chip key', text: `加固 ${k.reinforced == null ? '—' : k.reinforced} 条`}), k.reviewed == null ? null : h('span', {class: 'chip', text: `温习旧事 ${k.reviewed} 条`}), h('span', {class: 'chip', text: `可合并 ${k.mergeGroups == null ? '—' : k.mergeGroups} 组`}), h('span', {class: 'chip', text: `该淡化 ${k.fade == null ? '—' : k.fade} 条`}),
+    k.demoted ? h('span', {class: 'chip', text: `记错降权 ${k.demoted} 条`}) : null, h('span', {class: 'chip', text: `候选 ${k.candidates == null ? '—' : k.candidates} 块`}));
+  const fd = r.fade || {};
+  return h('div', {}, h('div', {class: 'small'}, `${r.atText || '—'} 这一觉（${r.sleepId}）　整理的是 ${r.window.sinceText || '?'} 到 ${r.window.untilText || '?'} 的事　平均强度 ${r.strength.before == null ? '—' : num(r.strength.before, 3)} → ${r.strength.after == null ? '—' : num(r.strength.after, 3)}`), chips,
+    h('div', {class: 'dim small', text: r.dryRun ? '这一步的合并、挪走还只是列出来，没真动记忆；旧聊天真退出想起走的是 11-26 起的「睡着时整合」（写进 日子/整合/）。' : ''}),
+    r.reinforced.length ? h('div', {}, h('div', {class: 'sub', text: '加固了哪些（前几条）'}), h('div', {class: 'box small'}, r.reinforced.map((x) => h('div', {}, `${num(x.before, 2)} → ${num(x.after, 2)}　${x.label}`, h('span', {class: 'dim', text: `（${x.kind}${x.private ? '·私聊' : ''}${x.emotion ? '·' + x.emotion : ''}）`}))))) : null,
+    (r.reviewed || []).length ? h('div', {}, h('div', {class: 'sub', text: '温习了哪些快淡了的旧事'}), h('div', {class: 'box small'}, r.reviewed.map((x) => h('div', {}, `${num(x.before, 2)} → ${num(x.after, 2)}　${x.label}`, h('span', {class: 'dim', text: `（${x.kind}${x.private ? '·私聊' : ''}${x.emotion ? '·' + x.emotion : ''}）`}))))) : null,
+    h('div', {class: 'sub', text: `可合并的${r.merge.length ? '（前 ' + r.merge.length + ' 组）' : ''}`}),
+    r.merge.length ? h('div', {}, r.merge.map((g) => h('div', {class: 'box small'}, h('div', {class: 'dim', text: `${g.size} 段，相似度 ${num(g.minCos, 2)}–${num(g.maxCos, 2)}　${g.note}`}), g.members.map((m) => h('div', {}, m.keep ? h('b', {text: '留 '}) : h('span', {class: 'dim', text: '并 '}), m.label, h('span', {class: 'dim', text: `（${m.kind}${m.private ? '·私聊' : ''}）`}), m.brief ? h('span', {class: 'dim', text: ' ' + m.brief}) : null))))) : h('div', {class: 'dim small', text: '这次没有可合并的'}),
+    h('div', {class: 'sub', text: `该淡化的（强度低于 ${fd.threshold == null ? '—' : num(fd.threshold, 2)}、很久没被想起）`}),
+    fd.items && fd.items.length ? h('div', {class: 'box small'}, fd.items.map((x) => h('div', {}, h('b', {text: num(x.strength, 2) + ' '}), x.label, h('span', {class: 'dim', text: `（${x.kind}${x.private ? '·私聊' : ''}${x.ageDays == null ? '' : '，' + x.ageDays + ' 天前'}）`}), x.brief ? h('span', {class: 'dim', text: ' ' + x.brief}) : null))) : h('div', {class: 'dim small', text: '这次没有该淡化的'}),
+    fd.demoted && fd.demoted.length ? h('div', {class: 'box small'}, h('div', {class: 'dim', text: '老大说记错过的（等她把本子改对）'}), fd.demoted.map((x) => h('div', {text: x.label + (x.brief ? ' ' + x.brief : '')}))) : null);
+}
+function renderDreams(ds) {
+  if (!ds || !ds.ok) return unavail(ds);
+  if (!ds.list.length) return h('div', {class: 'dim small', text: ds.note || '还没有做过梦'});
+  const box = h('div', {});
+  if (ds.from === 'file') box.append(h('div', {class: 'dim small', text: '（记忆服务没回应，这几个梦是直接从文件里读的）'}));
+  for (const d of ds.list) box.append(h('div', {class: 'organ-item'},
+    h('div', {class: 'organ-head'}, h('b', {text: d.atText || d.sleepId}), h('span', {class: 'chip', text: '基调 ' + (d.toneText || '—') + (d.tone == null ? '' : '（' + sgn(d.tone, 2) + '）')}),
+      h('span', {class: 'badge ' + (d.shown ? 'ok' : 'warn'), text: d.shown ? '已经告诉她了' : '还没告诉她'})),
+    d.emotions.length ? h('div', {class: 'chips', style: 'margin:4px 0'}, h('span', {class: 'dim small', text: '情绪：'}), d.emotions.map((e) => h('span', {class: 'chip', text: e.n > 1 ? `${e.label} ×${e.n}` : e.label}))) : null,
+    d.elements.length ? h('div', {class: 'chips', style: 'margin:4px 0'}, h('span', {class: 'dim small', text: '元素：'}), d.elements.map((e) => h('span', {class: 'chip', title: e.kind, text: e.word}))) : null,
+    h('div', {class: 'dim small', text: '拼自这几段记忆：'}),
+    h('div', {class: 'box small'}, d.fragments.map((f) => h('div', {}, f.private ? h('span', {class: 'badge sleep', style: 'margin-right:4px', text: '私聊'}) : null, f.label, h('span', {class: 'dim', text: `（${f.kind || '—'}${f.when ? '·' + f.when : ''}${f.emotion ? '·' + f.emotion : ''}${f.today ? '·当天' : ''}）`}), f.brief ? h('span', {class: 'dim', text: ' ' + f.brief}) : null)))));
+  if (ds.shownKnown === false) box.append(h('div', {class: 'dim small', text: '（还没有“已经告诉她哪些梦”的记录，所以都算还没告诉她）'}));
+  return box;
+}
+// 睡眠阶段与叫醒阈值（2026-10-31 做；11-02 起叫醒真按这个阈值，11-20 校准确认；后端 src/sleep-stages.js 存的快照，src/daughters-organs.js 的 stages 字段）
+const STAGE_COLOR = {W: 'var(--warn)', REM: 'var(--think)', N1: '#b6c8ec', N2: '#7b95d6', N3: '#3d4c9a'};
+const STAGE_ROW = {W: 0, REM: 1, N1: 2, N2: 3, N3: 4};
+const STAGE_NAME = {W: '短暂醒来', N1: 'N1 入睡', N2: 'N2 浅睡', N3: 'N3 深睡', REM: 'REM 做梦'};
+const STAGE_WHY = {'must-urgent': '急事必醒', 'must-triple': '连叫三声必醒', over: '过了阈值', under: '没到阈值'};
+function hypnogram(night) { // 睡眠阶段图：横轴是入睡后的分钟（标北京时间），纵轴 醒 / REM / N1 / N2 / N3；圆点是睡着时来的消息（实心 = 按阶段会醒，空心 = 不会醒，红圈 = 实际叫醒了）
+  const W = 560, L = 36, R = 8, T = 6, RH = 15, H = T + RH * 5 + 30;
+  const span = Math.max(480, Math.ceil((night.elapsedMin || 0) / 60) * 60 + 60);
+  const x = (t) => L + (W - L - R) * Math.min(1, Math.max(0, t) / span);
+  const s = sv('svg', {class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img'});
+  for (const k of ['W', 'REM', 'N1', 'N2', 'N3']) s.append(sv('text', {x: L - 4, y: T + STAGE_ROW[k] * RH + 11, 'text-anchor': 'end'}, k), sv('line', {x1: L, x2: W - R, y1: T + STAGE_ROW[k] * RH + RH / 2, y2: T + STAGE_ROW[k] * RH + RH / 2, stroke: 'currentColor', opacity: '.07'}));
+  for (let m = 0; m <= span; m += 60) s.append(sv('line', {x1: x(m), x2: x(m), y1: T, y2: T + RH * 5, stroke: 'currentColor', opacity: '.1'}), sv('text', {x: x(m), y: T + RH * 5 + 12, 'text-anchor': 'middle'}, fmtTime((night.onsetAt || 0) + m * 60e3)));
+  for (const [st, a, z] of night.segments || []) s.append(sv('rect', {x: x(a).toFixed(1), y: T + STAGE_ROW[st] * RH + 2, width: Math.max(1, x(z) - x(a)).toFixed(1), height: RH - 4, rx: 2, fill: STAGE_COLOR[st]}, sv('title', {}, `${STAGE_NAME[st]}　入睡后 ${int0(a)}–${int0(z)} 分钟`)));
+  const nowX = x(night.elapsedMin || 0);
+  s.append(sv('line', {x1: nowX, x2: nowX, y1: T, y2: T + RH * 5, stroke: 'var(--bad)', 'stroke-width': 1.4, 'stroke-dasharray': '3 2'}), sv('text', {x: nowX, y: H - 2, 'text-anchor': 'middle'}, '现在'));
+  for (const m of night.marks || []) {
+    if (m.t == null) continue;
+    s.append(sv('circle', {cx: x(m.t), cy: T + RH * 5 + 22, r: 3, fill: m.would ? 'var(--ok)' : 'none', stroke: m.would ? 'var(--ok)' : 'currentColor', opacity: m.would ? '1' : '.5'}, sv('title', {}, `入睡后 ${int0(m.t)} 分钟：${m.src}，${m.would ? '按阶段会醒' : '按阶段不会醒'}，${m.actual === true ? '实际叫醒了' : (m.actual === false ? '实际没叫醒' : '实际不详')}`)));
+    if (m.actual === true) s.append(sv('circle', {cx: x(m.t), cy: T + RH * 5 + 22, r: 6, fill: 'none', stroke: 'var(--bad)', 'stroke-width': 1.4}));
+  }
+  return s;
+}
+// 小表格（睡眠阶段、说话队列都用；2026-11-11 从全部区块页后半段挪过来，器官页的睡眠卡也要）
+function tbl(heads, rows) { return h('div', {class: 'scroll', style: 'max-height:260px'}, h('table', {}, h('tr', {}, heads.map((t) => h('th', {text: t}))), rows)); }
+function renderStages(d) {
+  const box = h('div', {class: 'organ-item', 'data-sec': 'stages'});
+  box.append(h('div', {class: 'sub', style: 'margin-top:0', text: '睡眠阶段与叫醒阈值（在用：叫不叫得醒按这个阈值算）'}));
+  box.append(h('div', {class: 'dim small', text: '对应人体部位：脑干网状激活系统（觉醒）、下丘脑腹外侧视前核 VLPO（「睡眠开关」）、松果体（褪黑素）、腺苷（睡眠压力）。依据：睡眠周期约 90 分钟；前半夜深睡（N3）多、后半夜快速眼动（REM）多；浅睡一叫就醒，深睡要大得多的动静才醒，睡眠压力越高越难叫醒；深睡被叫醒会迷糊一阵（睡眠惯性），REM 醒来多半记得梦。这块只给老大看，不影响她醒不醒，也不会出现在她的提示里；校准日（约 11-13）看数据再决定开不开。'}));
+  if (!d || d.ok === false) { box.append(unavail(d)); return box; }
+  box.append(organStamp(d, '好久没更新了（可能没开，或这个进程没在跑）'));
+  if (d.enabled === false) box.append(h('div', {class: 'dim small', text: '（config 里把 sleepStages.enabled 关了，快照不会更新）'}));
+  const n = d.now || {};
+  if (n.asleep) {
+    box.append(h('div', {}, h('span', {class: 'badge sleep', text: STAGE_NAME[n.stage] || n.label || '—'}), h('span', {class: 'dim small', text: `　入睡后 ${int0(n.tMin)} 分钟，第 ${n.cycle == null ? '—' : n.cycle + 1} 个周期，这个阶段已 ${int0(n.stageMin)} 分钟，约 ${int0(n.nextChangeMin)} 分钟后换成 ${STAGE_NAME[n.nextStage] || '—'}`})));
+    box.append(h('div', {class: 'dim small', text: `现在的叫醒阈值 ${num(n.thr, 2)}（参考：老大一条普通私聊的分量 0.55，叫名字 / 醒醒再加，急事必醒；群里闲聊一条才 0.03）${n.actualWoken ? '　（这一晚已经被叫醒了，记到这里为止）' : ''}`}));
+  } else box.append(h('div', {}, h('span', {class: 'badge ok', text: '醒着'}), h('span', {class: 'dim small', text: '　按睡眠阶段算是醒着；下面是现在的褪黑素和睡眠压力'})));
+  box.append(obar('褪黑素', n.melatonin, 1, {fmt: (v) => num(v, 2), wide: true, color: 'var(--think)', title: '松果体：入夜升、后半夜到顶、清晨降（按北京时间钟点画的曲线）'}),
+    obar('睡眠压力', n.pressure, 1, {fmt: (v) => num(v, 2), wide: true, color: 'var(--warn)', title: '腺苷：醒得越久越高，睡着后慢慢回落；入睡时取激素里的睡眠压力'}));
+  if (n.hormonePressure != null) box.append(h('div', {class: 'dim small', text: `（激素那边的睡眠压力现在是 ${num(n.hormonePressure, 2)}，这里的是按两过程模型自己回落的）`}));
+  const nt = d.night;
+  if (nt) {
+    box.append(h('div', {class: 'sub', text: `今晚的时间线（${nt.onsetBj || '—'} 入睡，已睡 ${dur(nt.elapsedMin * 60e3)}，入睡压力 ${num(nt.pressure0, 2)}，来源：${nt.source === 'hormone' ? '激素' : (nt.source === 'awake-hours' ? '按醒了多久估' : '默认值')}）`}), hypnogram(nt));
+    const t = nt.totals || {}, f = nt.firstHalf || {}, s2 = nt.secondHalf || {};
+    box.append(h('div', {class: 'dim small', text: `到现在：N1 ${int0(t.N1)} · N2 ${int0(t.N2)} · 深睡 ${int0(t.N3)} · REM ${int0(t.REM)} · 短暂醒 ${int0(t.W)} 分钟　前半 深睡 ${int0(f.N3)} / REM ${int0(f.REM)}，后半 深睡 ${int0(s2.N3)} / REM ${int0(s2.REM)}`}));
+    box.append(nt.cycles && nt.cycles.length ? tbl(['周期', '从', '到', 'N1', 'N2', '深睡', 'REM', '醒'], nt.cycles.map((c) => h('tr', {}, [c.k == null ? '—' : c.k + 1, int0(c.start), int0(c.end), int0(c.N1), int0(c.N2), int0(c.N3), int0(c.REM), int0(c.W)].map((v) => h('td', {text: String(v)}))))) : null);
+  } else if (d.lastNight) {
+    const l = d.lastNight, t = l.totals || {}, f = l.firstHalf || {}, s2 = l.secondHalf || {};
+    box.append(h('div', {class: 'sub', text: `上一晚（${l.onsetBj || '—'} → ${l.endBj || '—'}，睡了 ${dur((l.sleptMin || 0) * 60e3)}，${String(l.reason).startsWith('called') ? '被叫醒的' : '自己醒的'}）`}),
+      h('div', {class: 'dim small', text: `${l.cycles || 0} 个周期：N1 ${int0(t.N1)} · N2 ${int0(t.N2)} · 深睡 ${int0(t.N3)} · REM ${int0(t.REM)} · 短暂醒 ${int0(t.W)} 分钟　前半 深睡 ${int0(f.N3)} / REM ${int0(f.REM)}，后半 深睡 ${int0(s2.N3)} / REM ${int0(s2.REM)}　睡着时来过 ${int0(l.stim)} 条消息，按阶段会醒 ${int0(l.would)} 次，实际叫醒 ${int0(l.actual)} 次`}));
+  } else box.append(h('div', {class: 'dim small', text: '还没有睡过觉的记录（她睡一觉之后才有时间线）'}));
+  const rows = (d.stats && d.stats.rows) || [];
+  box.append(h('div', {class: 'sub', text: `按来源的统计（从 ${fmtDT(d.stats && d.stats.since)} 起，共 ${int0(d.stats && d.stats.nights)} 晚）——校准日看：按阶段会醒的比例、老大私聊被「延迟」的次数和最长多久`}));
+  box.append(rows.length ? tbl(['来源', '条数', '按阶段会醒', '实际叫醒', '一致', '没醒时要等多久才醒（次 / 平均 / 最长）'], rows.map((r) => h('tr', {}, [
+    r.label, int0(r.n), `${int0(r.would)}（${r.n ? Math.round(100 * r.would / r.n) + '%' : '—'}）`, int0(r.actual), r.known ? `${int0(r.agree)}/${int0(r.known)}` : '—',
+    r.delayed || r.delayNever ? `${int0(r.delayed)} 次 / ${r.delayAvg == null ? '—' : num(r.delayAvg, 1) + ' 分'} / ${r.delayMax == null ? '—' : num(r.delayMax, 0) + ' 分'}${r.delayNever ? `，另有 ${int0(r.delayNever)} 次睡到天亮都不会醒` : ''}` : '—'].map((v) => h('td', {text: String(v)}))))) : h('div', {class: 'dim small', text: '睡着时还没来过消息'}));
+  box.append(h('div', {class: 'sub', text: '最近几次（新的在前）：按阶段会不会醒 vs 实际'}));
+  box.append((d.recent || []).length ? h('div', {class: 'box small'}, d.recent.map((x) => h('div', {},
+    h('span', {class: 'dim', text: fmtTimeS(x.at) + '  '}), `${x.label} · ${STAGE_NAME[x.stage] || '—'}　分量 ${num(x.s, 2)}${x.A != null && x.A !== x.s ? `（叠加 ${num(x.A, 2)}）` : ''} / 阈值 ${num(x.thr, 2)}　`,
+    h('span', {class: 'badge ' + (x.would ? 'ok' : 'sleep'), text: x.would ? '会醒' : '不会醒'}), h('span', {class: 'dim', text: `（${STAGE_WHY[x.why] || x.why}）　实际：`}),
+    x.actual === null ? h('span', {class: 'dim', text: '不详'}) : h('span', {class: 'badge ' + (x.actual ? 'warn' : 'ok'), text: x.actual ? '叫醒了' : '没叫醒'}),
+    !x.would && x.delayMin != null ? h('span', {class: 'dim', text: `　要再睡 ${int0(x.delayMin)} 分钟才会碰上浅睡看到`}) : null, x.flags && x.flags.length ? h('span', {class: 'dim', text: `　${x.flags.map((f) => ({name: '叫了名字', summon: '喊醒', urgent: '说急'}[f] || f)).join('、')}`}) : null))) : h('div', {class: 'dim small', text: '睡着时还没来过消息'}));
+  return box;
+}
+function renderSleep(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(renderStages(d.stages));
+  b.append(h('div', {class: 'dim small', style: 'margin-top:10px', text: '睡着时记忆服务会整理一次：把当天重要的加固，找出差不多的、该淡的；快速眼动时拼出梦。这一步只列不改她的记忆；11-26 起另有「睡着时整合」真把很久没想起的旧聊天退出想起（经历概括过的直接退，没概括的先按天写两三句进 日子/整合/）。'}));
+  b.append(h('div', {class: 'sub', text: '记忆强度'}), renderStrength(d.strength));
+  b.append(h('div', {class: 'sub', text: '最近一次睡眠整理'}), renderReport(d.report));
+  b.append(h('div', {class: 'sub', text: '最近的梦'}), renderDreams(d.dreams));
+}
+
+// 为什么（2026-10-31 lv2 原因记录，11-26 接上；后端 src/daughters-organs.js 的 causes，数据是 src/hormone-causes.js 的 explainState）
+function renderCauses(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(organStamp(d, '好久没更新了（每分钟记一次，可能没开或还没重启）'));
+  if (d.note) b.append(h('div', {class: 'dim small', text: d.note}));
+  const sl = d.sleep || {};
+  b.append(h('div', {class: 'small', style: 'margin:4px 0'}, `睡眠：${sl.phrase || '没什么异常'}　欠的觉约 ${num(sl.debtH, 1)} 小时（她平时睡约 ${num(sl.needH, 1)} 小时）`));
+  b.append(h('div', {class: 'sub', text: '现在为什么是这样（偏离基线最多的几项）'}));
+  if (!d.vars.length) b.append(h('div', {class: 'dim small', text: '各项都在基线附近，没有要说的原因'}));
+  for (const v of d.vars) b.append(h('div', {class: 'organ-item'},
+    h('div', {class: 'organ-head'}, h('b', {text: v.label}), h('span', {class: 'dim small', text: `${num(v.level, 2)}（基线 ${num(v.base, 2)}，${v.offset > 0 ? '+' : ''}${num(v.offset, 3)}）`})),
+    h('div', {class: 'small'}, v.causes.map((x) => h('div', {}, `· ${x.text}`, h('span', {class: 'dim', text: `　${x.contrib > 0 ? '+' : ''}${num(x.contrib, 3)}`})))),
+    v.amplifiers.length ? h('div', {class: 'felt', text: v.amplifiers.join('；')}) : null));
+  b.append(h('div', {class: 'sub', text: '最近几笔（哪件事 → 哪一项 → 调节因子 → 变化前后 → 大约几点退回去）'}));
+  b.append(d.recent.length ? h('div', {class: 'box small'}, d.recent.map((x) => h('div', {}, h('span', {class: 'dim', text: x.when + '  '}), `${x.text} → ${x.label} `,
+    x.amp == null ? null : h('b', {text: (x.amp > 0 ? '+' : '') + num(x.amp, 3)}),
+    h('span', {class: 'dim', text: `　${num(x.before, 2)} → ${num(x.after, 2)}${x.factors.length ? '　' + x.factors.join('、') : ''}${x.backAt ? '　约 ' + x.backAt + ' 退回' : ''}`})))) : h('div', {class: 'dim small', text: '还没有记录'}));
+}
+
+// 4d. 舌头、耳朵听语音（2026-11-05 做；听语音语气 11-08 转正，舌头 11-21 接上）
+const TASTE_CN = {sweet: '甜', sour: '酸', bitter: '苦', salty: '咸', umami: '鲜', spicy: '辣', numb: '麻', astringent: '涩', cool: '凉'};
+const KIND_CN = {'cook-taste': '做菜时尝', eat: '吃', tea: '下午茶'};
+function renderTongue(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(h('div', {class: 'dim small', text: `在用：厨房里一吃、一喝、做菜一尝，舌头自己算这一口的味道（0–10，相互作用和冷热都算过），回话后面接一句「嘴里尝到：…」。网上查过 ${d.looked} 样，没查到 ${d.lookedEmpty} 样。`}));
+  for (const r of d.recent || []) {
+    const bars = Object.keys(TASTE_CN).filter((k) => (r.taste || {})[k] >= 0.5).map((k) => obar(TASTE_CN[k], r.taste[k], 10, {fmt: (v) => num(v, 1)}));
+    b.append(h('div', {class: 'organ-item'},
+      h('div', {class: 'organ-head'}, h('b', {text: r.what}), h('span', {class: 'chip', text: KIND_CN[r.kind] || r.kind}), h('span', {class: 'dim small', text: fmtDT(r.at) + (r.mood ? ` · 当时心情 ${r.mood.v}${r.mood.top ? '（' + r.mood.top + '）' : ''}` : '')})),
+      h('div', {class: 'felt', text: r.sentence}),
+      (r.sips || []).length ? h('div', {class: 'box small'}, r.sips.map((s) => h('div', {}, h('b', {text: s.what + '：'}), s.sentence))) : null,
+      bars.length ? h('div', {}, bars) : null,
+      (r.unknown || []).length ? h('div', {class: 'dim small', text: '认不得、先按名字猜的：' + r.unknown.join('、')}) : null));
+  }
+  const foods = (d.palate && d.palate.foods) || [];
+  if (foods.length) {
+    b.append(h('div', {class: 'sub', text: '吃过的（只记次数和当时心情，喜不喜欢以后从这里长）'}));
+    b.append(h('div', {class: 'box small'}, foods.map((f) => h('div', {}, `${f.name} × ${f.times}`, h('span', {class: 'dim', text: f.moods.length ? `　心情 ${f.moods.join(' / ')}` : ''})))));
+  }
+}
+function renderVoice(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(h('div', {class: 'dim small', text: '在用：每条 QQ 语音除了转成字，耳朵还量语速、停顿、音高起伏、轻重、笑 / 叹气 / 哽咽，她看到的字后面接一句「声音听着：…」。'}));
+  for (const r of d.list || []) {
+    b.append(h('div', {class: 'organ-item'},
+      h('div', {class: 'organ-head'}, h('span', {class: 'dim small', text: fmtDT(r.at) + (r.seconds ? ` · ${r.seconds} 秒` : '')}), r.color ? h('span', {class: 'chip', text: r.color.replace(/（机器量的，不一定准）$/, '')}) : null),
+      h('div', {class: 'said', text: '她看到的：' + r.line}),
+      r.error ? h('div', {class: 'dim small', text: '没听成：' + r.error}) : h('div', {class: 'box small'}, (r.facts || []).map((f) => h('div', {text: f})))));
+  }
+}
+
+// 4e. 眼睛、声带、鼻子（2026-11-05，src/organs/；看和说本来就在用，这里是记录；眼睛花、嗓子累 11-23 进「身上」；动图视频 11-27 改走新眼睛；鼻子 11-20 起新冒出来的味道醒来说一句）
+const LOOK_KIND_CN = {image: '聊天的图', anim: '动图', video: '视频', file: '家里的文件'};
+const LOOK_WHY_CN = {too_big: '太大', download: '下载失败', extract: '抽帧失败', format: '格式不对', empty: '没画面', other: '别的原因'};
+const READ_MATCH_CN = {book: '对上梗本', library: '对上图书馆', search: '提醒可以去查'};
+const VOICE_SRC_CN = {synth: '现场合成', cache: '合成过的同一句', edge: '备用合成音', library: '语音库里的'};
+const VOICE_BLOCK_CN = {hour: '一小时上限', minute: '一分钟上限', hold: '发前看一眼压住了', peek: '发前看一眼压住了', off: '语音关着'};
+const tally = (o, names) => Object.entries(o || {}).filter(([, n]) => n > 0).map(([k, n]) => `${names[k] || k} ${n}`).join('、');
+const secs = (ms) => (ms == null ? '—' : `${num(ms / 1000, 1)} 秒`);
+function renderEyes(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  const t = d.today || {}; const rd = t.read || {}; const sh = t.shadow; const bd = d.body || {};
+  b.append(h('div', {class: 'dim small', text: '看图、动图、视频、家里的文件、认图里的字，每看一回记一笔（只记种类、看清没有、快慢，不记图里的字和号码）。'}));
+  b.append(h('div', {class: 'box small'},
+    h('div', {text: `今天看了 ${t.looks} 回，看清 ${t.clear} 回（${pcn(t.clearRate)}）：${tally(t.byKind, LOOK_KIND_CN) || '—'}`}),
+    t.unclear ? h('div', {text: '没看清：' + tally(t.blurred, LOOK_WHY_CN)}) : null,
+    h('div', {text: `认字：认过 ${rd.tried || 0} 张，认出字 ${rd.gotText || 0} 张${tally(rd.matched, READ_MATCH_CN) ? '，' + tally(rd.matched, READ_MATCH_CN) : ''}`}),
+    h('div', {text: `快慢：平均 ${secs(t.avgMs)}${t.slow ? `，${t.slow} 回超过 5 秒` : ''}`}),
+    sh ? h('div', {text: `11-27 前背地里比过（之后动图、视频都改走新眼睛，按原比例、只留画面换了的帧）：老路平均 ${sh.oldTokens} token，新眼睛 ${sh.newTokens} token（省 ${pcn(sh.saved)}，${sh.n} 回）`}) : null));
+  b.append(h('div', {class: 'sub', text: '身体（11-23 起进「身上」那句）'}));
+  b.append(...[bd.closed ? h('div', {class: 'dim small', text: '睡着了，闭着眼'}) : obar('眼睛花', bd.blur, 1, {fmt: pcn}), bd.closed ? null : obar('眼睛酸', bd.strain, 1, {fmt: pcn}), (bd.why || []).length ? h('div', {class: 'dim small', text: '因为' + bd.why.join('、')}) : null].filter(Boolean));
+  b.append(h('div', {class: 'sub', text: '最近十回'}));
+  b.append((d.recent || []).length ? h('div', {class: 'box small'}, d.recent.map((r) => h('div', {text: `${fmtDT(r.at)}　${LOOK_KIND_CN[r.kind] || r.kind}　${r.clear ? '看清了' : '没看清（' + (LOOK_WHY_CN[r.why] || r.why || '—') + '）'}${r.frames ? `　${r.frames} 帧` : ''}　${secs(r.ms)}`}))) : h('div', {class: 'dim small', text: '还没看过'}));
+}
+function renderLarynx(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  const t = d.today || {}; const lim = d.limit || {}; const bd = d.body || {};
+  b.append(h('div', {class: 'dim small', text: '每发一条语音记一笔（只记几个字、几秒，不记原话和号码）。'}));
+  b.append(h('div', {class: 'box small'},
+    h('div', {text: `今天说了 ${t.said} 句、${num(t.seconds, 0)} 秒（试了 ${t.tries} 次）`}),
+    lim.perHour ? h('div', {text: `这一小时还能说 ${lim.remainingHour} / ${lim.perHour} 句${lim.scope === 'session' ? '（妹妹按会话算，这里取最紧的那个）' : '（姐姐按人算）'}${lim.perMinute ? `；这一分钟还能说 ${lim.remainingMinute} / ${lim.perMinute}` : ''}`}) : null,
+    h('div', {text: '声音从哪来：' + (tally(t.bySource, VOICE_SRC_CN) || '—')}),
+    h('div', {text: t.verified ? `回读查到落地 ${t.verified.ok} / ${t.verified.checked}` : '不回读（姐姐那边发完不查）'}),
+    tally(t.blocked, VOICE_BLOCK_CN) ? h('div', {text: '被挡：' + tally(t.blocked, VOICE_BLOCK_CN)}) : null,
+    t.failed ? h('div', {text: `没发成 ${t.failed} 句`}) : null,
+    h('div', {text: `合成服务：平均等 ${secs(t.avgWaitMs)}，最久 ${secs(t.maxWaitMs)}${t.coldStarts ? `，冷启动 ${t.coldStarts} 回` : ''}`})));
+  b.append(h('div', {class: 'sub', text: '身体（11-23 起进「身上」那句）'}));
+  b.append(...[obar('嗓子累', bd.tired, 1, {fmt: pcn}), obar('嗓子哑', bd.hoarse, 1, {fmt: pcn}), (bd.why || []).length ? h('div', {class: 'dim small', text: '因为' + bd.why.join('、')}) : null].filter(Boolean));
+  b.append(h('div', {class: 'sub', text: '最近十句'}));
+  b.append((d.recent || []).length ? h('div', {class: 'box small'}, d.recent.map((r) => h('div', {text: `${fmtDT(r.at)}　${VOICE_SRC_CN[r.source] || r.source}${r.chars ? `　${r.chars} 个字` : ''}${r.seconds ? `　${r.seconds} 秒` : ''}　${r.sent ? (r.verified === true ? '发出去了，查到落地' : r.verified === false ? '发出去了，没查到落地' : '发出去了') : (VOICE_BLOCK_CN[r.blocked] ? '被挡：' + VOICE_BLOCK_CN[r.blocked] : '没发成' + (r.error ? '：' + r.error : ''))}${r.waitMs != null ? `　等了 ${secs(r.waitMs)}` : ''}${r.warm === false ? '（服务刚拉起来）' : ''}`}))) : h('div', {class: 'dim small', text: '还没开过口'}));
+}
+const SMELL_FROM_CN = (src) => { const [k, v] = String(src || '').split(':'); return {weather: '外面的天气', fire: '客厅壁炉', mouth: '嘴里（后鼻腔）', room: '屋里的陈设', food: v || '厨房', person: v === 'sister' ? '姐姐身上' : v === 'fish' ? '妹妹身上' : '身上'}[k] || ''; };
+function renderNose(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  const n = d.now || {};
+  b.append(h('div', {class: 'dim small', text: '在用：每分钟算一遍闻到什么（在哪间屋、厨房和茶、天气、刚抱过的人），同一个味道闻久了会淡。新冒出来、够浓的味道（焦香、饭香这类，闻惯的海风不算），她醒来时说一句「刚感觉到」。'}));
+  b.append(h('div', {class: 'sub', text: `现在（${fmtDT(n.at)}，${n.outdoors ? '在外面' : '在屋里'}${n.asleep ? '，睡着' : ''}${d.stale ? '，有一阵没更新了' : ''}）`}));
+  const sm = n.smells || [];
+  b.append(sm.length ? h('div', {}, sm.map((x) => obar(x.odor, x.felt, 10, {fmt: (v) => `${num(v, 1)}${x.felt < x.conc * 0.6 ? `（本来 ${num(x.conc, 1)}，闻惯了）` : ''}`, wide: true, title: (x.from || []).map(SMELL_FROM_CN).filter(Boolean).join('、')}))) : h('div', {class: 'dim small', text: '这会儿没闻到什么'}));
+  if (sm.length) b.append(h('div', {class: 'dim small', text: '从哪来：' + sm.slice(0, 4).map((x) => `${x.odor} ← ${(x.from || []).map(SMELL_FROM_CN).filter(Boolean).join('、')}`).join('；')}));
+  const td = d.today || {};
+  b.append(h('div', {class: 'sub', text: `今天闻到过 ${td.kinds || 0} 种`}));
+  if ((td.strongest || []).length) b.append(h('div', {class: 'box small', text: '最浓的：' + td.strongest.map((x) => `${x.odor} ${num(x.felt, 1)}`).join('、')}));
+  b.append(h('div', {class: 'sub', text: '最近新闻到的'}));
+  b.append((d.recent || []).length ? h('div', {class: 'box small'}, d.recent.map((r) => h('div', {text: `${fmtDT(r.at)}　${(r.onset || []).join('、')}`}))) : h('div', {class: 'dim small', text: '还没有'}));
+}
+
+// 4f. 海马体（2026-11-06，brain/hippocampus.py → 记忆服务 /hippocampus/status；src/organs/hippocampus-organ.js）：记、想起、睡觉整理、存，四块各一节。只看。
+const HIPPO_LAYER_ORDER = ['当下', '经历', '模式', '信念', '身份'];
+const kb = (n) => (n == null ? '—' : n >= 1048576 ? `${num(n / 1048576, 1)} MB` : `${Math.round(n / 1024)} KB`);
+function renderHippocampus(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  const sv = d.service || {};
+  if (d.from === 'service') b.append(h('div', {class: 'dim small', text: `记忆服务在${sv.ready === false ? '，索引还在建' : ''}（${sv.chunks == null ? '—' : Math.round(sv.chunks)} 块${sv.uptimeS != null ? `，起来 ${num(sv.uptimeS / 3600, 1)} 小时` : ''}）。只读：记、存、想起、睡觉整理各在哪，见方案 workspace/妈妈/方案-海马体-2026-11-06.md。`}));
+  else b.append(h('div', {class: 'felt', text: `记忆服务没开，她这会儿想不起事。${sv.reason || ''}${d.from === 'snapshot' ? `下面是 ${fmtDT(d.snapshotAt)} 存下的样子。` : ''}`}));
+  const lv = d.live;
+  if (lv) b.append(h('div', {class: 'box small', text: `现数的：今天记下瞬间 ${lv.moments} 段，递过去 ${lv.offered} 回，自己搜 ${lv.self} 回`}));
+  if (d.from === 'files') return;
+  const e = d.encode || {}; const m = e.moments || {}; const ex = e.experiences || {}; const et = ex.today || {};
+  b.append(h('div', {class: 'sub', text: '记'}));
+  b.append(h('div', {class: 'box small'},
+    h('div', {text: `今天记下瞬间 ${m.today ?? '—'} 段${tally(m.byPlace, {}) ? '（' + tally(m.byPlace, {}) + '）' : ''}，一共 ${m.total ?? '—'} 段${m.lastAt ? `，最近一段 ${fmtDT(m.lastAt)}` : ''}`}),
+    h('div', {text: `经历库：今天新记 ${et.add ?? 0}、改说法 ${et.update ?? 0}、合并 ${et.merge ?? 0}；现有经历 ${ex.total ?? '—'} 条、这段日子 ${ex.scenes ?? '—'} 段、模式 ${ex.patterns ?? '—'} 条、信念 ${ex.beliefs ?? '—'} 条`})));
+  const r = d.recall || {}; const u = r.used;
+  b.append(h('div', {class: 'sub', text: '想起'}));
+  b.append(h('div', {class: 'box small'},
+    h('div', {text: `今天叫醒时递过去 ${(r.offered || {}).calls ?? 0} 回（${(r.offered || {}).picks ?? 0} 段），什么都没想起 ${(r.offered || {}).nothing ?? 0} 回；她自己搜 ${(r.self || {}).calls ?? 0} 回`}),
+    u ? h('div', {text: `递过去的她回话里用上 ${u.used} / ${u.judged} 段（${pcn(u.rate)}）${u.waiting ? `，${u.waiting} 段刚递过去还没判` : ''}；今天睡眠回放 ${u.replay} 段`}) : h('div', {class: 'dim', text: '用上没有：这回没判（服务没开或轻量模式）'})));
+  const cs = d.consolidate || {}; const ls = cs.lastSleep; const st = cs.strength;
+  b.append(h('div', {class: 'sub', text: '睡觉整理'}));
+  b.append(ls ? h('div', {class: 'box small', text: `最近一觉（${ls.sleepId}，${fmtDT(ls.at)}）：加固 ${ls.reinforced}、温习 ${ls.reviewed}、可合并 ${ls.mergeGroups} 组、该淡化 ${ls.fade}、梦 ${ls.dreams} 段；平均强度 ${num(ls.avgBefore, 3)} → ${num(ls.avgAfter, 3)}`}) : h('div', {class: 'dim small', text: '还没整理过'}));
+  if (st) {
+    b.append(obar('平均记得牢', st.avg, 1, {fmt: pcn, wide: true}));
+    const bl = st.byLayer || {};
+    const layers = HIPPO_LAYER_ORDER.filter((k) => bl[k]);
+    b.append(...layers.map((k) => obar(k, bl[k].avg, 1, {fmt: pcn, wide: true, title: bl[k].halfLife ? `半衰期 ${bl[k].halfLife} 天` : '不衰减'})));
+    b.append(h('div', {class: 'dim small', text: '各层：' + layers.map((k) => `${k} ${bl[k].n} 块（${bl[k].halfLife ? `半衰期 ${bl[k].halfLife} 天` : '不衰减'}）`).join('、')}));
+    b.append(h('div', {class: 'dim small', text: `加固过 ${st.reinforced ?? '—'} 块，快淡了（< 20%）${st.weak ?? '—'} 块${st.usage ? `；历来用上 ${st.usage.used}、自己搜 ${st.usage.self}、递过去没用上 ${st.usage.offered}、回放 ${st.usage.replay}` : ''}`}));
+  }
+  const so = d.store || {}; const db = so.db || {}; const cp = so.compare || {};
+  b.append(h('div', {class: 'sub', text: '存'}));
+  b.append(h('div', {class: 'box small'},
+    h('div', {text: `她的本子 ${(so.notebooks || {}).files ?? '—'} 本 ${kb((so.notebooks || {}).bytes)}（她自己写、自己改，是真本）；聊天记录 ${(so.chatLogs || {}).files ?? '—'} 份 ${kb((so.chatLogs || {}).bytes)}；向量索引 ${kb((so.vectors || {}).bytes)}`}),
+    db.exists ? h('div', {text: `记忆库（两个人共用一个文件）${kb(db.bytes)}${db.memories ? `；她的记忆 ${db.memories.active} 条（从本子里消失的 ${db.memories.gone} 条留着历史）` : ''}${db.eventsToday != null ? `；今天的事件 ${db.eventsToday} 条` : ''}`}) : h('div', {class: 'dim', text: '记忆库还没建'}),
+    db.eventsTodayByKind ? h('div', {class: 'dim', text: Object.entries(db.eventsTodayByKind).map(([k, n]) => `${k} ${n}`).join('、')}) : null,
+    (cp.fixed || {}).n ? h('div', {text: `修过之后量的 ${cp.fixed.n} 次：第一条对上 ${pcn(cp.fixed.top1Same)}，递过去的重合 ${pcn(cp.fixed.recallOverlap)}`}) : null,
+    (cp.usage || {}).differ ? h('div', {text: `两边挑的不一样 ${cp.usage.differ} 回，她用上的：老的 ${cp.usage.old.used} / ${cp.usage.old.picks} 段（其中真递给她的 ${cp.usage.old.usedOffered} / ${cp.usage.old.offered}），新的 ${cp.usage.new.used} / ${cp.usage.new.picks} 段（其中真递给她的 ${cp.usage.new.usedOffered} / ${cp.usage.new.offered}）`}) : null,
+    cp.all ? h('div', {text: `双轨对比（新库挑的 vs 现在想起的）：全部 ${cp.all.n} 次，第一条对上 ${pcn(cp.all.top1Same)}；最近两天 ${(cp.recent || {}).n ?? 0} 次，第一条对上 ${pcn((cp.recent || {}).top1Same)}，递过去的重合 ${pcn((cp.recent || {}).recallOverlap)}${cp.running ? '' : '（一天没有新对比了）'}`}) : null));
+}
+
+// 看病记录（2026-11-05，src/clinic.js 写的 共享/看病记录.jsonl）：姐姐体检、看病、妹妹说不舒服，一条一行，新的在前
+const CLINIC_KIND = {action: '看病', checkup: '体检', unwell: '说不舒服'};
+const CLINIC_DELIVERED = {inject: '递给正在说话的姐姐', wake: '叫醒了姐姐', fallback: '姐姐没接上，写信给妈妈、发 QQ 给老大'};
+// 心里的余温（2026-11-05 做、11-23 接上，src/afterglow.js 的 afterglowOrgan）：还没淡的、刚淡掉的、递给她的。只看。
+const AG_KIND = {wake: '醒来会带', push: '会递给正在说话的'};
+function renderAfterglow(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(h('div', {class: 'dim small', text: `在用（11-23 起）：聊完一件事那份心情记一条，按强度慢慢淡（强度 1 / 2 / 3 半衰期约 1.5 / 6 / 24 小时）。还没淡的会进她的提示，也会递给正在说话的她；共记过 ${d.total} 条。`}));
+  const item = (r) => h('div', {class: 'organ-item'},
+    h('div', {class: 'organ-head'}, h('b', {text: r.what}), h('span', {class: 'chip', text: `强度 ${r.strength} · 剩 ${num(r.warm, 2)}`}), h('span', {class: 'dim small', text: fmtDT(r.at) + (r.where ? ' · ' + r.where : '') + (r.source ? ' · 来自' + r.source : '') + (r.n > 1 ? ` · 合并 ${r.n} 次` : '')})),
+    h('div', {class: 'felt', text: r.felt}));
+  b.append(h('div', {class: 'sub', text: '还没淡的'}));
+  if ((d.alive || []).length) d.alive.forEach((r) => b.append(item(r))); else b.append(h('div', {class: 'dim small', text: '现在心里没有挂着的'}));
+  if ((d.would || []).length) {
+    b.append(h('div', {class: 'sub', text: '递给她的（最近几段）'}));
+    b.append(h('div', {class: 'box small'}, d.would.map((w) => h('div', {}, h('span', {class: 'dim', text: `${fmtDT(w.at)} ${AG_KIND[w.kind] || w.kind}${w.place ? '（' + w.place + '）' : ''}：`}), h('div', {style: 'white-space:pre-wrap', text: w.text.trim()})))));
+  }
+  if ((d.faded || []).length) { b.append(h('div', {class: 'sub', text: '刚淡掉的'})); b.append(h('div', {class: 'box small'}, d.faded.map((r) => h('div', {text: `${fmtDT(r.at)}　${r.what}：${r.felt}`})))); }
+}
+function renderClinic(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(h('div', {class: 'dim small', text: (d.enabled ? '' : '还没开。') + '姐姐能给自己和妹妹体检、看病（四个动作：重开抖音私信窗口、叫醒记忆服务、清掉卡住的锁、重开QQ工具进程）；妹妹不舒服就找姐姐。没看好会自动给妈妈写信、给老大发 QQ。'}));
+  if (!(d.list || []).length) { b.append(h('div', {class: 'dim small', text: '还没有看病记录'})); return; }
+  for (const r of d.list) {
+    const tag = r.kind === 'action' ? (r.skipped ? '看着是好的，没动' : r.healed ? '好了' : '没好') : r.kind === 'unwell' ? (CLINIC_DELIVERED[r.delivered] || r.delivered) : '';
+    b.append(h('div', {class: 'organ-item'},
+      h('div', {class: 'organ-head'}, h('b', {text: (CLINIC_KIND[r.kind] || r.kind) + (r.action ? '：' + r.action : '')}), tag ? h('span', {class: 'chip', text: tag}) : null, h('span', {class: 'dim small', text: fmtDT(r.at) + (r.by === 'sister' && who === 'fish' ? ' · 姐姐给看的' : '')})),
+      r.what ? h('div', {class: 'said', text: '她说：' + r.what}) : null,
+      r.did ? h('div', {text: '做了：' + r.did + (r.undone ? '；' + r.undone : '')}) : null,
+      h('div', {class: 'dim small', text: [r.before && '之前：' + r.before, r.after && '之后：' + r.after, r.summary && '体检：' + r.summary].filter(Boolean).join('　')})));
+  }
+}
+
+// 身体核心（2026-11-05 做，11-21 接到她们身上；后端 src/daughters-organs.js 的 core，数据是 src/physio/ 存的 physio-<who>.json）。
+// 每个系统一张小卡（一条曲线 + 几个数），下面是 13 种激素和最近一天的曲线。
+function coreCurve(list, endAt, stepMs, o = {}) { // 几条曲线叠在一起；横轴按 stepMs 一点；o.min / o.max 纵轴范围
+  const W = o.W || 560, H = o.H || 140, L = 34, R = 8, T = 8, B = 20;
+  const n = Math.max(0, ...list.map((s) => s.vals.length));
+  if (n < 2) return h('div', {class: 'dim small', text: '曲线还没攒够（每分钟记一点）'});
+  const lo = o.min ?? 0, hi = o.max ?? 1, span = hi - lo || 1;
+  const x = (i, len) => L + (W - L - R) * (i + (n - len)) / (n - 1), y = (val) => T + (H - T - B) * (1 - Math.max(0, Math.min(1, (val - lo) / span)));
+  const s = sv('svg', {class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img'});
+  for (let i = 0; i <= 4; i++) { const v = lo + span * i / 4; s.append(sv('line', {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: 'currentColor', opacity: '.12'}), sv('text', {x: L - 4, y: y(v) + 3, 'text-anchor': 'end'}, num(v, 1))); }
+  const every = Math.max(1, Math.round((o.tickMs || 3 * 3600e3) / stepMs));
+  for (let k = 0; k * every < n; k++) { const i = n - 1 - k * every; s.append(sv('line', {x1: x(i, n), x2: x(i, n), y1: T, y2: H - B, stroke: 'currentColor', opacity: '.1'}), sv('text', {x: x(i, n), y: H - 6, 'text-anchor': k === 0 ? 'end' : 'middle'}, fmtTime(endAt - k * every * stepMs))); }
+  for (const se of list) {
+    let d = '', pen = false;
+    se.vals.forEach((val, i) => { if (val == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i, se.vals.length).toFixed(1)},${y(val).toFixed(1)}`; pen = true; });
+    if (d) s.append(sv('path', {d, fill: 'none', stroke: se.color, 'stroke-width': 1.6, 'stroke-linejoin': 'round', 'stroke-dasharray': se.dash || ''}, sv('title', {}, se.name)));
+  }
+  return s;
+}
+function coreLegend(list) { return h('div', {class: 'legend'}, list.map((s) => h('span', {class: 'chip'}, h('i', {style: `background:${s.color}`}), s.name))); }
+const CORE_HOR_COLOR = {cortisol: 'var(--warn)', melatonin: 'var(--think)', insulin: 'var(--ok)', ghrelin: 'var(--accent2)', oxytocin: 'var(--sis)', adrenaline: 'var(--bad)', serotonin: 'var(--fish)', dopamine: 'var(--accent)'};
+const CORE_EV_NAME = {eat: '吃', drink: '喝', touch: '被碰', activity: '干活', stairs: '上下楼', talk: '说话', mind: '心里一下', spoiled: '吃坏了', sing: '唱歌'};
+const CORE_KIND_NAME = {hug: '抱', kiss_cheek: '亲脸颊', kiss_forehead: '亲额头', pat_head: '摸头', hold_hand: '牵手', poke: '戳', lean: '靠着', tuck: '掖被子', nudge: '推肩膀', shake: '摇', carry: '抱回屋', blanket: '盖毯子', ruarua_tail: 'ruarua 尾巴', other: '别的碰法', cook: '做饭', wash: '洗碗', tea: '泡茶', walk: '走动', bath: '泡澡', praised: '被夸', scolded: '被凶', comforted: '被安慰', novelty: '新鲜事', explored: '逛了逛', created: '写了东西', topic: '聊到兴趣', coquette: '被撒娇', cold: '被冷落', hushed: '被说别吵', misunderstood: '被误会', interrupted: '被打断'};
+const coreKind = (k) => CORE_KIND_NAME[k] || k;
+function renderCore(who, c, d) {
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(organStamp(d, '好久没更新了（可能没开，或这个进程没在跑）'));
+  b.append(h('div', {class: 'dim small', text: '在用（11-21 接上）：饿、渴、冷热、累、疼、困、上厕所、例假、自然醒，她身上的感觉都从这里来。激素是相对水平（0～1，0.5 左右算平常），不是化验单数值。卡片右上角写着这个系统做到哪了。'}));
+  const n = d.now || {}, sy = n.systems || {}, ms = (d.minute || {}).series || {}, sl = n.sleep || {};
+  const chips = h('div', {class: 'chips', style: 'margin:6px 0'});
+  const chip = (label, v) => chips.append(h('span', {class: 'chip'}, label + ' ', h('b', {text: v})));
+  chips.append(h('span', {class: 'badge ' + (sl.asleep ? 'sleep' : 'ok'), text: sl.asleep ? '睡着' : '醒着'}));
+  chip('血糖', `${num(n.glucose, 1)} mmol/L`); chip('体温', `${num((n.temp || {}).core, 2)}°C`); chip('手', `${num((n.temp || {}).hand, 1)}°C`);
+  chip('心率', int0(n.hr)); chip('血压', `${int0((n.bp || {}).sys)}/${int0((n.bp || {}).dia)}`); chip('呼吸', `${num((n.resp || {}).rate, 1)} 次/分`);
+  chip('缺水', `${int0((n.water || {}).deficit)} 毫升`); chip('睡眠债', `${num(sl.debtH, 1)} 小时`); chip('作息', `${num(sl.habitSleep, 1)} 点睡 · ${num(sl.habitWake, 1)} 点起`);
+  b.append(chips);
+  const grid = h('div', {class: 'org-cols'});
+  const sysCard = (id, lines, chart) => {
+    const v = sy[id] || {};
+    grid.append(h('div', {class: 'org-col', 'data-sec': 'core-' + id, style: 'border:1px solid var(--line);border-radius:8px;padding:6px 8px'},
+      h('div', {style: 'display:flex;justify-content:space-between;gap:6px'}, h('b', {text: v.name || id}), h('span', {class: 'dim small', text: v.stage || ''})),
+      chart || null, h('div', {class: 'small'}, lines.filter(Boolean).map((t) => h('div', {text: t})))));
+  };
+  const dg = sy.digestion || {}, ci = sy.circulation || {}, rs = sy.respiration || {}, ur = sy.urinary || {}, en = sy.endocrine || {}, rp = sy.reproductive || {}, sk = sy.skin || {}, mu = sy.musculo || {}, im = sy.immune || {};
+  sysCard('digestion', [`胃里 ${int0(dg.stomachMl)} 毫升（饱 ${pcn(dg.full)}${dg.stretched > 0.2 ? '，撑' : ''}）· 饿 ${pcn(dg.hunger)}`, `肝糖原 ${int0(dg.liverGlycogen)} 克 · 大肠 ${pcn(dg.colon)} · 近一天热量 ${int0(dg.kcalDay)} 千卡`, dg.mealHoursAgo == null ? '还没记到吃饭' : `上一顿 ${num(dg.mealHoursAgo, 1)} 小时前`, dg.upset > 0.1 ? `肠胃闹着 ${pcn(dg.upset)}` : ''],
+    h('div', {}, h('div', {class: 'dim small', text: '血糖（最近四小时）'}), spark(ms.glucose, {color: 'var(--ok)', min: 3, max: 9})));
+  sysCard('circulation', [`血压 ${int0(ci.sys)}/${int0(ci.dia)} · 手脚血流 ${pcn(ci.perfusion)}`, `体温 ${num(ci.core, 2)}（设定点 ${num(ci.setpoint, 2)}）· 身边 ${num(ci.around, 1)}°C`, `手 ${num(ci.hand, 1)}°C · 脚 ${num(ci.foot, 1)}°C${ci.shiver > 0.05 ? ' · 发抖' : ''}${ci.sweat > 0.1 ? ' · 出汗' : ''}`],
+    h('div', {}, h('div', {class: 'dim small', text: '心率（最近四小时）'}), spark(ms.hr, {color: 'var(--bad)'})));
+  sysCard('respiration', [`呼吸 ${num(rs.rate, 1)} 次/分 · 血氧 ${num(rs.spo2, 1)}%`, `一口气 ${pcn(rs.air)}${rs.breathless ? '（喘）' : ''} · 叹气每小时 ${num(rs.sighsPerHour, 0)} 次，今天 ${int0(rs.sighsToday)} 次`],
+    h('div', {}, h('div', {class: 'dim small', text: '呼吸频率（最近四小时）'}), spark(ms.resp, {color: 'var(--accent)'})));
+  sysCard('urinary', [`缺水 ${int0(ur.deficitMl)} 毫升 · 渴 ${pcn(ur.thirst)}`, `膀胱 ${int0(ur.bladderMl)} 毫升（想去 ${pcn(ur.urge)}）· 今天上了 ${int0(ur.peeToday)} 次${ur.nightUrge ? ` · 夜里憋醒 ${ur.nightUrge} 次` : ''}`],
+    h('div', {}, h('div', {class: 'dim small', text: '膀胱（最近四小时）'}), spark(ms.bladder, {color: 'var(--warn)', min: 0, max: 450})));
+  const pin = en.pineal || {};
+  const sleepyList = [{name: '松果体算的困', color: 'var(--think)', vals: ms.sleepy || []}, {name: 'lv2 的困', color: 'var(--muted)', vals: ms.lv2Sleepy || [], dash: '4 3'}];
+  sysCard('endocrine', [`松果体的困 ${pcn(pin.sleepy)} · lv2 的困 ${pcn(pin.lv2Sleepy)} · 睡眠压力 ${pcn(pin.sleepPressure)}`, `垂体：促肾上腺 ${pcn((en.pituitary || {}).acth)} · 抗利尿 ${pcn((en.pituitary || {}).adh)} · 促甲状腺 ${pcn((en.thyroid || {}).tsh)}`],
+    h('div', {}, coreLegend(sleepyList), coreCurve(sleepyList, (d.minute || {}).endAt, 60e3, {H: 90, W: 300, tickMs: 3600e3})));
+  sysCard('reproductive', [`第 ${int0(rp.day)} / ${int0(rp.len)} 天 · ${rp.phaseName || '—'} · 体温 +${num(rp.tempShift, 2)}`, `生活方式负担 ${pcn(rp.lifestyleLoad)}（三成以下经期不疼）· 疼 ${pcn(rp.cramps)} · 经前不适 ${pcn(rp.pms)}`],
+    h('div', {}, obar('雌激素', rp.estrogen, 1, {fmt: pcn, color: 'var(--sis)'}), obar('孕激素', rp.progesterone, 1, {fmt: pcn, color: 'var(--think)'})));
+  sysCard('skin', [`压 ${pcn(sk.pressure)} · 被碰的暖 ${pcn(sk.warmTouch)} · 盖着 ${pcn(sk.covered)}${sk.lastTouch ? ` · 上一次：${coreKind(sk.lastTouch)}` : ''}`, `今天被碰 ${int0(sk.touchedToday)} 次`],
+    h('div', {}, ['cold', 'hot', 'goosebumps', 'itch', 'coldPain'].map((k) => obar({cold: '冷', hot: '热', goosebumps: '鸡皮疙瘩', itch: '痒', coldPain: '冻得疼'}[k], sk[k], 1, {fmt: pcn, wide: true}))));
+  sysCard('musculo', [`今天上下楼 ${int0(mu.floorsToday)} 层 · 坐着 ${int0(mu.sittingMin)} 分钟`],
+    h('div', {}, obar('累', mu.fatigue, 1, {fmt: pcn}), obar('酸', mu.soreness, 1, {fmt: pcn, color: 'var(--warn)'}), obar('僵', mu.stiff, 1, {fmt: pcn, color: 'var(--muted)'}), h('div', {class: 'dim small', text: '活动量（最近四小时）'}), spark(ms.act, {color: 'var(--accent2)', min: 0, max: 1})));
+  sysCard('immune', [`${im.phase || '—'} · 冷量 ${int0(im.chill)} / ${int0(im.chillThreshold)}`, `感冒 ${pcn(im.infection)} · 发炎 ${pcn(im.inflammation)}${im.fever > 0.05 ? ` · 发烧 +${num(im.fever, 1)}°C` : ''} · 肠胃 ${pcn(im.gutUpset)}`],
+    h('div', {}, obar('底子', im.reserve, 1, {fmt: pcn, color: im.reserve < 0.7 ? 'var(--warn)' : 'var(--ok)'})));
+  const ma = sy.mass || {}, wo = sy.wounds || {}, ca = sy.care || {};
+  const kg = (v) => `${Number(v) >= 0 ? '+' : ''}${num(v, 2)} 公斤`;
+  sysCard('mass', [`比平常 ${kg(ma.deltaKg)} · 称出来 ${kg(ma.scaleDeltaKg)}（含水和吃下去的）`, `这周的走势 ${kg(ma.trendKg)}`]);
+  // 2026-11-27 吃得怎么样（physio/diet.js）：这三天大概一天吃了多少，营养跟不跟得上，肚子、胃、乏
+  const di = sy.diet || {}, dp = di.perDay || {};
+  if (sy.diet) sysCard('diet', [`一天大约：纤维 ${num(dp.fiberG, 1)} 克（要 25 上下）· 蔬果 ${num(dp.produce, 1)} 份 · 蛋白 ${int0(dp.proteinG)} 克 · 甜点 ${num(dp.sweets, 1)} · ${num(dp.meals, 1)} 顿`, `营养跟不上 ${pcn(di.nutri)} · 发乏 ${pcn(di.malaise)}`, `肚子胀 ${pcn(di.constipation)}（${num(di.sinceBowelH, 0)} 小时没上大号）· 胃不舒服 ${pcn(di.gastric)}`]);
+  sysCard('wounds', [(wo.list || []).length ? `现在 ${int0(wo.open)} 处 · 疼 ${pcn(wo.pain)}` : '现在没有伤', ...(wo.list || []).map((x) => `${x.site}${x.what}：${x.stage}${x.covered ? '，贴着' : ''}${x.infected ? '，发炎了' : ''}`), `好了的 ${int0(wo.healedTotal)} 处`]);
+  sysCard('care', [`止痛 ${pcn(ca.analgesic)} · 退烧 ${pcn(ca.antipyretic)} · 肠胃药 ${pcn(ca.gutMed)}`, `暖水袋 ${pcn(ca.hotpack)} · 护肤 ${pcn(ca.lotion)}`]);
+  b.append(grid);
+  b.append(h('div', {class: 'sub', 'data-sec': 'core-hormones', text: '主激素（相对水平；鼠标停在条上看管什么、现在为什么）'}));
+  const hor = n.hormones || {};
+  b.append(h('div', {class: 'bars w2'}, Object.entries(hor).map(([k, x]) => {
+    const why = (x.why || []).map((w) => `${w.k} ${w.v > 0 ? '+' : ''}${num(w.v, 2)}`).join('、');
+    return obar(x.name || k, x.v, 1, {fmt: pcn, wide: true, title: `${x.what ? '管什么：' + x.what + '；' : ''}现在：${why || '平常'}`, color: CORE_HOR_COLOR[k]});
+  })));
+  // 2026-11-27 老大「激素页没有详细的如催产素这样的激素说明」：每种激素一块，直接展开：哪里分泌、管什么、什么让它升降、高了低了怎样、在她身上接到哪儿、现在为什么
+  if (Object.values(hor).some((x) => x.about)) {
+    const ROWS = [['from', '哪里来'], ['does', '管什么'], ['up', '什么让它升'], ['down', '什么让它降'], ['high', '高了会'], ['low', '低了会'], ['wired', '在她身上接到']];
+    b.append(h('div', {class: 'sub', 'data-sec': 'hormone-about', text: '每种激素是什么（点名字收起 / 展开）'}));
+    b.append(h('div', {class: 'hormone-about'}, Object.entries(hor).filter(([, x]) => x.about).map(([k, x]) => {
+      const why = (x.why || []).filter((w) => Math.abs(w.v) >= 0.005).map((w) => `${w.k} ${w.v > 0 ? '+' : ''}${num(w.v, 2)}`).join('、');
+      return h('details', {open: true, style: 'margin:6px 0;padding:6px 10px;border-radius:8px;background:var(--chip)'},
+        h('summary', {}, h('b', {text: x.name || k}), h('span', {class: 'dim small', text: `　现在 ${pcn(x.v)}${why ? '　·　现在为什么：' + why : ''}`})),
+        h('div', {class: 'small', style: 'margin-top:4px;line-height:1.6'}, ROWS.filter(([f]) => x.about[f]).map(([f, label]) => h('div', {}, h('span', {class: 'dim', text: label + '：'}), x.about[f]))));
+    })));
+  } else if (Object.values(hor).some((x) => x.what)) b.append(h('details', {}, h('summary', {class: 'small dim', text: '每种激素管什么'}), h('div', {class: 'box small'}, Object.entries(hor).filter(([, x]) => x.what).map(([k, x]) => h('div', {}, h('b', {text: (x.name || k) + '：'}), x.what)))));
+  const ds = (d.daily || {}).series || {};
+  const dayList = ['cortisol', 'melatonin', 'insulin', 'ghrelin', 'oxytocin', 'serotonin'].map((k) => ({name: (hor[k] || {}).name || k, color: CORE_HOR_COLOR[k], vals: ds[k] || []}));
+  b.append(h('div', {class: 'sub', text: '最近一天的激素（每十分钟一点）'}), coreLegend(dayList), coreCurve(dayList, (d.daily || {}).endAt, 600e3));
+  const tList = [{name: '核心体温', color: 'var(--bad)', vals: ds.core || []}];
+  b.append(h('div', {class: 'sub', text: '最近一天的核心体温'}), coreCurve(tList, (d.daily || {}).endAt, 600e3, {min: 35.8, max: 38, H: 110}));
+  const evs = d.events || [];
+  b.append(h('div', {class: 'sub', text: '最近记到的事'}));
+  b.append(evs.length ? h('div', {class: 'box small'}, [...evs].reverse().map((e) => h('div', {text: `${fmtTime(e.at)}　${CORE_EV_NAME[e.type] || e.type}${e.giver ? '（她碰别人）' : ''}${e.what ? '：' + coreKind(e.what) : ''}`}))) : h('div', {class: 'dim small', text: '还没记到吃喝、被碰、上下楼这些事'}));
+}
+
+const ORGAN_VIEWS = {
+  ear: {title: '耳朵', render: renderEar},
+  voice: {title: '耳朵听语音（语气）', nav: '听语音', render: renderVoice},
+  clinic: {title: '看病记录', nav: '看病', render: renderClinic},
+  afterglow: {title: '心里的余温', nav: '余温', render: renderAfterglow},
+  tongue: {title: '舌头（味道）', nav: '舌头', render: renderTongue},
+  eyes: {title: '眼睛（看图 · 认字）', nav: '眼睛', render: renderEyes},
+  larynx: {title: '声带（发语音）', nav: '声带', render: renderLarynx},
+  nose: {title: '鼻子（嗅觉）', nav: '鼻子', render: renderNose},
+  hippocampus: {title: '海马体（记 · 想起 · 睡觉整理 · 存）', nav: '海马体', render: renderHippocampus},
+  vitals: {title: '身体（心率 · 脑电波 · 负荷）', nav: '身体', render: renderVitals},
+  core: {title: '身体核心（生理层 · 九个系统）', nav: '身体核心', render: renderCore},
+  nerves: {title: '神经（调质 · 通路）', nav: '神经', render: renderNerves},
+  bonds: {title: '关系（亲近 · 气氛 · 走神 · 熟练）', nav: '关系', render: renderBonds},
+  causes: {title: '为什么（心里那几样的原因记录）', nav: '为什么', render: renderCauses},
+  sleep: {title: '睡眠和梦', nav: '睡眠和梦', render: renderSleep}
+};
+const ORGAN_KEYS = Object.keys(ORGAN_VIEWS);
+</script>
+<script>
+'use strict';
+
 // 5. 运行情况
 function ctxBar(label, used, limit, extra) {
   const r = limit > 0 ? used / limit : 0;
@@ -540,6 +1431,12 @@ function renderOps(who, c) {
   b.append(!cost || !cost.ok ? unavail(cost) : h('div', {class: 'small'}, h('div', {}, `${cost.symbol}${cost.cost}　${cost.turns} 轮　共 ${cost.tokens.toLocaleString()} token（输入 ${cost.input.toLocaleString()}，输出 ${cost.output.toLocaleString()}）`),
     who === 'sister' && cost.weekUsed != null ? h('div', {class: 'dim', text: `本周额度已用 ${Math.round(cost.weekUsed * 100)}%`}) : null,
     (cost.byKey || []).length ? h('div', {class: 'dim', text: '按会话：' + cost.byKey.map((k) => `${k.key} ${cost.symbol}${k.cost}`).join('；')}) : null, h('div', {class: 'dim', text: cost.note || ''})));
+  // 每日核对（只读；报告全文在 workspace/妈妈/每日核对/）
+  const hc = d.honesty; const hw = hc && hc[who];
+  b.append(h('div', {class: 'sub', text: '每日核对' + (hc ? `（${hc.day}）` : '')}));
+  b.append(!hw ? h('div', {class: 'dim small', text: '还没有核对报告'}) : h('div', {class: 'small'},
+    h('div', {}, `对不上 ${hw.bad}　拿不准 ${hw.unsure}　对得上 ${hw.ok}　主动找老大 ${hw.proactive.total} 次（私聊 ${hw.proactive.private}、群里 @ ${hw.proactive.group}、抖音 ${hw.proactive.douyin}）`),
+    ...(hc.top || []).filter((x) => x.who === who).slice(0, 3).map((x) => h('div', {class: 'dim', text: `${x.hm} ${x.session} · ${x.kind}：「${x.text}」${x.why ? ' — ' + x.why : ''}`}))));
   b.append(h('div', {class: 'sub', text: '最近报错'}));
   const er = d.errors && d.errors[who];
   b.append(!er || !er.ok ? unavail(er) : (er.lines.length ? h('div', {class: 'box small'}, er.lines.map((l) => h('div', {text: l}))) : h('div', {class: 'dim small', text: `${er.source} 里最近没有报错`})));
@@ -558,6 +1455,71 @@ function renderMail() {
   if (!m || !m.ok) { b.append(unavail(m)); return; }
   b.append(h('div', {class: 'small'}, `共 ${m.total} 封：` + Object.entries(m.counts).map(([k, v]) => `${k} ${v}`).join('　')));
   b.append(h('div', {class: 'scroll'}, m.letters.map((l) => h('div', {class: 'box small'}, h('div', {}, h('b', {text: `${l.id}`}), `  ${fmtDT(l.at)}  ${l.from}  `, h('span', {class: 'badge', text: l.status})), h('div', {text: l.text}), l.reply ? h('div', {class: 'dim', text: `妈妈回：${l.reply}`}) : null))));
+}
+
+// 5b. 说话队列和状态中心（2026-10-30 收尾，老大）：小鲸鱼这边的只读观察，数据来自桥接的 /api/speech-queue、/api/state-center（src/speech-queue.js、src/state-center.js 的 snapshot，会话旁边补了名字 label）。
+// 左边：几路在说、谁在说、谁在排队、等了多久、平均 / 最长等待；右边：状态中心的版本、心情、正在做的事、条目（新的在前）。每 5 秒刷新。姐姐一个会话一条链，没有这块。
+const REASON_NAME = {private: '私聊来了', atMention: '被 @', douyinDm: '抖音私信', douyinTrouble: '抖音出状况', selfCheck: '自查', question: '有人问她', speaker: '有人接话', nameMention: '被叫了名字', keyword: '关键词', anyMessage: '有新消息', replyCheck: '回复检查', timeout: '定时醒', proactiveCheck: '主动机会', bootstrap: '新会话', admin: '管理员叫', wokeUp: '睡醒', selfHandoff: '交接'};
+const KIND_NAME = {owner: '老大说的', promise: '答应的', learned: '新记下', mood: '心情', note: '别的'};
+const SCOPE_NAME = {owner: '老大私聊', sister: '姐姐那边', house: '小房子', group: '群里', friend: '朋友私聊'};
+const maskNum = (s) => String(s == null ? '' : s).replace(/\d{5,}/g, (m) => '•'.repeat(m.length - 4) + m.slice(-4));
+const secText = (s) => (s == null || !Number.isFinite(+s) ? '—' : +s < 120 ? `${Math.round(+s)} 秒` : dur(+s * 1000));
+const reasonText = (r) => REASON_NAME[String(r || '').split(':')[0]] || String(r || '—');
+const placeOf = (x) => (x.owner ? '老大私聊' : maskNum(x.label && x.label !== x.key ? x.label : x.key));
+const chipKV = (k, v, cls) => h('span', {class: 'chip' + (cls ? ' ' + cls : '')}, k + ' ', h('b', {text: String(v)}));
+function queueColumn(q) {
+  const col = [h('div', {class: 'sub', text: '说话队列（同一时间有几张嘴在说）'})];
+  if (!q || q.ok === false) { col.push(unavail(q)); return col; }
+  const sl = q.slots || {}, st = q.stats || {}, cf = q.config || {};
+  col.push(h('div', {class: 'chips', style: 'margin-bottom:4px'},
+    h('span', {class: 'badge ' + (q.enabled ? 'ok' : 'warn'), text: q.enabled ? '队列开着' : '队列关着（谁来都直接叫）'}),
+    chipKV('在说话', `${sl.used == null ? '—' : sl.used} / ${sl.max == null ? '—' : sl.max} 路`), chipKV('留给老大私聊', `${sl.ownerReserve == null ? '—' : sl.ownerReserve} 路`),
+    sl.idle ? chipKV('干等中让出', `${sl.idle} 路`) : null, chipKV('排队', `${q.queued == null ? '—' : q.queued} 个`)));
+  col.push(h('div', {class: 'sub', text: '正在占着一路的'}));
+  col.push((q.holders || []).length
+    ? tbl(['会话', '为什么叫醒', '占了', ''], q.holders.map((x) => h('tr', {}, h('td', {text: placeOf(x)}), h('td', {text: reasonText(x.reason)}), h('td', {text: secText(x.heldSec)}), h('td', {}, x.idle ? h('span', {class: 'badge sleep', text: '干等消息，路让出了'}) : null))))
+    : h('div', {class: 'dim small', text: '现在没有占着的（她没在说话）'}));
+  col.push(h('div', {class: 'sub', text: '排队等着的（上面在前，老大私聊排最前）'}));
+  col.push((q.queue || []).length
+    ? tbl(['#', '会话', '为什么叫醒', '已等', ''], q.queue.map((x, i) => h('tr', {}, h('td', {text: String(i + 1)}), h('td', {text: placeOf(x)}), h('td', {text: reasonText(x.reason)}), h('td', {text: secText(x.waitedSec)}), h('td', {}, x.merged > 1 ? h('span', {class: 'badge', text: `合了 ${x.merged} 次`}) : null))))
+    : h('div', {class: 'dim small', text: '没人在排队'}));
+  col.push(h('div', {class: 'sub', text: `等待时间（最近 ${st.recentWaits == null ? '—' : st.recentWaits} 次排过队的）`}));
+  col.push(h('div', {class: 'chips'}, chipKV('平均', secText(st.avgWaitSec)), chipKV('90% 在', secText(st.p90WaitSec) + ' 内'), chipKV('最长', secText(st.maxWaitSec)), chipKV('现在排队里最久', secText(q.longestWaitSec))));
+  col.push(h('div', {class: 'dim small', style: 'margin-top:6px', text: `自启动以来：直接开口 ${st.directGranted == null ? '—' : st.directGranted} 次，排过队 ${st.queued == null ? '—' : st.queued} 次，过时丢掉 ${st.dropped == null ? '—' : st.dropped} 次，漏占收回 ${st.reclaimed == null ? '—' : st.reclaimed} 次。`}));
+  col.push(h('div', {class: 'dim small', text: `现在的设置：最多 ${cf.maxConcurrent == null ? '—' : cf.maxConcurrent} 路、留 ${cf.ownerReserve == null ? '—' : cf.ownerReserve} 路给老大私聊、老大排最前 ${cf.ownerFirst ? '是' : '否'}、干等让路 ${cf.waitReleasesSlot ? '是' : '否'}、老大来了递话 ${cf.nudge ? '是' : '否'}（config.json 的 speechQueue）。`}));
+  return col;
+}
+function stateColumn(s) {
+  const col = [h('div', {class: 'sub', text: '状态中心（此刻的我）'})];
+  if (!s || s.ok === false) { col.push(unavail(s)); return col; }
+  const fl = s.file;
+  col.push(h('div', {class: 'chips', style: 'margin-bottom:4px'},
+    h('span', {class: 'badge ' + (s.enabled ? 'ok' : 'warn'), text: s.enabled ? '开着' : '关着'}), chipKV('版本', s.version == null ? '—' : s.version),
+    chipKV('上次更新', s.updatedAgoSec == null ? '还没有' : secText(s.updatedAgoSec) + '前'),
+    s.mood ? chipKV('心情', `${s.mood.word}（${secText(s.mood.sinceSec)}了）`) : null,
+    fl ? h('span', {class: 'chip', title: fl.path ? maskNum(fl.path) : ''}, h('span', {class: 'dot ' + (fl.writeFails > 0 ? 'bad' : fl.dirty ? 'warn' : 'ok')}), fl.writeFails > 0 ? `落盘失败 ${fl.writeFails} 次` : fl.dirty ? '还有没落盘的' : `已落盘（${fl.lastWriteAgoSec == null ? '还没写过' : secText(fl.lastWriteAgoSec) + '前'}）`) : null));
+  col.push(h('div', {class: 'sub', text: '正在做的事'}));
+  col.push((s.doing || []).length ? h('div', {class: 'box small'}, s.doing.map((d) => h('div', {text: `${maskNum(d.label && d.label !== d.key ? d.label : d.key)}：${d.text}（${secText(d.sinceSec)}了）`}))) : h('div', {class: 'dim small', text: '没有'}));
+  col.push(h('div', {class: 'sub', text: `条目（最近 ${(s.entries || []).length} 条，新的在前）`}));
+  col.push((s.entries || []).length
+    ? tbl(['版本', '种类', '在哪', '内容', '多久前'], s.entries.map((e) => h('tr', {}, h('td', {text: String(e.v)}), h('td', {}, KIND_NAME[e.kind] || e.kind, e.important ? h('span', {class: 'badge warn', style: 'margin-left:4px', title: '关键：会在回合中途 / 发送前递给她', text: '关键'}) : null),
+      h('td', {text: e.kind === 'mood' ? '她自己' : SCOPE_NAME[e.scope] ? SCOPE_NAME[e.scope] + (e.label ? '·' + maskNum(e.label) : '') : maskNum(e.label || e.key)}), h('td', {text: maskNum(e.text)}), h('td', {text: secText(e.agoSec) + '前'}))))
+    : h('div', {class: 'dim small', text: '还没有条目（别处没发生要紧事）'}));
+  const seen = Object.entries(s.seen || {});
+  col.push(h('div', {class: 'sub', text: '各会话看到哪个版本了'}));
+  col.push(seen.length ? h('div', {class: 'chips'}, seen.map(([k, v]) => chipKV(maskNum(k), 'v' + v))) : h('div', {class: 'dim small', text: '还没有会话叫醒过'}));
+  return col;
+}
+function renderQueue() {
+  const b = clear(QUEUE.body);
+  b.append(h('div', {class: 'org-cols'}, h('div', {class: 'org-col'}, queueColumn(DATA.queue)), h('div', {class: 'org-col'}, stateColumn(DATA.state))));
+  QUEUE.setMeta('桥接的 /api/speech-queue、/api/state-center', Date.now());
+}
+async function refreshQueue() {
+  const [q, s] = await Promise.all([api('/api/speech-queue'), api('/api/state-center')]);
+  DATA.queue = q; DATA.state = s;
+  const sig = JSON.stringify([q, s]);
+  if (QUEUE.sig !== sig) { QUEUE.sig = sig; renderQueue(); } else QUEUE.setMeta('桥接的 /api/speech-queue、/api/state-center', Date.now());
 }
 
 // 6. 能做的操作
@@ -596,7 +1558,7 @@ function renderActions(who, c) {
   const sleepBtn = h('button', {class: 'btn danger', type: 'button', text: '让她睡', onclick: () => doAction(who, {action: 'sleep', hours: Number(hours.value)}, `让${nm}睡 ${hours.value} 小时？\n（她正在说话的这一轮说完才会躺下）`, r2)});
   const hormOn = !!(META && META.hormones && META.hormones[who]);
   const r3 = h('div', {class: 'res'});
-  const hormBtn = h('button', {class: 'btn alt', type: 'button', text: hormOn ? '关掉影子记录' : '打开影子记录', onclick: () => doAction(who, {action: 'hormones', enabled: !hormOn}, `${hormOn ? '关掉' : '打开'}${nm}的激素影子记录？\n只是记录，不影响她做事；已经记下的会留着。`, r3)});
+  const hormBtn = h('button', {class: 'btn alt', type: 'button', text: hormOn ? '关掉激素' : '打开激素', onclick: () => doAction(who, {action: 'hormones', enabled: !hormOn}, `${hormOn ? '关掉' : '打开'}${nm}的激素？\n激素在用：关掉后不再记新的动静，激素停在原地，想找人、犯困、自然醒都跟着不动；已经记下的会留着。`, r3)});
   const r4 = h('div', {class: 'res'});
   const ef = META && META.effort && META.effort[who];
   let effLine;
@@ -613,7 +1575,7 @@ function renderActions(who, c) {
   b.append(h('div', {class: 'acts'},
     h('fieldset', {}, h('legend', {text: '给她留话'}), ta, h('div', {class: 'line'}, noteBtn), r1),
     h('fieldset', {}, h('legend', {text: '叫醒 / 让她睡'}), h('div', {class: 'line'}, wakeBtn, hours, sleepBtn), r2),
-    h('fieldset', {}, h('legend', {text: '激素影子记录'}), h('div', {class: 'line'}, h('span', {class: 'badge ' + (hormOn ? 'ok' : 'warn'), text: hormOn ? '开着' : '关着'}), hormBtn), r3),
+    h('fieldset', {}, h('legend', {text: '激素（在用）'}), h('div', {class: 'line'}, h('span', {class: 'badge ' + (hormOn ? 'ok' : 'warn'), text: hormOn ? '开着' : '关着'}), hormBtn), r3),
     h('fieldset', {}, h('legend', {text: '思考强度'}), effLine, r4)));
   const lr = LAST_RES[who];
   b.append(h('div', {class: 'dim small', style: 'margin-top:8px'}, '所有操作都要点「确定」才会生效。', lr ? h('span', {class: lr.ok ? 'res ok' : 'res bad', text: `  上一次（${fmtTime(lr.at)}）：${lr.text}`}) : null));
@@ -628,6 +1590,47 @@ function maybeRenderActions(who, force) {
   ACT_SIG[who] = sig; renderActions(who, c);
 }
 
+// 7. 回收站（2026-10-31 老大）：她们删掉的东西放这里 30 天，到期自动真删；能还原（原位置已有同名的不覆盖，会报出来）。
+// 小鲸鱼：清掉 / 删掉的话题、想说的话、印象，划掉的梗；姐姐：划掉的梗，加图书馆书架拿下来的书。后端 src/recycle-bin.js。
+const RECYCLE_RES = {fish: null, sister: null}; // 上一次还原的结果（页面重画后还能看到）
+async function doRestore(who, it) {
+  const what = (it.preview && it.preview[0]) || it.how;
+  if (!(await confirmBox(`把这一份放回${NAME[who]}那里？\n\n${it.how}\n${what}\n\n原来的位置已经有同名内容的，不会被覆盖，会留在回收站里。`))) return;
+  RECYCLE_RES[who] = {ok: true, text: '处理中…', at: Date.now()};
+  renderRecycle(who, R.recycle.cards[who]);
+  const r = await api('/api/daughters/recycle-restore', {who, id: it.id, confirm: true});
+  const detail = r && r.conflicts && r.conflicts.length ? `（没覆盖：${r.conflicts.map((c) => `${c.type}${c.label ? '「' + c.label + '」' : ''}${c.reason ? '，' + c.reason : ''}`).join('；')}）` : '';
+  RECYCLE_RES[who] = {ok: !!(r && r.ok), text: ((r && (r.message || r.error || r.reason)) || (r && r.ok ? '好了' : '没成')) + (r && r.message ? detail : ''), at: Date.now()};
+  await refreshRecycle(who);
+  if (r && r.ok) setTimeout(() => { refresh(who, ['memory']); }, 500);
+}
+function renderRecycle(who, c) {
+  const d = DATA[who].recycle;
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d, d && (d.reason || d.error))); return; }
+  b.append(h('div', {class: 'dim small', text: `${NAME[who]}删掉的东西放在这里 ${d.days} 天，到期自动真删。点「还原」放回去；原来的位置已经有同名的，不会覆盖，会留在这里。`}));
+  if (d.shelf && d.shelf.ok === false) b.append(unavail(d.shelf));
+  const rr = RECYCLE_RES[who];
+  if (rr) b.append(h('div', {class: 'res ' + (rr.ok ? 'ok' : 'bad'), text: `上一次还原（${fmtTime(rr.at)}）：${rr.text}`}));
+  if (!d.items.length) { b.append(h('div', {class: 'dim', style: 'margin-top:8px', text: '回收站是空的'})); return; }
+  b.append(h('div', {class: 'scroll', style: 'max-height:420px'}, d.items.map((it) => h('div', {class: 'box small', style: 'margin-top:6px'},
+    h('div', {}, h('b', {text: it.how}), ' ',
+      h('span', {class: 'badge' + (it.daysLeft <= 3 ? ' warn' : ''), text: `还剩 ${it.daysLeft} 天自动清`})),
+    h('div', {class: 'dim'}, `${fmtDT(it.at)} 删的${it.by ? ` · ${it.by}` : ''}${it.where ? ` · ${it.where}` : ''}${it.expiresAt ? ` · ${fmtDT(it.expiresAt)} 到期` : ''}`),
+    (it.preview || []).map((t) => h('div', {text: t})),
+    it.broken ? null : h('div', {class: 'line', style: 'margin-top:4px'}, h('button', {class: 'btn alt', type: 'button', text: '还原', onclick: () => doRestore(who, it)}))))));
+}
+async function refreshRecycle(who) {
+  await Promise.all((who ? [who] : WHO).map(async (w) => {
+    const r = await api(`/api/daughters/recycle?who=${w}`);
+    DATA[w].recycle = r;
+    const c = R.recycle.cards[w];
+    c.setMeta(w === 'sister' ? 'state/memory-recycle + 图书馆书架的回收站' : 'state/memory-recycle', Date.now());
+    const sig = JSON.stringify([r && r.ok, r && r.items, r && r.shelf, RECYCLE_RES[w] && RECYCLE_RES[w].at]);
+    if (c.sig !== sig) { c.sig = sig; renderRecycle(w, c); }
+  }));
+}
+
 // ───────────────────────── 拼页面 ─────────────────────────
 const main = $('#main');
 const R = {};
@@ -635,14 +1638,55 @@ R.now = mkRow('row-now', (who) => { const c = card(who, '此刻在干什么'); c
 R.body = mkRow('row-body', (who) => { const c = card(who, '身体和心情'); c.mood = c; c.horm = c; return c; });
 R.memory = mkRow('row-memory', (who) => card(who, '记忆和成长'));
 R.outside = mkRow('row-outside', (who) => card(who, '在外面玩'));
+// 归到「人体」页签的器官块：不进「全部区块」的长页面和跳转条，只能从人体页点进来（?view=）单看；DOM 和渲染照常保留
+const BODY_TAB_KEYS = ['ear', 'voice', 'tongue', 'eyes', 'larynx', 'nose', 'hippocampus', 'vitals', 'core', 'nerves', 'sleep'];
+R.body.row.classList.add('organ-only'); // 2026-11-05 老大：身体和心情（心情、激素）也归到人体页
+const ORGAN_ROWS = ORGAN_KEYS.map((k) => { R['organ-' + k] = mkRow('row-' + k, (who) => card(who, ORGAN_VIEWS[k].title)); if (BODY_TAB_KEYS.includes(k)) R['organ-' + k].row.classList.add('organ-only'); return R['organ-' + k].row; });
+for (const k of ORGAN_KEYS) { if (BODY_TAB_KEYS.includes(k)) continue; const a = h('a', {href: '#row-' + k, text: ORGAN_VIEWS[k].nav || ORGAN_VIEWS[k].title}); $('#jump a[href="#row-memory"]').before(a); }
 R.ops = mkRow('row-ops', (who) => card(who, '运行情况'));
 R.act = mkRow('row-act', (who) => card(who, '能做的操作'));
+R.recycle = mkRow('row-recycle', (who) => card(who, '回收站'));
 const mailRow = h('div', {class: 'row', id: 'row-mail', style: 'grid-template-columns:1fr'});
 const MAIL = card('fish', '妈妈信箱'); MAIL.el.querySelector('h2').textContent = '妈妈信箱（两人共用）';
 mailRow.append(MAIL.el);
-main.append(R.now.row, R.body.row, R.memory.row, R.outside.row, R.ops.row, R.act.row, mailRow);
+// 说话队列和状态中心（2026-10-30 收尾）：小鲸鱼这边的并发观察，一整行（左队列 | 右状态中心）；姐姐一个会话一条链，没有这块
+const queueRow = h('div', {class: 'row', id: 'row-queue', style: 'grid-template-columns:1fr'});
+const QUEUE = card('fish', '说话队列和状态中心');
+queueRow.append(QUEUE.el);
+main.append(R.now.row, R.body.row, ...ORGAN_ROWS, R.memory.row, R.outside.row, R.ops.row, queueRow, R.act.row, R.recycle.row, mailRow);
+
+// ───────────────────────── 只看一块（从人体页点进来）─────────────────────────
+const QS = new URLSearchParams(location.search);
+const QWHO = WHO.includes(QS.get('who')) ? QS.get('who') : '';
+const VIEW = /^[a-z]{2,16}$/.test(QS.get('view') || '') && document.getElementById('row-' + QS.get('view')) ? QS.get('view') : '';
+const SEC = /^[a-z][a-z-]{1,23}$/.test(QS.get('sec') || '') ? QS.get('sec') : ''; // 2026-11-11 身体核心的小节叫 core-<系统>，带横杠
+// 2026-11-05 老大：从人体页「完整页 →」进来（from=body）= 这个器官的详细状态页：顶上只有「← 返回身体」；身体、心情激素、身体核心、神经这几块下面再接「为什么」（原因记录）
+const FROM_BODY = QS.get('from') === 'body';
+const WHY_VIEWS = ['body', 'vitals', 'core', 'nerves'];
+let SEC_DONE = false;
+const VIEW_NAME = {now: '此刻在干什么', body: '身体和心情', memory: '记忆和成长', outside: '在外面玩', ops: '运行情况', queue: '说话队列和状态中心', act: '能做的操作', recycle: '回收站', mail: '妈妈信箱'};
+if (VIEW) {
+  document.getElementById('row-' + VIEW).classList.add('is-target');
+  if (FROM_BODY && WHY_VIEWS.includes(VIEW) && document.getElementById('row-causes')) document.getElementById('row-causes').classList.add('is-target');
+  if (FROM_BODY) $('#backBody').textContent = '← 返回身体';
+  $('#viewName').textContent = `只显示：${VIEW_NAME[VIEW] || (ORGAN_VIEWS[VIEW] && ORGAN_VIEWS[VIEW].title) || VIEW}`;
+}
+$('#backBody').href = '/body.html' + (QWHO ? `?who=${QWHO}` : '');
+$('#showAll').href = '/daughters.html' + (QWHO ? `?who=${QWHO}` : '');
+/** 数据画出来以后，把带 data-sec 的那一小节滚到眼前并闪一下（只做一次）。 */
+function focusSec() {
+  if (!VIEW || !SEC || SEC_DONE) return;
+  const row = document.getElementById('row-' + VIEW);
+  const hit = [...row.querySelectorAll(`[data-sec="${SEC}"]`)].find((e) => e.offsetParent !== null);
+  if (!hit) return;
+  SEC_DONE = true;
+  hit.scrollIntoView({block: 'start', behavior: 'smooth'});
+  hit.classList.add('hl');
+}
 
 // ───────────────────────── 拉数据 ─────────────────────────
+// 不带 view 时，归到人体页签的块是藏着的，就不去拉它们的数据；单看某一块时才拉
+const LIVE_ORGAN_KEYS = ORGAN_KEYS.filter((k) => VIEW || !BODY_TAB_KEYS.includes(k));
 const NEED = {now: ['now'], body: ['body'], memory: ['memory'], outside: ['outside']};
 async function refresh(who, kinds) {
   await Promise.all(kinds.map(async (k) => {
@@ -654,6 +1698,8 @@ async function refresh(who, kinds) {
     else if (k === 'body') { renderBody(who, R.body.cards[who]); R.body.cards[who].setMeta('心情 / 激素文件', at); }
     else if (k === 'memory') { renderMemory(who, R.memory.cards[who]); R.memory.cards[who].setMeta(r && r.source, Date.now()); }
     else if (k === 'outside') { renderOutside(who, R.outside.cards[who]); R.outside.cards[who].setMeta('各插件 / 日志文件', Date.now()); }
+    else if (ORGAN_VIEWS[k]) { const oc = R['organ-' + k].cards[who]; const sig = JSON.stringify(r); if (oc.sig !== sig) { oc.sig = sig; ORGAN_VIEWS[k].render(who, oc, r); } oc.setMeta(r && r.source, Date.now()); }
+    if (VIEW === k || (VIEW === 'body' && k === 'body')) focusSec();
   }));
 }
 async function refreshOps() {
@@ -663,34 +1709,144 @@ async function refreshOps() {
   for (const w of WHO) { renderOps(w, R.ops.cards[w]); }
   MAIL.setMeta('state/mom-mailbox/letters.json', r && r.at); renderMail();
 }
-function visibleWhos() { const m = document.body.className.replace('mode-', ''); return m === 'both' ? WHO : [m]; }
+function visibleWhos() { const m = (document.body.className.match(/mode-(\w+)/) || [])[1] || 'both'; return m === 'both' ? WHO : [m]; }
 const timers = [];
 function every(ms, fn) { timers.push(setInterval(() => { if (!document.hidden) fn(); }, ms)); }
 async function start() {
   await refresh('fish', ['meta']);
-  for (const w of WHO) { await Promise.all([refresh(w, ['now', 'body', 'memory', 'outside'])]); }
+  for (const w of WHO) { await Promise.all([refresh(w, ['now', 'body', 'memory', 'outside'])]); refresh(w, LIVE_ORGAN_KEYS); } // 器官块不拦着页面（睡眠和梦要问记忆服务，可能慢）
   await refreshOps();
+  refreshQueue(); // 说话队列和状态中心：不拦着页面
+  refreshRecycle(); // 回收站：不拦着页面
   for (const w of WHO) { maybeRenderActions(w, true); connectLive(w); }
   every(5000, () => { for (const w of WHO) refresh(w, ['now']); });
+  every(5000, refreshQueue);
+  every(60000, () => refreshRecycle());
   every(30000, () => { for (const w of WHO) refresh(w, ['body']); });
   every(45000, () => { for (const w of WHO) refresh(w, ['outside']); });
-  every(60000, () => { for (const w of WHO) refresh(w, ['memory']); refresh('fish', ['meta']); });
+  every(60000, () => { for (const w of WHO) refresh(w, ['memory', ...LIVE_ORGAN_KEYS]); refresh('fish', ['meta']); });
   every(20000, refreshOps);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { for (const w of WHO) refresh(w, ['now', 'body']); refreshOps(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { for (const w of WHO) refresh(w, ['now', 'body']); refreshOps(); refreshQueue(); refreshRecycle(); } });
 }
 
 // ───────────────────────── 顶栏 ─────────────────────────
-function setMode(m) {
-  document.body.className = 'mode-' + m; store.set('daughters-mode', m);
+function setMode(m, persist = true) {
+  document.body.className = 'mode-' + m + (VIEW ? ' view-one' : '') + (VIEW && FROM_BODY ? ' from-body' : '');
+  if (persist) store.set('daughters-mode', m);
   for (const bt of document.querySelectorAll('#modeSeg button')) bt.setAttribute('aria-pressed', String(bt.dataset.m === m));
 }
 for (const bt of document.querySelectorAll('#modeSeg button')) bt.addEventListener('click', () => setMode(bt.dataset.m));
-setMode(['fish', 'sister', 'both'].includes(store.get('daughters-mode')) ? store.get('daughters-mode') : 'both');
+// 地址里带 ?who= 是从人体页点进来的：只看那一位，而且不改老大平时存下的「看谁」
+setMode(QWHO ? QWHO : (['fish', 'sister', 'both'].includes(store.get('daughters-mode')) ? store.get('daughters-mode') : 'both'), !QWHO);
 function applyTheme(t) { if (t) document.documentElement.setAttribute('data-theme', t); else document.documentElement.removeAttribute('data-theme'); }
 (function(){ const saved = store.get('qq-console-theme'); applyTheme(saved === 'dark' || saved === 'light' ? saved : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')); })();
 $('#themeBtn').addEventListener('click', () => { const t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'; applyTheme(t); store.set('qq-console-theme', t); for (const w of WHO) { if (DATA[w].body) renderBody(w, R.body.cards[w]); } });
 setInterval(() => { $('#clockNote').textContent = `北京时间 ${fmtTimeS(Date.now())}`; }, 1000);
 start();
+</script>
+<script data-site-nav>
+// 控制台共用顶栏（2026-11-05，老大：各页顶栏不统一，有的全、有的缺东西）。
+//
+// 这一份是唯一的源头，样式在 public/theme-dark.css 的「共用顶栏」一节。
+// 不用外链脚本：桥接的令牌闸门要请求头，脚本请求带不了。改完跑 node scripts/sync-theme.mjs，脚本会把它原样抄进每个页面 body 末尾那段带 data-site-nav 标记的 script 里。
+//
+// 用法（新页面，比如 3D 家要接）：
+//   1. 把页面加进 scripts/sync-theme.mjs 的 THEME_PAGES，跑一遍脚本（主题和顶栏一起套上）；
+//   2. 页面自己的顶栏容器加 data-site-bar 属性（没有就找 .bar / header.topbar，再没有就在 body 最前面新建一条）；
+//   3. 页面特有的东西（看谁、按类型、收起详情……）照旧放在那个容器里，顶栏会把它们排在第二行（页内工具区）；
+//      想让它们自己再单独占一行，就把它们包进 <div data-site-tools>。
+//   4. 新页面要进全站入口，就在下面 PAGES 里按顺序加一行。
+// 它做的事：顶栏第一行放站名和全站入口（同一套、同一个顺序，当前页高亮），最右是北京时间；
+//   顶栏里原来那些指向全站页面的链接、页面标题、原来的时钟收起来（加 class，不删：页面脚本还在用它们的 id）。
+// 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
+(function () {
+  'use strict';
+  const SITE = '她们俩';
+  // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
+  let path = '', view = '', hash = '';
+  const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
+  where();
+  /** 全站入口，按这个顺序；match 认出当前页（同一页里有两个入口时，更具体的那个高亮） */
+  const PAGES = [
+    { label: '控制台', href: '/', match: () => path === '/' || path === '/console.html' },
+    { label: '人体', href: '/body.html', match: () => path === '/body.html' || path === '/organ.html' }, // 器官详情页算人体页底下的
+    { label: '全部区块', href: '/daughters.html', match: () => path === '/daughters.html' && view !== 'clinic' },
+    { label: '看病', href: '/daughters.html?view=clinic', match: () => path === '/daughters.html' && view === 'clinic' },
+    { label: '大脑', href: '/brain.html' },
+    { label: '3D 大脑', href: '/brain3d/index.html' },
+    { label: '灵魂', href: '/soul.html' },
+    { label: '开会', href: '/meeting.html' },
+    { label: '家', href: '/home.html', match: () => path === '/home.html' && hash !== '#wardrobeCard' },
+    { label: '衣柜', href: '/home.html#wardrobeCard', match: () => path === '/home.html' && hash === '#wardrobeCard' },
+    { label: '3D 家', href: '/home3d.html' },
+    { label: '图书馆', href: '/library.html' },
+    { label: '棋', href: '/chess.html' },
+    // 2026-12-01 老大：「在我们自家的控制网页里面增加候潮的按钮直接打开候潮」——服务器上的候潮家长页，新标签页打开（登录一次，令牌记在那边的浏览器里）
+    { label: '候潮', href: 'https://houchao.example.com/', external: true, match: () => false },
+  ];
+  const SITE_PATHS = new Set(['/', '/console.html', ...PAGES.filter((p) => !p.external).map((p) => new URL(p.href, location.origin).pathname), '/brain3d/']);
+  const isCurrent = (p) => (p.match ? p.match() : new URL(p.href, location.origin).pathname === path);
+
+  function el(tag, props, kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) { if (k === 'text') e.textContent = v; else e.setAttribute(k, v); }
+    for (const k of kids || []) e.append(k);
+    return e;
+  }
+  const isSiteLink = (a) => {
+    if (!a.getAttribute('href') || a.closest('#siteNav')) return false;
+    try { const u = new URL(a.href, location.href); return u.origin === location.origin && SITE_PATHS.has(u.pathname) && !u.hash.startsWith('#row-'); } catch { return false; }
+  };
+  const hide = (e) => e.classList.add('site-dup');
+
+  function mount() {
+    if (document.getElementById('siteNav')) return;
+    let host = document.querySelector('[data-site-bar]') || document.querySelector('body > .bar, #app > .bar, header.bar, .bar, header.topbar');
+    if (!host) { host = el('div', { class: 'bar', 'data-site-bar': '' }); document.body.prepend(host); }
+    host.classList.add('site-bar-host');
+
+    const links = PAGES.map((p) => el('a', { href: p.href, text: p.label, ...(p.external ? { target: '_blank', rel: 'noopener', title: '候潮（在服务器上，新标签页打开）' } : {}), ...(isCurrent(p) ? { 'aria-current': 'page' } : {}) }));
+    const nav = el('nav', { id: 'siteNav', 'aria-label': '全站页面' }, [el('span', { class: 'site-name', text: SITE }), el('span', { class: 'site-links' }, links)]);
+    host.prepend(nav);
+    nav.after(el('span', { class: 'site-gap', 'aria-hidden': 'true' }));
+    const clock = el('span', { id: 'siteClock', title: '北京时间' });
+    host.append(clock);
+
+    // 顶栏里原来的全站链接、页面标题、时钟、弹簧收起来；整组都是全站链接的那个容器也收起来
+    for (const a of host.querySelectorAll('a')) if (isSiteLink(a)) hide(a);
+    for (const box of host.querySelectorAll('nav, .seg')) {
+      if (box.id === 'siteNav' || box.closest('#siteNav')) continue;
+      const kids = [...box.children];
+      if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
+    }
+    for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
+    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
+    for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
+
+    // 2026-11-06：本机钟快约 3 小时，北京时间要扣掉桥接量的偏差（/api/daughters/meta 的 skewMs）。
+    // 请求头用页面自己的 tokenHeaders()（顶栏不碰令牌）；页面没有或读不到就按本机钟。
+    let skew = 0;
+    const loadSkew = async () => {
+      try {
+        let headers = {}; try { if (typeof tokenHeaders === 'function') headers = tokenHeaders() || {}; } catch { /* 页面没给 */ }
+        const r = await fetch('/api/daughters/meta', { headers });
+        const j = r.ok ? await r.json() : null;
+        if (j && Number.isFinite(Number(j.skewMs))) skew = Number(j.skewMs);
+      } catch { /* 读不到就按本机钟 */ }
+    };
+    const fmt = () => { const d = new Date(Date.now() - skew + 8 * 3600e3); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`; };
+    const tick = () => { clock.textContent = `北京时间 ${fmt()}`; };
+    tick(); setInterval(tick, 1000);
+    loadSkew(); setInterval(loadSkew, 10 * 60e3);
+    // 顶栏多高（会折行）：给固定定位的页面用，var(--site-bar-h)
+    const setH = () => document.documentElement.style.setProperty('--site-bar-h', `${Math.ceil(host.getBoundingClientRect().height)}px`);
+    setH(); if (globalThis.ResizeObserver) new ResizeObserver(setH).observe(host);
+    addEventListener('hashchange', () => { where(); PAGES.forEach((p, i) => { if (isCurrent(p)) links[i].setAttribute('aria-current', 'page'); else links[i].removeAttribute('aria-current'); }); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+})();
 </script>
 </body>
 </html>

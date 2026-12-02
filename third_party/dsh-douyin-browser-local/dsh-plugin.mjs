@@ -10,6 +10,7 @@ import { NativeModelSettings } from './native-model-settings.mjs?v=10';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { AutoContinue } from './auto-continue.mjs';
+import { ownerRelayDecision, relayToHome, noteDecision } from './owner-relay.mjs';
 
 export const name = 'douyin-browser';
 export const inject = ['tools'];
@@ -98,8 +99,15 @@ function nativeParameters(schema) {
   };
 }
 
+// ⚠ 本机补丁（2026-11-20，fishall，备份 dsh-plugin.mjs.bak-fishall-1120）：妹妹换上新层（E:\qq-bridge\src\video-tools.js）全套，
+// 插件里同名 / 被替下的工具按 state/hidden-tools.json 的 tools 摘掉，不出现在她的工具列表里。代码不删；删掉那个文件、重启 DSH 就回来。
+export function hiddenToolNames(file = path.join(resolveRuntimePaths().stateDir, 'hidden-tools.json')) {
+  try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return new Set(Array.isArray(j?.tools) ? j.tools.map(String) : []); } catch { return new Set(); }
+}
+
 export function createNativeToolDefinitions({ ctx, getController, getWatch, getSpark, attachPersona, autoContinue, chatAutostart }) {
-  return TOOL_DEFINITIONS.map((definition) => ({
+  const hidden = hiddenToolNames();
+  return TOOL_DEFINITIONS.filter((definition) => !hidden.has(definition.name)).map((definition) => ({
     ...definition,
     parameters: nativeParameters(definition.parameters),
     timeoutMs: 90000,
@@ -131,7 +139,14 @@ export function createNativeToolDefinitions({ ctx, getController, getWatch, getS
         chatAutostart?.set(true);
       } else {
         if (definition.name === 'douyin_chat_stop') chatAutostart?.set(false);
-        result = await controller.execute(definition.name, args, { signal: exec.signal });
+        // ⚠ 本机补丁（2026-11-12，ownerrelay）：别的会话发给老爹的，先转回老爹私聊那个会话（owner-relay.mjs）
+        if (definition.name === 'douyin_chat_send') {
+          const sessionId = exec.agent?.session?.id ?? exec.agent?.id;
+          const decision = ownerRelayDecision({ recipientId: args.recipientId, sessionId });
+          if (decision.why !== 'not-owner') noteDecision(decision, sessionId);
+          if (decision.relay) result = relayToHome({ fromKey: decision.fromKey, recipientId: args.recipientId, message: args.message });
+        }
+        if (!result) result = await controller.execute(definition.name, args, { signal: exec.signal });
       }
       if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('浏览器控制器未返回 JSON 对象。');
       if (result.ok === false) throw new Error(typeof result.error === 'string' ? result.error : result.error?.message ?? '抖音工具执行失败。');
@@ -300,12 +315,21 @@ export async function apply(ctx, config = {}) {
     }
     // 启动后：接着排上次没续完的自主观看；私信自动回复默认自己开（30 秒后，等模型路由和浏览器就绪）。
     autoContinue.resume();
-    chatAutostartTimer = setTimeout(() => {
-      chatAutostartTimer = null;
-      if (disposed || !chatAutostart.wanted()) return;
-      startChatNative().catch(error => console.error('[chat-autostart]', String(error?.message ?? error)));
-    }, 30_000);
-    chatAutostartTimer.unref?.();
+    // 本机补丁 2026-10-31（stalechat，备份 dsh-plugin.mjs.bak-stalechat-1031）：重启后 30 秒那一下，上一个进程留下的锁可能还不到
+    // 60 秒（chat-service 判死锁的线），会报「另一个入口…」然后再没人管。只对这类锁冲突再试，每 40 秒一次，最多再试 3 次。
+    const autostartChat = (attempt = 1) => {
+      chatAutostartTimer = setTimeout(() => {
+        chatAutostartTimer = null;
+        if (disposed || !chatAutostart.wanted()) return;
+        startChatNative().catch(error => {
+          const message = String(error?.message ?? error);
+          console.error('[chat-autostart]', message);
+          if (attempt < 4 && /另一个入口/.test(message)) autostartChat(attempt + 1);
+        });
+      }, attempt === 1 ? 30_000 : 40_000);
+      chatAutostartTimer.unref?.();
+    };
+    autostartChat();
     ctx.effect?.(() => teardown);
   } catch (error) { await teardown(); throw error; }
 }

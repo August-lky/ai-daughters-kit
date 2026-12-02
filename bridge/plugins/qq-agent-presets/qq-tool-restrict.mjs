@@ -22,6 +22,8 @@
 //    `tools.guard` 只能拒绝**执行**，工具名仍会出现在模型的 schema 里——
 //    那既不满足"仿真会话不得拥有本地执行能力"的注册期要求，也会诱导模型去调它。
 //    所以本地工具必须同时出现在下面的 restrict 名单里。
+import { installTurnClose } from './qq-turn-close.mjs'
+
 export const name = 'qq-tool-restrict'
 
 export const inject = ['tools']
@@ -164,17 +166,18 @@ const SAFE_PREFIXES = [
   'mcp__snowluma__',
   'mcp__snowluma-host__',
   'mcp__web-search-safe__',
-  // 安卓模拟器控制（adb）。管理员已明确允许小鲸鱼全量使用，见 2026-10-19 的决定。
-  'mcp__android__',
+  // 安卓模拟器（mcp__android__）2026-10-30 拿掉：老大说模拟器已经没有了，不再放行。
   // B 站只读能力（搜索 / 看视频 / 看字幕弹幕热评 / 抽帧看画面）。
   // 只封装了只读命令，发评论、私信、发动态那些写操作没有暴露。
   'mcp__bili__',
   // 抖音（dsh-douyin-browser-local）：刷视频、看画面、搜索、上下切换、限时轮次，
   // 以及私信/转发/续火花这些对外互动。
   'douyin_',
-  // 电脑浏览器（@playwright/mcp，走系统 Edge）。她查东西不用再靠模拟器：
-  // 能开页面、点、滚、读渲染后的内容、截图。独立 profile，不碰主人的登录态。
-  'mcp__playwright__',
+  // 候潮岛（2026-11-21 老大批）：city_ 开头的那些，走她自己的居民钥匙，只在岛上说话走路，不碰本机
+  'mcp__houchao__',
+  // 候潮岛（2026-11-21 老大批）：city_ 开头的那些，走她自己的居民钥匙，只在岛上说话走路，不碰本机
+  'mcp__houchao__',
+  // 电脑浏览器（mcp__playwright__）2026-11-07 拿掉：她回信说不要了（占地方最多，真缺了再要）。
 ]
 
 // 抖音里**不给她**的那几类。2026-10-20 管理员明确要求全部开放
@@ -206,18 +209,19 @@ const SAFE_EXACT = new Set([
   'list_subagent_models',
   // 技能加载：只读 SKILL.md 文档，不碰本地文件系统（skills 服务自己读）。
   'skill',
-  // 定时任务：她可以用它真的记住"明天提醒你"这类承诺。
-  'schedule_create',
-  'schedule_list',
-  'schedule_update',
-  'schedule_delete',
+  // 定时任务（schedule_*）2026-11-07 拿掉：她回信说不要了，醒来靠 next_wake。
   // 鱼的记忆（dsh-fish-memory）：只往她自己这个会话的记忆里写一条，不对外发任何东西。
   // 2026-10-22 之前一直被这里拦着（10-20 她试着记"主人忙的时候会提前说一声"被拒），
   // 插件开着却一条都记不进去，压缩之后主人说过的日常小事就全忘了。
   'remember',
+  // 梗百科（dsh-memewiki，2026-11-09 老大装的）：只在本地词库里查梗，不联网、不对外发。
+  // 11-09 装的时候漏了加进这里，一直被拦（11-23 她说查梗被拦）。
+  'search_meme_wiki',
 ])
 
 export function apply(ctx) {
+  // 2026-11-09 老大省消耗：收尾干净就不再多调一次模型（见 qq-turn-close.mjs）
+  if (typeof ctx.on === 'function') installTurnClose(ctx)
   // 1) 把已知危险全局工具从 schema 隐藏（restrict 只影响继承的全局层，
   //    不会误删 preset 自己注册的 scoped 工具）。
   // 逐个 restrict：当前 DSH 版本不存在的工具名会单独抛错并跳过，
@@ -228,14 +232,25 @@ export function apply(ctx) {
   // 是**各 preset 行自己注册的 scoped 工具**，在 QQ preset 里根本没挂载，
   // 因此本名单主要防的是"别的 composition 把它们注册进全局层"这种回归，
   // 以及 MCP 之外的宿主工具（plugin-guard / cordis 检查工具等）。
-  for (const name of KNOWN_DANGEROUS_GLOBAL_TOOLS) {
+  //
+  // 2026-11-07：这里跑得比定时任务、MCP 资源那些全局工具的注册早，restrict 认不出名字就跳过了，
+  // schedule_* 和 list_mcp_* 一直留在她的 schema 里。所以认不出的隔几秒再试，试到启动过去为止。
+  const denyKnown = (names) => names.filter((name) => {
     try {
       ctx.tools.restrict({ deny: [name] })
-    } catch (error) {
-      // 名字不存在时跳过；执行期白名单仍然兜底。
-      console.error(`[qq-tool-restrict] skip restrict ${name}: ${error?.message ?? error}`)
+      return false
+    } catch {
+      return true // 现在还认不出，留着下次试；执行期白名单仍然兜底。
     }
+  })
+  let pending = denyKnown(KNOWN_DANGEROUS_GLOBAL_TOOLS)
+  let retries = 12
+  const retry = () => {
+    pending = denyKnown(pending)
+    if (pending.length && --retries > 0) setTimeout(retry, 5000).unref?.()
+    else console.error(`[qq-tool-restrict] 还有 ${pending.length} 个名字这个版本没有，跳过`)
   }
+  if (pending.length) setTimeout(retry, 5000).unref?.()
 
   // 2) 执行期白名单：任何不在允许范围内的工具调用都会被拒绝。
   ctx.tools.guard((exec) => {

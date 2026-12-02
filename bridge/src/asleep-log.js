@@ -38,7 +38,8 @@ export function createAsleepLog(file, { max = 400 } = {}) {
      * 拼给她看的一段。titleOf(key) 给群名；clock(ms) 给北京时间。
      * markTold=true 时把这些标成说过了，下次唤醒不再重复。
      */
-    digest({ titleOf = () => '', clock = (ms) => new Date(ms).toISOString(), markTold = true } = {}) {
+    digest({ titleOf = () => '', clock = (ms) => new Date(ms).toISOString(), markTold = true, privateNote = '' } = {}) {
+      // privateNote：2026-11-01 记忆是通的——在老大私聊以外醒来也给，私聊那几条后面标一句（只标注，不过滤）
       const fresh = state.entries.filter((e) => !e.told);
       if (!fresh.length) return '';
       const groups = new Map();
@@ -64,7 +65,7 @@ export function createAsleepLog(file, { max = 400 } = {}) {
       for (const [, list] of [...privates].slice(0, 8)) {
         const who = list.at(-1).who || '有人';
         const say = list.length === 1 ? `「${list[0].text}」` : `「${list[0].text}」……最后一条「${list.at(-1).text}」`;
-        lines.push(`- ${who} 私聊你 ${list.length} 条（${clock(list[0].at)} 起）：${say}`);
+        lines.push(`- ${who} 私聊你 ${list.length} 条（${clock(list[0].at)} 起）：${say}${privateNote}`);
       }
       for (const [key, list] of pokes) {
         const who = list.at(-1).who || '有人';

@@ -70,7 +70,7 @@ await test('要改东西的信：方案发主人，等同意；同意后去改',
   const impl = runs.at(-1);
   assert.equal(impl.phase, 'implement');
   assert.match(impl.prompt, /主人同意的方案[\s\S]*日期过滤/);
-  assert.ok(impl.args.includes('群友O(node *)'));
+  assert.ok(impl.args.includes('Bash(node *)'));
   assert.match(owner.at(-1), /做完了（要重启 DSH 才生效）/);
   assert.match(notes.at(-1).text, /M2 升级好了/);
 });
@@ -122,6 +122,18 @@ await test('她看信：长信给前 300 字并注明总字数；失败的带原
   assert.equal(m2.error, undefined);
 });
 
+await test('编号不重复：计数落后于已有信时接着最大的编（11-12 她的新信跟旧 M60 撞号）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mom-seq-'));
+  fs.mkdirSync(path.join(dir, 'mom-mailbox'));
+  fs.writeFileSync(path.join(dir, 'mom-mailbox', 'letters.json'), JSON.stringify({ seq: 60, letters: [
+    { id: 'M60', at: Date.now(), key: '', fromLabel: '妈妈', text: '旧', status: 'answered' },
+    { id: 'M62', at: Date.now(), key: '', fromLabel: '妈妈', text: '旧', status: 'answered' }
+  ] }));
+  const b = createMomMailbox({ stateDir: dir, root: tmp, sendOwner: async () => {}, addWakeNote: () => {}, runClaude: async () => new Promise(() => {}) });
+  const r = b.writeLetter({ key: 'private:1', fromLabel: '跟老大私聊时', text: '新的' });
+  assert.equal(r.id ?? r.letter?.id ?? JSON.parse(fs.readFileSync(path.join(dir, 'mom-mailbox', 'letters.json'), 'utf8')).letters.at(-1).id, 'M63');
+});
+
 await test('看信失败：标出错、提醒主人，「看信 M4」能重来', async () => {
   failNext = '网络断了';
   box.writeLetter({ key: 'private:1', fromLabel: '跟老大私聊时', text: '第四封' });
@@ -132,21 +144,52 @@ await test('看信失败：标出错、提醒主人，「看信 M4」能重来',
   await until(() => status('M4') === 'answered');
 });
 
-await test('限制：空信、太长、一天最多 6 封', async () => {
+await test('限制：空信、太长', async () => {
   assert.throws(() => box.writeLetter({ key: 'private:1', fromLabel: 'x', text: '  ' }), /空/);
   assert.throws(() => box.writeLetter({ key: 'private:1', fromLabel: 'x', text: '长'.repeat(1501) }), /太长/);
   nextPlan = { replyToFish: '嗯', needsChanges: false, planForOwner: '', summary: 's' };
   box.writeLetter({ key: 'private:1', fromLabel: 'x', text: '五' });
   box.writeLetter({ key: 'private:1', fromLabel: 'x', text: '六' });
-  assert.throws(() => box.writeLetter({ key: 'private:1', fromLabel: 'x', text: '七' }), /一天最多写 6 封/);
   await until(() => status('M6') === 'answered');
 });
 
-await test('她只看得到自己这个会话写的信', async () => {
+// 2026-10-31：每人各算各的，妹妹写满了姐姐照样能寄（10-31 晚两人合用的 6 封满了，回房子的信寄不出去）；2026-11-07 从 6 封放到 12 封
+await test('限制：每人各 12 封，妹妹写满了姐姐照样能寄', async () => {
+  const d = path.join(os.tmpdir(), `mailbox-each-${process.pid}`);
+  fs.rmSync(d, { recursive: true, force: true });
+  const each = createMomMailbox({ stateDir: d, root: d, runClaude: async () => ({ replyToFish: '嗯', needsChanges: false, planForOwner: '', summary: 's' }), sendOwner: async () => {}, addWakeNote: () => {} });
+  for (let i = 0; i < 12; i++) each.writeLetter({ key: i % 2 ? 'private:1' : 'group:2', fromLabel: 'x', text: `鱼${i}` });
+  assert.throws(() => each.writeLetter({ key: 'group:3', fromLabel: 'x', text: '鱼13' }), /一天最多写 12 封，妈妈还在看前面的信，晚点再写吧/, '妹妹在哪个会话写都算她的');
+  assert.doesNotThrow(() => each.writeLetter({ key: 'sister', fromLabel: '姐姐', text: '姐姐的' }));
+});
+
+// 2026-10-31 老大「妹妹收信没姐姐快」：她只有一个人，在哪个会话写的信都给她看；姐姐只看她自己的；妈妈主动写的信也在
+await test('她看得到自己在哪儿写的信（不只这个会话），带「在哪写的」；姐姐看不到她的', async () => {
   const mine = box.listLetters({ key: 'group:9' }).letters;
-  assert.deepEqual(mine.map((l) => l.id), ['M2']);
-  assert.equal(mine[0].status, '升级好了');
-  assert.ok(box.listLetters({ key: 'private:1' }).letters.every((l) => l.id !== 'M2'));
+  assert.deepEqual(mine.map((l) => l.id), ['M1', 'M2', 'M3', 'M4', 'M5', 'M6']);
+  assert.equal(mine.find((l) => l.id === 'M2').status, '升级好了');
+  assert.ok('where' in mine[0]);
+  assert.deepEqual(box.listLetters({ key: 'private:1' }).letters.map((l) => l.id), mine.map((l) => l.id), '在哪个会话翻都一样');
+  assert.equal(box.listLetters({ key: 'sister' }).letters.length, 0);
+});
+
+await test('妈妈主动写的信：笔记里的「妈妈的信-*.md」，新的带全文，太旧的不列；姐姐那边不附', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mom-from-'));
+  fs.writeFileSync(path.join(dir, '妈妈的信-说梗.md'), ['# 妈妈的信：说梗会不会不好意思', '', '宝贝：', '正文'].join('\n'));
+  fs.writeFileSync(path.join(dir, '别的笔记.md'), '不是信');
+  const old = path.join(dir, '妈妈的信-很久以前.md');
+  fs.writeFileSync(old, '# 妈妈的信：旧的');
+  const t = (Date.now() - 30 * 86400e3) / 1000;
+  fs.utimesSync(old, t, t);
+  const r = box.listLetters({ key: 'group:9', fromMomDir: dir });
+  const titles = r.fromMom.map((m) => m.title);
+  assert.ok(titles.includes('说梗会不会不好意思'));
+  assert.ok(!titles.includes('旧的'), '30 天前的不列');
+  assert.match(r.fromMom.find((m) => m.title === '说梗会不会不好意思').text, /正文/);
+  assert.equal(r.fromMom.find((m) => m.title === '说梗会不会不好意思').file, '笔记/妈妈的信-说梗.md');
+  assert.ok(r.fromMomHint);
+  assert.ok(!('fromMom' in box.listLetters({ key: 'sister', fromMomDir: dir })));
+  assert.ok(!('fromMom' in box.listLetters({ key: 'group:9' })), '没给目录就不附');
 });
 
 await test('桥接重启：改到一半的标出错，看到一半的重新看', async () => {

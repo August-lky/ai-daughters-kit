@@ -26,14 +26,34 @@ export function forwardAvatarIdentity(value) {
   return resource ? `aweme-avatar/${resource.replace(/\.(?:jpeg|jpg|png|webp)$/i, '')}` : pathname;
 }
 
-export function readForwardPanelDom() {
+// 2026-11-11 移植 1.4.6（sharepanel）：抖音网页现在的「分享给朋友」面板没有 data-e2e="video-share-container"，
+// 外层是 .lC5eOSqy、标题 .S874re0p 写着「分享给朋友」；群聊行是 share-group-row。面板里只渲染一屏好友，
+// 上游改成可滚动查找（不再只认首屏，即去掉转发器残留的人数上限）。
+// 本机保留：收件人仍按「昵称唯一 + 头像资源路径」核对（本机白名单只有个人好友，没有上游的稳定身份字段）；新增只排除群聊行，防止同名群顶替好友。
+const panelSelector = '[data-e2e="video-share-container"],.lC5eOSqy';
+const rowSelector = '.otFjqQEX,[data-e2e="share-friend-row"],[data-e2e="share-group-row"]';
+const sendSelector = '.xu0OjnsQ,[data-e2e="share-friend-send"],[data-e2e="share-group-send"]';
+// 上游 safeForwardFailure：失败时记下「哪一步」(stage) 和代码，消息去掉凭据、链接、本地路径、平台长编号，可以放进收据。
+export function safeForwardFailure(value, stage = 'prepare') {
+  const code = /^[A-Z][A-Z0-9_]{1,79}$/.test(value?.code || '') ? value.code : 'FORWARD_' + String(stage).replace(/[^a-z0-9]/gi, '_').toUpperCase() + '_FAILED';
+  const actualStage = /^[a-z][a-z0-9-]{0,39}$/.test(value?.stage || '') ? value.stage : stage;
+  const message = String(value?.message || '分享未完成，请核对当前页面。').split('\n')[0].replace(/\bBearer\s+[^\s,;"']+/gi, 'Bearer [凭据已隐藏]').replace(/\b(?:token|api[-_]?key|cookie|authorization)\s*[:=]\s*[^\s，。；]+/gi, '[凭据已隐藏]').replace(/\bsk-[A-Za-z0-9_-]+/g, '[凭据已隐藏]').replace(/https?:\/\/[^\s，。；]+/gi, '[地址]').replace(/\b[A-Za-z]:\\[^\s，。；]+/g, '[本地路径]').replace(/\b(?:conv:|binding:)?[a-f0-9]{64}\b|MS4[A-Za-z0-9_-]+|\b\d{10,}\b/g, '[平台标识]').slice(0, 300);
+  return { code, stage: actualStage, message };
+}
+const forwardError = (message, code, extra = {}) => Object.assign(new Error(message), { code, stage: 'recipient', ...extra });
+
+export function readForwardPanelDom({ markedId, includeOffscreen = false } = {}) {
   const visible = element => { const r = element.getBoundingClientRect(), s = getComputedStyle(element); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth && s.display !== 'none' && s.visibility !== 'hidden'; };
   const rows = [];
-  for (const [panelIndex, panel] of [...document.querySelectorAll('[data-e2e="video-share-container"]')].entries()) {
-    for (const [rowIndex, row] of [...panel.querySelectorAll('.otFjqQEX,[data-e2e="share-friend-row"]')].entries()) {
-      if (!visible(row)) continue;
-      const button = row.querySelector('.xu0OjnsQ,[data-e2e="share-friend-send"]');
-      rows.push({ panelIndex, rowIndex, displayName: row.querySelector('.EnYt_IKl,[data-e2e="share-friend-name"]')?.textContent.trim() ?? '',
+  for (const [panelIndex, panel] of [...document.querySelectorAll('[data-e2e="video-share-container"],.lC5eOSqy')].entries()) {
+    if (!visible(panel) || !panel.matches('[data-e2e="video-share-container"]') && panel.querySelector('.S874re0p')?.textContent.trim() !== '分享给朋友') continue;
+    for (const [rowIndex, row] of [...panel.querySelectorAll('.otFjqQEX,[data-e2e="share-friend-row"],[data-e2e="share-group-row"]')].entries()) {
+      const style = getComputedStyle(row), bounds = row.getBoundingClientRect();
+      const rendered = bounds.width > 0 && bounds.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+      if (!(includeOffscreen ? rendered : visible(row)) || markedId && row.getAttribute('data-deepseek-forward-id') !== markedId) continue;
+      const button = row.querySelector('.xu0OjnsQ,[data-e2e="share-friend-send"],[data-e2e="share-group-send"]');
+      const isGroup = row.getAttribute('data-e2e') === 'share-group-row' || row.getAttribute('data-conversation-type') === 'group' || row.getAttribute('data-is-group') === 'true' || Boolean(row.querySelector('[data-e2e="group-avatar"],[class*="GroupAvatar"]'));
+      rows.push({ panelIndex, rowIndex, isGroup, displayName: row.querySelector('.EnYt_IKl,[data-e2e="share-friend-name"],[data-e2e="share-group-name"]')?.textContent.trim() ?? '',
         avatar: row.querySelector('img')?.getAttribute('src') ?? '', sendLabel: button?.textContent.trim() ?? '',
         disabled: !button || button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true' });
     }
@@ -42,13 +62,32 @@ export function readForwardPanelDom() {
 }
 
 export function selectForwardRecipient(rows, contact) {
-  const sameName = rows.filter(row => row.displayName === contact.displayName);
-  if (sameName.length !== 1) throw new Error('分享面板中的好友昵称没有唯一匹配，已停止转发。');
+  const sameName = rows.filter(row => row.isGroup !== true && row.displayName === contact.displayName);
+  if (sameName.length !== 1) throw forwardError('分享面板中的好友昵称没有唯一匹配，已停止转发。', 'FORWARD_RECIPIENT_IDENTITY_MISMATCH', { matchCount: sameName.length });
   const row = sameName[0];
   const expected = forwardAvatarIdentity(contact.avatar), actual = forwardAvatarIdentity(row.avatar);
-  if (!expected || !actual || actual !== expected) throw new Error('分享面板中的好友头像与已核对会话不一致，已停止转发。');
-  if (row.disabled || !['分享', '发送'].includes(row.sendLabel)) throw new Error('好友的分享按钮不可用或已经发生变化，未点击发送。');
+  if (!expected || !actual || actual !== expected) throw forwardError('分享面板中的好友头像与已核对会话不一致，已停止转发。', 'FORWARD_RECIPIENT_AVATAR_MISMATCH');
+  if (row.disabled || !['分享', '发送'].includes(row.sendLabel)) throw forwardError('好友的分享按钮不可用或已经发生变化，未点击发送。', 'FORWARD_BUTTON_UNAVAILABLE');
   return row;
+}
+
+// 上游 moveForwardList：在唯一可见的「分享给朋友」面板里找可滚动的好友列表，往下翻一屏（reset 时回到顶部）。
+function moveForwardList({ reset = false } = {}) {
+  const visible = element => { const r = element.getBoundingClientRect(), s = getComputedStyle(element); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
+  const panels = [...document.querySelectorAll('[data-e2e="video-share-container"],.lC5eOSqy')].filter(panel => visible(panel) && (panel.matches('[data-e2e="video-share-container"]') || panel.querySelector('.S874re0p')?.textContent.trim() === '分享给朋友') && panel.querySelector('.otFjqQEX,[data-e2e="share-friend-row"],[data-e2e="share-group-row"]'));
+  if (panels.length !== 1) return { moved: false };
+  const panel = panels[0], first = panel.querySelector('.otFjqQEX,[data-e2e="share-friend-row"],[data-e2e="share-group-row"]');
+  let container = first.parentElement;
+  while (container && panel.contains(container)) {
+    if (/(auto|scroll)/.test(getComputedStyle(container).overflowY) && container.scrollHeight > container.clientHeight + 1) break;
+    if (container === panel) { container = null; break; }
+    container = container.parentElement;
+  }
+  if (!container) return { moved: false };
+  const before = container.scrollTop, maximum = Math.max(0, container.scrollHeight - container.clientHeight);
+  const target = reset && before > 0 ? 0 : Math.min(maximum, before + Math.max(1, Math.floor(container.clientHeight * 0.8)));
+  container.scrollTo({ top: target, behavior: 'instant' });
+  return { moved: Math.abs(container.scrollTop - before) > 0.5 };
 }
 
 function assertVideo(state, videoId) {
@@ -59,8 +98,9 @@ function assertVideo(state, videoId) {
 
 function readMarkedRecipientDom(element) {
   const r = element.getBoundingClientRect(), s = getComputedStyle(element);
-  const button = element.querySelector('.xu0OjnsQ,[data-e2e="share-friend-send"]');
-  return { displayName: element.querySelector('.EnYt_IKl,[data-e2e="share-friend-name"]')?.textContent.trim() ?? '',
+  const button = element.querySelector('.xu0OjnsQ,[data-e2e="share-friend-send"],[data-e2e="share-group-send"]');
+  const isGroup = element.getAttribute('data-e2e') === 'share-group-row' || Boolean(element.querySelector('[data-e2e="group-avatar"],[class*="GroupAvatar"]'));
+  return { isGroup, displayName: element.querySelector('.EnYt_IKl,[data-e2e="share-friend-name"],[data-e2e="share-group-name"]')?.textContent.trim() ?? '',
     avatar: element.querySelector('img')?.getAttribute('src') ?? '', sendLabel: button?.textContent.trim() ?? '',
     disabled: !element.isConnected || r.width <= 0 || r.height <= 0 || s.visibility === 'hidden' || s.display === 'none' || !button || button.hasAttribute('disabled') || button.getAttribute('aria-disabled') === 'true' };
 }
@@ -91,9 +131,9 @@ export class VideoForwarder {
   policyContact(recipientId) {
     if (typeof recipientId !== 'string' || !/^conv:[a-f0-9]{64}$/.test(recipientId)) throw new TypeError('请在本机选择已核对的联系人。');
     let policy; try { policy = JSON.parse(fs.readFileSync(this.policyFile, 'utf8')); } catch { throw new Error('本机联系人白名单不可读，未转发。'); }
-    if (!Array.isArray(policy.allowlist) || policy.allowlist.length > 2) throw new Error('本机固定联系人名单不符合当前授权范围。');
+    if (!Array.isArray(policy.allowlist) || policy.allowlist.length > 3 /* 2026-11-05 晚 three */) throw new Error('本机固定联系人名单不符合当前授权范围。');
     const matched = policy.allowlist.filter(item => item.id === recipientId);
-    if (matched.length !== 1 || matched[0].followed !== true || matched[0].isGroup !== false || !matched[0].verifiedAt) throw new Error('收件人不在已核对的两位好友名单内，未转发。');
+    if (matched.length !== 1 || matched[0].followed !== true || matched[0].isGroup !== false || !matched[0].verifiedAt) throw new Error('收件人不在已核对的好友名单内，未转发。');
     return matched[0];
   }
   async gate(signal) {
@@ -133,16 +173,18 @@ export class VideoForwarder {
     // 「收件人的当前身份与固定名单不一致」。小鲸鱼的观察：
     // 「上一条小猫是成功的，所以像是分享面板里好友信息还没加载完就去比对了，偶尔会空」。
     // 改成最多等 5 次（每次 400ms）：只有真正对不上才报错，暂时的空不算错。
+    // 2026-11-11 移植 1.4.6（稳定身份优先于昵称）：会话 id 来自网页会话编号时，对方改昵称不算换人；否则仍要求昵称一致。
+    const sameRecipient = current => current.isGroup !== true && (current.name === stored.name || current.identitySource === 'dom-conversation-id');
     let contacts = [];
     for (let attempt = 0; attempt < 5; attempt += 1) {
       signal?.throwIfAborted?.();
       const list = await this.chatBrowser.listContacts({ signal, verifyFollowing: false });
       if (list.blocked || list.loginRequired || list.verificationRequired) throw new Error('联系人关系核对需要登录或验证，未转发。');
       contacts = list.contacts.filter(item => item.id === recipientId);
-      if (contacts.length === 1 && contacts[0].name === stored.name) break;
+      if (contacts.length === 1 && sameRecipient(contacts[0])) break;
       await new Promise(resolve => setTimeout(resolve, 400));
     }
-    if (contacts.length !== 1 || contacts[0].name !== stored.name) throw new Error('收件人的当前身份与固定名单不一致，未转发。');
+    if (contacts.length !== 1 || !sameRecipient(contacts[0])) throw Object.assign(new Error('收件人的当前身份与固定名单不一致，未转发。'), { code: 'FORWARD_CONTACT_IDENTITY_MISMATCH', stage: 'contact-identity' });
     const contact = this.chatBrowser.contacts.get(recipientId);
     if (!contact?.avatar || contact.displayName !== contacts[0].name) throw new Error('收件人的会话头像或昵称不可核对，未转发。');
     return contact;
@@ -154,18 +196,50 @@ export class VideoForwarder {
     // 手动转发会先打开详情页所以一直正常；自主分享就在推荐流上分享当前这条，
     // 永远找不到按钮 → 「当前网页没有可核对的好友分享面板」→ not-sent（2026-10-21 全天 20 次全部如此）。
     // 推荐流同时渲染相邻几条，Playwright 的 visible 不看是否在视口内，所以只取视口里的那一个。
-    const candidates = page.locator('[data-e2e="video-share-icon-container"],[data-e2e="video-player-share"]').filter({ visible: true });
-    const inViewport = await candidates.evaluateAll(elements => elements.map(element => {
-      const r = element.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight;
-    }));
-    const indexes = inViewport.flatMap((ok, index) => ok ? [index] : []);
-    if (indexes.length !== 1) return false;
-    const share = candidates.nth(indexes[0]);
+    // 2026-11-11 移植 1.4.6：先认当前激活作品（feed-active-video）里的分享按钮，唯一时直接用；找不到再走本机「视口里唯一一个」的办法。
+    let share = page.locator('[data-e2e="feed-active-video"] [data-e2e="video-player-share"]').filter({ visible: true });
+    if (await share.count() !== 1) {
+      const candidates = page.locator('[data-e2e="video-share-icon-container"],[data-e2e="video-player-share"]').filter({ visible: true });
+      const inViewport = await candidates.evaluateAll(elements => elements.map(element => {
+        const r = element.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight;
+      }));
+      const indexes = inViewport.flatMap((ok, index) => ok ? [index] : []);
+      if (indexes.length !== 1) return false;
+      share = candidates.nth(indexes[0]);
+    }
     const icon = share.locator('.s7K4YLGp');
     await (await icon.count() === 1 ? icon : share).hover();
-    for (let i = 0; i < 12; i += 1) { stop(signal); if ((await page.evaluate(readForwardPanelDom)).rows.length) return true; await page.waitForTimeout(150); }
+    // 2026-11-11 移植 1.4.6：现在的网页悬停不一定弹面板，等 1.8 秒没出来就点一下分享按钮再等一轮。
+    for (let phase = 0; phase < 2; phase += 1) {
+      for (let i = 0; i < 12; i += 1) { stop(signal); if ((await page.evaluate(readForwardPanelDom)).rows.length) return true; await page.waitForTimeout(150); }
+      if (phase === 0) { stop(signal); await share.click({ timeout: 3000 }); }
+    }
     return false;
+  }
+  // 2026-11-11 移植 1.4.6 locateRecipient：首屏没有这位好友时把好友列表往下翻着找（最多 4 秒），找到后滚进视口再核对一次。
+  // 只有「零个同名」才继续翻；同名多于一个、头像不符、按钮不可用都立即停止（本机仍按昵称+头像核对）。
+  async locateRecipient(page, contact, signal) {
+    const deadline = Date.now() + 4000;
+    let first = true, lastError;
+    do {
+      stop(signal); if (!first) await this.gate(signal);
+      try {
+        const selected = selectForwardRecipient((await page.evaluate(readForwardPanelDom, { includeOffscreen: true })).rows, contact);
+        const row = page.locator(panelSelector).nth(selected.panelIndex).locator(rowSelector).nth(selected.rowIndex);
+        await row.evaluate(element => element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }));
+        await page.waitForTimeout(50);
+        stop(signal);
+        return selectForwardRecipient((await page.evaluate(readForwardPanelDom)).rows, contact);
+      } catch (error) {
+        if (error.code !== 'FORWARD_RECIPIENT_IDENTITY_MISMATCH' || error.matchCount !== 0) throw error;
+        lastError = error;
+      }
+      if (!(await page.evaluate(moveForwardList, { reset: first })).moved) break;
+      first = false;
+      await page.waitForTimeout(75);
+    } while (Date.now() < deadline);
+    throw lastError;
   }
   async forward(input = {}, { signal, humanAuthorized = false } = {}) {
     if (humanAuthorized !== true) return { confirmed: false, deliveryUncertain: false, humanActionRequired: true, reason: '请在本机转发界面选择作品和好友，再点击转发。' };
@@ -186,15 +260,23 @@ export class VideoForwarder {
       if (authorize && await authorize({ phase, recipientId, videoId: expectedVideoId }) !== true) throw new Error('自主分享许可已撤回或检查未通过，未发送。');
       stop(signal);
     };
-    await authorized('prepare');
-    if (expectedVideoId !== undefined && (typeof expectedVideoId !== 'string' || !/^\d+$/.test(expectedVideoId))) throw new TypeError('目标作品 ID 格式不正确。');
-    const target = url ? canonicalVideoUrl(url) : null;
-    if (target && expectedVideoId && target.videoId !== expectedVideoId) throw new Error('链接与目标作品 ID 不一致，未转发。');
-    await this.gate(signal);
-    this.controller.watchVideoLimits?.();
-    this.policyContact(recipientId);
-    const release = this.acquire();
-    const operation = { operationId: randomUUID(), recipientId, startedAt: new Date().toISOString(), status: 'preparing', sendClicks: 0 };
+    // 2026-11-11 移植 1.4.6：stage 记着现在走到哪一步，失败时写进收据（failure.stage），以后看 not-sent 就知道卡在哪。
+    // 拿到转发锁之前的失败只给异常挂上 failure（自主分享账本会记），不写转发收据。
+    let stage = 'authorization', target, release;
+    try {
+      await authorized('prepare');
+      if (expectedVideoId !== undefined && (typeof expectedVideoId !== 'string' || !/^\d+$/.test(expectedVideoId))) throw new TypeError('目标作品 ID 格式不正确。');
+      target = url ? canonicalVideoUrl(url) : null;
+      if (target && expectedVideoId && target.videoId !== expectedVideoId) throw new Error('链接与目标作品 ID 不一致，未转发。');
+      stage = 'time-gate'; await this.gate(signal);
+      this.controller.watchVideoLimits?.();
+      stage = 'contact-policy'; this.policyContact(recipientId);
+      stage = 'forward-guard'; release = this.acquire();
+    } catch (error) {
+      if (error && typeof error === 'object' && !error.failure) error.failure = safeForwardFailure(error, stage);
+      throw error;
+    }
+    const operation = { operationId: randomUUID(), recipientId, ...(expectedVideoId ? { videoId: expectedVideoId } : {}), startedAt: new Date().toISOString(), status: 'preparing', sendClicks: 0 };
     let clicked = false;
     // ⚠ 本机补丁（2026-10-21 21:2x）：pageSaidSuccess **必须声明在 try 外面**。
     //
@@ -208,30 +290,40 @@ export class VideoForwarder {
     // 「pageSaidSuccess is not defined」就是这一行。
     let pageSaidSuccess = false;
     try {
+      stage = 'contact-identity';
       const contact = await this.prepareContact(recipientId, signal);
+      stage = 'conversation-baseline';
       const before = await this.chatBrowser.readConversation(recipientId, { allowed: true, signal });
       if (before.blocked || before.conversation?.id !== recipientId) throw new Error('指定会话的转发前快照未通过身份核对。');
       const beforeIds = new Set(before.messages.map(message => message.id));
       const newCardIds = new Set();
       const sendResult = await this.controller.withPage(async page => {
+        stage = 'video';
         await this.gate(signal);
         if (target) { await page.goto(target.url, { waitUntil: 'domcontentloaded' }); await this.controller.settle(signal, { kind: 'video', videoId: target.videoId }); }
         const video = assertVideo(await page.evaluate(readPageState), expectedVideoId ?? target?.videoId);
         operation.videoId = video.videoId;
         if (authorize && this.receipts().operations.some(item => item.recipientId === recipientId && item.videoId === video.videoId && item.status === 'confirmed')) throw new Error('这位好友已收到同一作品的已确认卡片，未自主重复分享。');
         if (this.receipts().operations.some(item => item.recipientId === recipientId && item.videoId === video.videoId && ['clicking', 'uncertain'].includes(item.status))) throw new Error('该好友与作品存在未确认的转发记录，请先人工核对，未再次发送。');
-        if (!await this.openPanel(page, signal)) return { confirmed: false, deliveryUncertain: false, needsFallback: true, deliveryType: 'native-card', reason: '当前网页没有可核对的好友分享面板，可明确选择发送公开链接。' };
-        const selected = selectForwardRecipient((await page.evaluate(readForwardPanelDom)).rows, contact);
-        const row = page.locator('[data-e2e="video-share-container"]').nth(selected.panelIndex).locator('.otFjqQEX,[data-e2e="share-friend-row"]').nth(selected.rowIndex);
+        stage = 'open-panel';
+        if (!await this.openPanel(page, signal)) {
+          // 2026-11-11 移植 1.4.6：面板没打开也写一张 not-sent 收据，带失败代码和阶段。
+          const failure = safeForwardFailure({ code: 'FORWARD_SHARE_PANEL_UNAVAILABLE', stage, message: '当前作品的好友分享面板未能打开或没有可核对的收件人，未发送。' }, stage);
+          try { this.record({ ...operation, status: 'not-sent', completedAt: new Date().toISOString(), failure }); } catch { /* 诊断收据写不下不影响结果 */ }
+          return { confirmed: false, deliveryUncertain: false, needsFallback: true, deliveryType: 'native-card', operationId: operation.operationId, failure, reason: '当前网页没有可核对的好友分享面板，可明确选择发送公开链接。' };
+        }
+        stage = 'recipient';
+        const selected = await this.locateRecipient(page, contact, signal);
+        const row = page.locator(panelSelector).nth(selected.panelIndex).locator(rowSelector).nth(selected.rowIndex);
         await row.evaluate((element, id) => element.setAttribute('data-deepseek-forward-id', id), operation.operationId);
         await this.gate(signal);
         this.policyContact(recipientId);
         assertVideo(await page.evaluate(readPageState), video.videoId);
         const current = selectForwardRecipient((await page.evaluate(readForwardPanelDom)).rows, contact);
         if (current.panelIndex !== selected.panelIndex || current.rowIndex !== selected.rowIndex) throw new Error('分享面板的好友位置发生变化，未点击发送。');
-        const marked = page.locator(`[data-e2e="video-share-container"] [data-deepseek-forward-id="${operation.operationId}"]`);
+        const marked = page.locator(`[data-deepseek-forward-id="${operation.operationId}"]`);
         if (await marked.count() !== 1) throw new Error('带标记的分享好友不是唯一匹配，未点击发送。');
-        const send = marked.locator('.xu0OjnsQ,[data-e2e="share-friend-send"]');
+        const send = marked.locator(sendSelector);
         if (await send.count() !== 1) throw new Error('分享按钮不是唯一匹配，未点击发送。');
         await this.gate(signal);
         stop(signal);
@@ -266,10 +358,11 @@ export class VideoForwarder {
         try {
           await checkPendingInput();
           // 先等待真实按钮可操作；等待期间仍持续核对共享许可和当前 DOM。
+          stage = 'geometry';
           await send.click({ trial: true, timeout: 3000 });
           stop(signal);
           await checkPendingInput();
-          await authorized('before-click');
+          stage = 'dispatch'; await authorized('before-click');
           if (await inputDispatched()) throw new Error('等待期间已发生分享输入，未再点击一次。');
           if (authorize) releaseDispatch = await authorize.beginDispatch();
           stop(signal);
@@ -337,6 +430,7 @@ export class VideoForwarder {
         return { videoId: video.videoId, pageSaidSuccess };
       }, { signal, autonomousRunId });
       if (sendResult.needsFallback) return sendResult;
+      stage = 'receipt';
       for (let attempt = 0; attempt < 8; attempt += 1) {
         stop(signal);
         const after = await this.chatBrowser.readConversation(recipientId, { allowed: true, signal });
@@ -390,7 +484,7 @@ export class VideoForwarder {
           }
           // ⚠ 本机补丁（2026-10-21）：解析不出 id 的卡片也算成功。
           //
-          // 抖音现在发出去的群友149，DOM 里**没有**作品链接、没有标题、没有 videoId，
+          // 抖音现在发出去的分享卡片，DOM 里**没有**作品链接、没有标题、没有 videoId，
           // 只有作者名。实测（2026-10-21 11:2x）私信里的卡片就是这样：
           //   { hasShare: true, url: null, title: "", text: "大钊" }
           // 也就是说"按 id 比对"这条路对这类卡片永远走不通。
@@ -435,10 +529,17 @@ export class VideoForwarder {
           note: '抖音页面上出现了「分享成功」，按已发出处理；私信列表可能有少量延迟。'
         };
       }
-      this.record({ ...operation, status: 'uncertain', completedAt: new Date().toISOString() });
-      return { confirmed: false, deliveryUncertain: true, deliveryType: 'native-card', operationId: operation.operationId, videoId: operation.videoId, reason: '已点击一次分享，但没有回读到对应作品的新发出卡片，请人工核对，未再次发送。' };
+      const failure = safeForwardFailure({ code: 'FORWARD_RECEIPT_UNCONFIRMED', stage, message: '已点击一次分享，但没有回读到对应作品的新发出卡片，请人工核对，未再次发送。' }, stage);
+      this.record({ ...operation, status: 'uncertain', completedAt: new Date().toISOString(), failure });
+      return { confirmed: false, deliveryUncertain: true, deliveryType: 'native-card', operationId: operation.operationId, videoId: operation.videoId, failure, reason: failure.message };
     } catch (error) {
-      if (!clicked) throw error;
+      const failure = safeForwardFailure(error, stage);
+      if (!clicked) {
+        // 2026-11-11 移植 1.4.6：没点过发送就失败 → 写 not-sent 收据（含失败代码和阶段），异常上挂 failure 交给自主分享账本。
+        if (error && typeof error === 'object') { error.failure ??= failure; error.forwardOperationId = operation.operationId; }
+        try { this.record({ ...operation, status: 'not-sent', completedAt: new Date().toISOString(), failure }); } catch { if (error && typeof error === 'object') error.receiptWarning = '发送前的诊断收据未能保存，请核对本机记录。'; }
+        throw error;
+      }
       // ⚠ 本机补丁（2026-10-21）：把真正抛出的异常记下来。
       //
       // 之前这里直接吞掉异常、只返回一句「分享点击后的结果未确认」，导致连续几轮
@@ -451,10 +552,10 @@ export class VideoForwarder {
           stack: String(error?.stack ?? '').split('\n').slice(0, 4).join(' | '),
         }));
       } catch {}
-      const result = { confirmed: false, deliveryUncertain: true, deliveryType: 'native-card', operationId: operation.operationId, videoId: operation.videoId, reason: '分享点击后的结果未确认，请人工核对，未再次发送。', errorDetail: String(error?.message ?? error).slice(0, 200) };
-      try { this.record({ ...operation, status: 'uncertain', completedAt: new Date().toISOString() }); } catch { result.receiptWarning = '点击后的收据更新失败，需要人工核对。'; }
+      const result = { confirmed: false, deliveryUncertain: true, deliveryType: 'native-card', operationId: operation.operationId, videoId: operation.videoId, failure, reason: '分享点击后的结果未确认，请人工核对，未再次发送。', errorDetail: String(error?.message ?? error).slice(0, 200) };
+      try { this.record({ ...operation, status: 'uncertain', completedAt: new Date().toISOString(), failure }); } catch { result.receiptWarning = '点击后的收据更新失败，需要人工核对。'; }
       return result;
-    } finally { release(); }
+    } finally { release?.(); }
   }
   async close() { if (this.ownsChat) await this.chatBrowser.close(); if (this.ownsController) await this.controller.close(); }
 }

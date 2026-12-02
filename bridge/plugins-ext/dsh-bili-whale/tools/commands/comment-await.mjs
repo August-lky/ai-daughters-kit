@@ -17,6 +17,7 @@
 //
 // 命中时打印一行 `COMMENT_HIT` 和一条完整的"回复坐标"（直接能拿去发 comment）
 // 退出码: 0 = 有命中 / 3 = 守到超时没命中 / 1 = 出错
+import { bjFormat, bjNowMin, bjServer } from '../lib/bj.mjs' // 2026-11-06 北京真实时间
 import fs from 'node:fs'
 import { config } from '../lib/config.mjs'
 import path from 'node:path'
@@ -37,7 +38,7 @@ function defaultMinutes() {
     ? config().night.windows
     : [{ start: '20:00', end: '24:00' }]
   const now = new Date()
-  const nowMin = now.getHours() * 60 + now.getMinutes()
+  const nowMin = bjNowMin(now.getTime())
   for (const w of wins) {
     const [sh, sm] = String(w.start ?? '20:00').split(':').map(Number)
     const [eh, em] = String(w.end ?? '24:00').split(':').map(Number)
@@ -58,7 +59,7 @@ const H = makeHeaders(cred)
 
 const startedAt = Number(get('since', String(Math.floor(Date.now() / 1000))))
 const deadline = MINUTES > 0 ? Date.now() + MINUTES * 60_000 : Infinity
-const hhmm = (t) => new Date(t * 1000).toLocaleString('zh-CN', { hour12: false })
+const hhmm = (t) => bjServer(t)
 
 // 2026-10-18 接线：设置页「只回」= 直接回我的 / 也回 @我的
 //   config.listen.scope = 'reply' | 'both'；命令行 --scope 可覆盖 ✓
@@ -79,7 +80,7 @@ async function poll() {
   }
 }
 
-console.log(`[评论守望] 起守 ${new Date().toLocaleString('zh-CN', { hour12: false })}`)
+console.log(`[评论守望] 起守 ${bjFormat(Date.now(), 'YYYY/M/D HH:mm:ss')}`)
 console.log(`  每 ${INTERVAL} 秒看一次 · ${MINUTES > 0 ? `最多守 ${MINUTES} 分钟` : '一直守'} · ${ONLY_OWNER ? '只认主人的号' : '认所有回给我们的'} · ${WITH_AT ? '回复我的 + @我的' : '只看回复我的'}`)
 console.log(`  baseline=${startedAt} (${hhmm(startedAt)}) —— 只报这之后的新回复`)
 
@@ -111,7 +112,7 @@ for (;;) {
       }
       process.exit(0)
     }
-    if (!QUIET) console.log(`  [${rounds}] ${new Date().toLocaleTimeString('zh-CN', { hour12: false })} 无新回复（最近一条 ${items[0] ? hhmm(items[0].t) : '无'}）`)
+    if (!QUIET) console.log(`  [${rounds}] ${bjFormat(Date.now(), 'HH:mm:ss')} 无新回复（最近一条 ${items[0] ? hhmm(items[0].t) : '无'}）`)
   } catch (e) {
     console.log(`  [${rounds}] 这一轮失败：${e.message}（继续守）`)
   }

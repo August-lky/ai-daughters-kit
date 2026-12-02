@@ -245,7 +245,7 @@ function validateLimit(value, name) {
  * 返回 `{ok:true,result}` 或 `{ok:false,error,retryable}`；retryable 只标记网络层失败
  * （连接失败/超时/正文中断），大小与图片签名等策略性拒绝不重试。
  */
-function attemptOnce(url, address, limit, binary, budgetMs, bodyDeadline = 0) {
+function attemptOnce(url, address, limit, binary, budgetMs, bodyDeadline = 0, userAgent = '') {
   return new Promise((resolve) => {
     let settled = false;
     let req;
@@ -275,7 +275,7 @@ function attemptOnce(url, address, limit, binary, budgetMs, bodyDeadline = 0) {
         method: 'GET',
         headers: {
           host: url.host,
-          'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
+          'user-agent': userAgent || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36',
           accept: binary ? 'image/*,*/*;q=0.8' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'accept-language': 'zh-CN,zh;q=0.9',
         },
@@ -370,7 +370,7 @@ function attemptOnce(url, address, limit, binary, budgetMs, bodyDeadline = 0) {
  * 而「第一个地址是坏的 IPv6」不会再白等 20 秒。
  * 所有地址都失败时抛最后一个错误（保留原始错误文案，便于日志排查）。
  */
-async function requestOnce(url, addresses, limit, binary = false, totalMs = REQUEST_TIMEOUT_MS) {
+async function requestOnce(url, addresses, limit, binary = false, totalMs = REQUEST_TIMEOUT_MS, userAgent = '') {
   const list = (Array.isArray(addresses) ? addresses : [addresses]).filter(Boolean);
   if (!list.length) throw new Error(`没有可用地址：${url.hostname}`);
   const deadline = Date.now() + totalMs;
@@ -382,7 +382,7 @@ async function requestOnce(url, addresses, limit, binary = false, totalMs = REQU
     const budget = list.length === 1
       ? totalMs
       : Math.min(ATTEMPT_TIMEOUT_MS, remaining);
-    const outcome = await attemptOnce(url, list[i], limit, binary, budget, list.length === 1 ? 0 : deadline);
+    const outcome = await attemptOnce(url, list[i], limit, binary, budget, list.length === 1 ? 0 : deadline, userAgent);
     if (outcome.ok) return outcome.result;
     lastError = outcome.error;
     if (!outcome.retryable) throw outcome.error;
@@ -397,12 +397,20 @@ async function requestOnce(url, addresses, limit, binary = false, totalMs = REQU
   throw lastError ?? new Error(`请求失败：${url.hostname}`);
 }
 
-export async function safeFetch(urlString, maxChars = 50000) {
+/**
+ * options.userAgent：换一个 User-Agent（2026-10-30：百度只有手机版页面能直接读，需要手机 UA）；不传就用默认的电脑版 UA。
+ * options.timeoutMs：每个地址的总时限（默认 20 秒）。其余防护（内网/SSRF、重定向逐跳校验）一点没少。
+ */
+export async function safeFetch(urlString, maxChars = 50000, options = {}) {
   validateLimit(maxChars, 'maxChars');
+  const userAgent = typeof options?.userAgent === 'string' ? options.userAgent.replace(/[\r\n]/g, ' ').trim().slice(0, 300) : '';
+  const totalMs = Number.isFinite(Number(options?.timeoutMs)) && Number(options.timeoutMs) > 0
+    ? Math.min(120000, Math.max(1000, Math.round(Number(options.timeoutMs))))
+    : REQUEST_TIMEOUT_MS;
   const MAX_REDIRECTS = 5;
   let { url, addresses } = await validateFetchUrl(urlString);
   for (let i = 0; i <= MAX_REDIRECTS; i++) {
-    const result = await requestOnce(url, addresses, maxChars);
+    const result = await requestOnce(url, addresses, maxChars, false, totalMs, userAgent);
     if ([301, 302, 303, 307, 308].includes(result.statusCode)) {
       if (!result.redirect) throw new Error(`重定向缺少 Location: ${result.statusCode}`);
       const next = new URL(result.redirect, url).toString();
@@ -416,6 +424,32 @@ export async function safeFetch(urlString, maxChars = 50000) {
       truncated: result.truncated,
       body,
     };
+  }
+  throw new Error('重定向次数过多，已停止');
+}
+
+/**
+ * 抓取原始字节（带 SSRF 防护，状态码原样返回，不因为 404 / 403 抛错）。2026-10-31 找书加澳大利亚古腾堡：
+ * 那个站的网页是 Latin-1 / Windows-1252 编码，safeFetch 一律按 UTF-8 解会把带重音的字母变成乱码，所以要拿到字节自己解。
+ * 超过 maxBytes 抛 code='TOO_LARGE' 的错误。返回 { url, statusCode, buffer }。
+ */
+export async function safeFetchRaw(urlString, maxBytes = 5 * 1024 * 1024, options = {}) {
+  validateLimit(maxBytes, 'maxBytes');
+  const userAgent = typeof options?.userAgent === 'string' ? options.userAgent.replace(/[\r\n]/g, ' ').trim().slice(0, 300) : '';
+  const totalMs = Number.isFinite(Number(options?.timeoutMs)) && Number(options.timeoutMs) > 0
+    ? Math.min(120000, Math.max(1000, Math.round(Number(options.timeoutMs))))
+    : REQUEST_TIMEOUT_MS;
+  const MAX_REDIRECTS = 5;
+  let { url, addresses } = await validateFetchUrl(urlString);
+  for (let i = 0; i <= MAX_REDIRECTS; i++) {
+    const result = await requestOnce(url, addresses, maxBytes, true, totalMs, userAgent);
+    if ([301, 302, 303, 307, 308].includes(result.statusCode)) {
+      if (!result.redirect) throw new Error(`重定向缺少 Location: ${result.statusCode}`);
+      const next = new URL(result.redirect, url).toString();
+      ({ url, addresses } = await validateFetchUrl(next));
+      continue;
+    }
+    return { url: url.toString(), statusCode: result.statusCode, buffer: result.buffer || Buffer.alloc(0) };
   }
   throw new Error('重定向次数过多，已停止');
 }
