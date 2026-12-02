@@ -151,9 +151,12 @@ const BIG = (s) => Buffer.from(`${s}-`.padEnd(40, 'x'));
 const spawnLog = [];
 const realSpawn = (...a) => { const c = spawn(...a); spawnLog.push(c); return c; };
 const ocr = createImageText({ script: SCRIPT, spawnImpl: realSpawn });
+// 2026-12-02 跟上：自己起一个助手是冷的（11-06 量过：起助手 21 秒、第一张再 15 秒，所以线上改走记忆服务那一份），
+// 原来给 8 秒必定超时。起助手的那两次（第一张、被杀后重启那张）给足 60 秒；热的照旧 8 秒。
+const COLD_MS = 60_000;
 {
   const t0 = Date.now();
-  const text = await ocr.read(img('ting.png'), { timeoutMs: 8000 });
+  const text = await ocr.read(img('ting.png'), { timeoutMs: COLD_MS });
   const first = Date.now() - t0;
   assert.ok(typeof text === 'string' && normalizeMeme(text).includes('听雨的声音'), `认出了字：${JSON.stringify(text)}`);
   assert.equal(spawnLog.length, 1, '只起了一个常驻助手');
@@ -164,7 +167,7 @@ const ocr = createImageText({ script: SCRIPT, spawnImpl: realSpawn });
   assert.ok(second < 50, `同一张图走缓存（${second}ms）`);
   assert.equal(ocr.stats().cacheHits, 1);
   const t2 = Date.now();
-  const second2 = await ocr.read(img('plain.png'));
+  const second2 = await ocr.read(img('plain.png'), { timeoutMs: 8000 }); // 2026-12-02 跟上：默认 3 秒在机器忙（记忆服务建索引）时不够，跟下面两张一样给 8 秒
   const other = Date.now() - t2;
   assert.ok(normalizeMeme(second2).includes('今天天气不错'));
   assert.equal(spawnLog.length, 1, '换一张图仍是同一个助手（常驻，没重新初始化）');
@@ -178,7 +181,7 @@ const ocr = createImageText({ script: SCRIPT, spawnImpl: realSpawn });
   const n0 = spawnLog.length;
   spawnLog[0].kill();
   await sleep(300);
-  const text = await ocr.read(img('lib.png'), { timeoutMs: 8000 });
+  const text = await ocr.read(img('lib.png'), { timeoutMs: COLD_MS });
   assert.ok(normalizeMeme(text).includes('尊嘟假嘟'), `重启后能用：${JSON.stringify(text)}`);
   assert.equal(spawnLog.length, n0 + 1, '自动重启了一次');
   ok('助手被杀以后，下一次自动重启并照常认字');
@@ -443,7 +446,8 @@ fs.writeFileSync(libFile, [
   const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
   const bridge = read('src', 'bridge.js');
   assert.match(bridge, /from '\.\/image-text\.js'/);
-  assert.match(bridge, /await annotateImagesWithMemeV2\(key, await loadMessageImagesV2\(key, messageId, media\)\)/, '/api/images/message 取到图以后配上');
+  // 2026-12-02 跟上：11-10 取图分批，多了一个 page 参数
+  assert.match(bridge, /await annotateImagesWithMemeV2\(key, await loadMessageImagesV2\(key, messageId, media(?:, page)?\)\)/, '/api/images/message 取到图以后配上');
   assert.match(bridge, /createImageText\(\{ script: path\.join\(ROOT, 'brain', 'ocr_worker\.py'\)/);
   assert.match(bridge, /fishMemeBook\.peek\(t\)/, '梗本只看不计数');
   const sister = read('sister', 'sister.mjs');

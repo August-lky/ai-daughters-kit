@@ -42,7 +42,10 @@ ok('会话文件路径：工作目录的 : \\ / 换成 -');
 
 {
   // 2026-10-30 老大：聊太长换的也带交接和碎碎念（跟小鲸鱼一样），交接标上写的时间
-  const at = Date.UTC(2026, 9, 30, 2, 5);
+  // 2026-12-02 跟上 11-06 交接时间按本机钟偏差（state/clock-skew.json）校正：文件时间是本机钟，这里按同一偏差造
+  let skew = 0;
+  try { skew = Number(JSON.parse(fs.readFileSync(new URL('../state/clock-skew.json', import.meta.url), 'utf8')).skewMs) || 0; } catch { skew = 0; }
+  const at = Date.UTC(2026, 9, 30, 2, 5) + skew;
   const b = handoffBlock({ handoff: '第十节写到第二句', handoffAt: at, rambling: '——10月30日——\n雾很大', reason: 'size' });
   assert.match(b, /聊得太长了/);
   assert.match(b, /\[你给自己写的交接（脑子\/最近\/交接\.md，10月30日 周. 10:05 写的）\]\n第十节写到第二句/);

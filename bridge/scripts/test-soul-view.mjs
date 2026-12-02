@@ -46,7 +46,8 @@ const bridge = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'ut
 const consoleSrc = fs.readFileSync(new URL('../src/daughters-console.js', import.meta.url), 'utf8');
 const page = fs.readFileSync(new URL('../public/soul.html', import.meta.url), 'utf8');
 assert.ok(bridge.includes('soul: () => soulSnapshot({ brainOf'));
-assert.ok(consoleSrc.includes("p === '/api/daughters/soul'"));
+// 2026-12-02 跟上 11 月控制台路由改成 switch (p) 的写法（路由还在，只是写法变了）
+assert.ok(consoleSrc.includes("p === '/api/daughters/soul'") || consoleSrc.includes("case '/api/daughters/soul':"), '控制台有 /api/daughters/soul');
 assert.ok(!/innerHTML/.test(page), '页面只用 textContent，不拼 HTML');
 assert.ok(!/method:\s*'POST'/.test(page), '页面只读');
 for (const f of ['home.html', 'daughters.html']) assert.ok(fs.readFileSync(new URL(`../public/${f}`, import.meta.url), 'utf8').includes('href="/soul.html"'), `${f} 有去灵魂页的链接`);

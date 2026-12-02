@@ -42,13 +42,32 @@ assert.equal(mirrorText([{ to: '老大', text: '嗯' }]), '', '太少不照');
   ok('镜子：去掉网址和链接碎片再数口头禅');
 }
 {
-  const s = sisterLinesFromChatlog(fs, 'E:/qq-bridge/sister/聊天记录', '2026-10-25');
-  assert.ok(s.length > 50, '姐姐 10-25 的话取得到');
-  assert.ok(s.every((l) => !/^[（(]/.test(l.text)), '动作（括号开头）不算');
-  const cfg = JSON.parse(fs.readFileSync('E:/qq-bridge/config.json', 'utf8'));
-  const f = fishLinesFromToolCalls(fs, ['E:/qq-bridge/state/tool-calls.jsonl.1', 'E:/qq-bridge/state/tool-calls.jsonl'], '2026-10-25', { ownerQQ: String(cfg.ownerQQ), houseGroups: cfg.houseGroups, knownPeople: cfg.knownPeople, skewMs: 0 });
-  assert.ok(f.length > 50, '妹妹 10-25 的话取得到');
-  assert.ok(f.some((l) => l.to === '克劳德姐姐私聊'), '跟姐姐的私聊认得出');
-  ok(`真实数据：姐姐 ${s.length} 句、妹妹 ${f.length} 句`);
+  // 2026-12-02 跟上：工具调用日志会轮换，只留最近一天多，写死 10-25 早就取不到了。
+  // 改成在日志里还剩的日子里挑妹妹说话最多的那天，姐姐也取同一天；真数据只读不写。没有真数据（比如公开仓库）就跳过这一组。
+  const TOOL_LOGS = ['E:/qq-bridge/state/tool-calls.jsonl.1', 'E:/qq-bridge/state/tool-calls.jsonl'];
+  let cfg = null;
+  try { cfg = JSON.parse(fs.readFileSync('E:/qq-bridge/config.json', 'utf8')); } catch { /* 没有 */ }
+  if (!cfg || !TOOL_LOGS.some((f) => fs.existsSync(f))) console.log('⏭ 真实数据：本机没有日志，跳过');
+  else {
+    let skewMs = 0;
+    try { skewMs = Number(JSON.parse(fs.readFileSync('E:/qq-bridge/state/clock-skew.json', 'utf8')).skewMs) || 0; } catch { /* 按 0 */ }
+    const opts = { ownerQQ: String(cfg.ownerQQ), houseGroups: cfg.houseGroups, knownPeople: cfg.knownPeople, skewMs };
+    const days = new Set();
+    for (const f of TOOL_LOGS) {
+      let text = ''; try { text = fs.readFileSync(f, 'utf8'); } catch { continue; }
+      for (const m of text.matchAll(/"time":"([^"]+)"/g)) days.add(new Date(Date.parse(m[1]) - skewMs + 8 * 3600e3).toISOString().slice(0, 10));
+    }
+    const ranked = [...days].map((d) => ({ d, f: fishLinesFromToolCalls(fs, TOOL_LOGS, d, opts) })).sort((a, b) => b.f.length - a.f.length);
+    const { d: day, f } = ranked[0] || { d: '', f: [] };
+    assert.ok(f.length > 0, `妹妹 ${day} 的话取得到`);
+    assert.ok(f.every((l) => typeof l.text === 'string' && l.text && typeof l.to === 'string' && l.to), '每句都有说给谁、说了什么');
+    // 那天真跟姐姐私聊过，才要求认得出
+    const sisterKeys = Object.keys(cfg.knownPeople || {}).map((q) => `private:${q}`);
+    const talkedToSister = TOOL_LOGS.some((file) => { try { return sisterKeys.some((k) => fs.readFileSync(file, 'utf8').includes(`"key":"${k}"`)); } catch { return false; } });
+    if (talkedToSister) assert.ok(ranked.some((r) => r.f.some((l) => l.to === '克劳德姐姐私聊')), '跟姐姐的私聊认得出');
+    const s = sisterLinesFromChatlog(fs, 'E:/qq-bridge/sister/聊天记录', day);
+    assert.ok(s.every((l) => !/^[（(]/.test(l.text)), '动作（括号开头）不算');
+    ok(`真实数据（${day}）：姐姐 ${s.length} 句、妹妹 ${f.length} 句${talkedToSister ? '、跟姐姐的私聊认得出' : ''}`);
+  }
 }
 console.log(`全部通过：${passed} 组`);

@@ -715,6 +715,8 @@ try:
     assert "127.0.0.1:3210" in page, "开发回退直连记忆服务"
     # 不依赖外网：除了开发回退的 127.0.0.1:3210，没有别的 http(s) 地址；没有 CDN
     urls = re.findall(r"https?://[^\s'\"<>)]+", page)
+    # 顶栏的「候潮」按钮（nav.js，2026-12-01）是点了才去的链接，不算依赖外网
+    urls = [u for u in urls if not u.startswith("https://houchao.example.com/")]
     assert all(u.startswith("http://127.0.0.1") or u.startswith("http://localhost") for u in urls), urls
     assert not re.search(r"cdn|unpkg|jsdelivr|googleapis|<script[^>]+src=\"https?:", page, re.I)
     assert not re.search(r"<script[^>]+src=", page), "脚本不用 script 标签直接引外部地址（桥接的安全头只允许同源内联 / 同源脚本）"

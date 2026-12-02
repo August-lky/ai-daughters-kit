@@ -66,7 +66,8 @@ await test('她发出去：影子记录 sent_to_owner / sent_group / sent_to_sis
   await h.chatLogIdle();
   feed.tick();
   const evs = shadowLines(h)[0].ev;
-  assert.deepEqual(evs.filter((e) => e.startsWith('sent')), ['sent_to_owner', 'sent_group', 'sent_to_sister', 'sent_to_sister'], `别的私聊不记：${evs}`);
+  // 2026-12-02 跟上 11-10 改动：发出去按条算（给老大发两条记两次），陌生人私聊照旧不记
+  assert.deepEqual(evs.filter((e) => e.startsWith('sent')), ['sent_to_owner', 'sent_to_owner', 'sent_group', 'sent_to_sister', 'sent_to_sister'], `别的私聊不记：${evs}`);
   assert.match(readChat(h, '-老大'), /\*\*小鲸鱼\*\*：早呀\n- \d\d:\d\d \*\*小鲸鱼\*\*：今天想吃什么\n$/);
   assert.match(readChat(h, '-群456'), /\*\*小鲸鱼\*\*：群里说一句\n$/);
   assert.match(readChat(h, '-群小房子'), /\*\*小鲸鱼\*\*：小房子里说一句\n$/);
@@ -180,7 +181,9 @@ await test('chatLog.enabled=false：不写聊天记录，影子记录照常', { 
     "hormoneRecord({ type: 'wake' });",
     "hormoneRecord({ type: 'sticker_sent' });",
     'loadFishInterests(HORMONE_PERSONA_FILE)',
-    '[() => hormoneFeed.tick(), 60e3]',
+    // 2026-12-02 跟上 11-21 改动：每分钟 tick 的结果再交给 onHormoneUrgesV2（激素定时唤醒），间隔还是 60e3
+    '[[() => { const line = hormoneFeed.tick(); try { onHormoneUrgesV2(line); }',
+    "error?.message ?? error}`); } }, 60e3]",
     'HORMONE_REFRESH.weatherMs',
   ]) {
     try { assert.ok(src.includes(needle), `桥接里有接线：${needle}`); } catch (error) { failures += 1; console.error('❌ 静态接线', error.message); }

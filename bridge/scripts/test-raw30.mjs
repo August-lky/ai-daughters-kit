@@ -90,7 +90,8 @@ const ok = (name) => { passed++; console.log(`✅ ${name}`); };
   const bridge = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
   const a = bridge.indexOf('function buildMoveHandoffV2(');
   const seg = bridge.slice(a, bridge.indexOf('\n  }\n', a));
-  assert.ok(seg.includes('lastTurnsBlock((getSocialV2State(key).recentMessages'), '妹妹按会话 key 取（每个会话各带各的）');
+  // 2026-12-02 跟上 11-22 改动：家里那个会话把老爹私聊 + 小房子 + 姐姐私聊几处并起来按时间排，别的会话还是只取自己这个 key
+  assert.ok(seg.includes(': [key];') && seg.includes('famKeys.flatMap((k) => (getSocialV2State(k).recentMessages') && seg.includes('const lastTurns = lastTurnsBlock(lastRows.map('), '妹妹按会话 key 取（每个会话各带各的）');
   assert.ok(!seg.includes('handoffFocusLines(') && !seg.includes('【这里最近的聊天'), '原来的 40 句不再带');
   const sister = fs.readFileSync(new URL('../sister/sister.mjs', import.meta.url), 'utf8');
   assert.ok(sister.includes('const lt = chatlogLastTurns(CHATLOG_DIR);'));

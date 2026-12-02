@@ -73,7 +73,8 @@ const head = '【当下】（你心里记着的「现在是什么情况」）\n'
   assert.match(src, /st\.nowShown = null; st\.nowShownText = null;/, '换会话清掉');
   assert.match(src, /moodLine = sectionOnce\('mood', moodLine\) \+ moodHint;/, '心情没变不重发，许可那句照旧');
   assert.match(src, /sectionOnce\(`imp:\$\{defaultPeer\}`, impHit\[0\]\)/, '印象按群分开记');
-  assert.match(src, /\+ recallBlock \+ promptBody, images/);
+  // 2026-12-02 跟上 11-26 「想起经历过的」expRecallBlock 接在 recallBlock 后面
+  assert.match(src, /\+ recallBlock(?: \+ expRecallBlock)? \+ promptBody, images/);
   assert.match(src, /for \(const v of Object\.values\(sectionsShown\)\) v\.sid = r\.sessionId \|\| v\.sid;/, '新会话第一轮记真的会话号');
   assert.match(src, /startClaude\(predictWarmEffort\(recentTurns, \{ fallback: lastReplyEffort, selfChain: !!st\.selfChain/);
   assert.match(src, /recentTurns\.push\(\{ at: Date\.now\(\), eff, peer: defaultPeer \|\| '' \}\)/);

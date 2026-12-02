@@ -64,7 +64,8 @@ ok('触碰叫醒：没定过时妹妹听到老爹');
 {
   const fish = read('src/mcp-snowluma-safe.js'), sis = read('sister/qq-mcp.mjs');
   for (const [src, who] of [[fish, 'fish'], [sis, 'sister']]) {
-    assert.match(src, /'portrait', 'call'\]\)\.describe\(/);
+    // 2026-12-02 跟上 home 工具后来在 call 后面又加了 trash/clean/robot/body/stop 等动作
+    assert.match(src, /'portrait', 'call'(?:, '[a-z_]+')*\]\)\.describe\(/);
     assert.ok(src.includes(`if (action === 'call') { const msg = ownerCallAction(root, '${who}', text);`));
     assert.ok(src.includes(`return ${who === 'fish' ? 'homeOk' : 'ok'}(msg); }`));
   }

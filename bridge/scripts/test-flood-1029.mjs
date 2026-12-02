@@ -196,10 +196,14 @@ await test('④ 叫她名字 / 引用她 / 私聊 也预取；视频和大合集
     const before = new Set(h.imagePrefetch.values()).size;
     await h.handleIncoming('group', '456', { self_id: 999, user_id: 555, message_id: 7303, message: [...AT_ME, { type: 'video', data: { file: 'v.mp4', url: 'https://public.invalid/v.mp4' } }], raw_message: '看', sender: { nickname: 'x', card: '' } }, h.cfg);
     assert.equal(new Set(h.imagePrefetch.values()).size, before, '视频不预取');
-    // 大合集（> 4 张）：不预取
-    const many = { self_id: 999, user_id: 555, message_id: 7304, message: [...AT_ME, ...Array.from({ length: 6 }, (_, i) => ({ type: 'image', data: { file: `0000000${i}abcdef0123456789abcdef.jpg` } }))], raw_message: '看', sender: { nickname: 'x', card: '' } };
+    // 2026-12-02 跟上 11-10 多图一次看 9 张：叫她的那条 20 张以内也预取（头一批），超过 20 张的大合集才不预取
+    const six = { self_id: 999, user_id: 555, message_id: 7304, message: [...AT_ME, ...Array.from({ length: 6 }, (_, i) => ({ type: 'image', data: { file: `0000000${i}abcdef0123456789abcdef.jpg` } }))], raw_message: '看', sender: { nickname: 'x', card: '' } };
+    await h.handleIncoming('group', '456', six, h.cfg);
+    assert.equal(new Set(h.imagePrefetch.values()).size, before + 1, '6 张的也预取');
+    const many = { self_id: 999, user_id: 555, message_id: 7305, message: [...AT_ME, ...Array.from({ length: 21 }, (_, i) => ({ type: 'image', data: { file: `${String(i).padStart(8, '0')}abcdef0123456789abcdef.jpg` } }))], raw_message: '看', sender: { nickname: 'x', card: '' } };
     await h.handleIncoming('group', '456', many, h.cfg);
-    assert.equal(new Set(h.imagePrefetch.values()).size, before, '大合集不预取');
+    assert.equal(new Set(h.imagePrefetch.values()).size, before + 1, '大合集（> 20 张）不预取');
+    await settle(h);
     const st = h.getSocialV2State(KEY); if (st.pendingWakeTimer) clearTimeout(st.pendingWakeTimer);
   });
 });
@@ -223,7 +227,7 @@ await test('④ 缓存有上限（条数）和过期（过了时间就当没有�
 
 await test('④ 源码：取图端点先查缓存；刷屏消息只在叫她时才预取', () => {
   const src = read('src/bridge.js');
-  assert.match(src, /const images = await (?:annotateImagesWithMemeV2\(key, )?await loadMessageImagesV2\(key, messageId, media\)\)?;/); // 10-31 外面包了一层「图里的字对梗」
+  assert.match(src, /const images = await (?:annotateImagesWithMemeV2\(key, )?await loadMessageImagesV2\(key, messageId, media(?:, page)?\)\)?;/); // 10-31 外面包了一层「图里的字对梗」；2026-12-02 跟上 11-10 分批取图多了 page
   assert.match(src, /if \(mediaList\?\.length\) prefetchDirectedImagesV2\(key, event, kind, plainContent, quoteTargetIsSelf, mediaList\);/);
   assert.match(src, /if \(!isCallingHerV2\(event, kind, plainContent, quoteTargetIsSelf\)\) return false;/);
 });
@@ -270,8 +274,10 @@ await test('⑤ 姐姐：最多 1 张，优先叫她那条的图，别人发的�
 
 await test('⑤ 姐姐源码：groupImages 走 selectGroupImageRefs + groupMaxImagesOf(cfg)，叫她的那条在 groupLine 里打标记', () => {
   const src = read('sister/sister.mjs');
-  assert.match(src, /function groupImages\(g, lastN = 6, max = groupMaxImagesOf\(cfg\)\) \{\n    return prepareImages\(selectGroupImageRefs\(g\.lines, lastN\), max\);/);
-  assert.match(src, /groupLine\(gid, who, line, event\.message_id \?\? null, ex\.imgs \|\| \[\], from, wantsHer\);/);
+  // 2026-12-02 跟上 11-10 叫她的那条有几张看几张：上限包了一层 groupImageCap，没人叫她时仍是 groupMaxImagesOf(cfg)
+  assert.match(src, /function groupImages\(g, lastN = 6, max = groupImageCap\(g\.lines, lastN, groupMaxImagesOf\(cfg\)\)\) \{\n    return prepareImages\(selectGroupImageRefs\(g\.lines, lastN\), max\);/);
+  // 2026-12-02 跟上 11-11 每句标方向：wantsHer 后面又多传了 toHer、dir 两个参数
+  assert.match(src, /groupLine\(gid, who, line, event\.message_id \?\? null, ex\.imgs \|\| \[\], from, wantsHer(?:, [^\n;]+)?\);/);
   assert.match(src, /\.\.\.\(calls \? \{ calls: true \} : \{\}\)/);
   assert.ok(!/const pics = await groupImages\(g, \d+, 3\)/.test(src), '没有哪里还死写 3 张');
 });

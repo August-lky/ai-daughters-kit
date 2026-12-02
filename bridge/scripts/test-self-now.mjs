@@ -49,7 +49,8 @@ for (const [name, src] of [['妹妹', fishMcp], ['姐姐', sisMcp]]) assert.ok(s
 assert.ok(bridge.includes("freshOnlyV2(key, 'selfNow'"), '妹妹叫醒带（没变不重发）');
 assert.ok(bridge.includes('selfNow: selfNowNudge'), '妹妹睡觉回包里提一句');
 assert.ok(sister.includes('const nowPage = sisterSelfNow.promptBlock()'), '姐姐系统提示带');
-assert.ok(sister.includes('sisterSelfNow.bedtimeNudge()') && sister.includes('night && (sleepyLine || selfWake) && st.selfNowNudgedFor !== nightOf'), '姐姐夜里提一句，一晚一次（白天犯困不算）');
+// 2026-12-02 跟上 11-21 改动：困改走身体核心（sleepyBody），条件里多了这一项；「只在夜里、一晚一次」不变
+assert.ok(sister.includes('sisterSelfNow.bedtimeNudge()') && sister.includes('night && (sleepyLine || sleepyBody || selfWake) && st.selfNowNudgedFor !== nightOf'),'姐姐夜里提一句，一晚一次（白天犯困不算）');
 ok('接线：两边同名工具；妹妹叫醒 + 睡觉回包，姐姐系统提示 + 困了那句');
 
 fs.rmSync(dir, { recursive: true, force: true });

@@ -91,8 +91,10 @@ const T = Date.UTC(2026, 10, 5, 4);
   const seg = bridge.slice(a, bridge.indexOf('\n  }\n', a));
   assert.match(seg, /const lastFew = ramblingTail\(rambling, 4\);/);
   // 2026-11-05 七之十：挑出来的 40 句换成最后 30 轮原话（scripts/test-raw30.mjs）
-  assert.match(seg, /lastTurnsBlock\(\(getSocialV2State\(key\)\.recentMessages \|\| \[\]\)/);
-  assert.ok(seg.includes('{ turns: 30, maxChars: 4000, lineChars: 200, othersPerTurn: 6,'));
+  // 2026-12-02 跟上 11-22 家里会话换会话时几处原话按时间合在一起（famKeys），单处时仍是 4000 字
+  assert.match(seg, /famKeys\.flatMap\(\(k\) => \(getSocialV2State\(k\)\.recentMessages \|\| \[\]\)/);
+  assert.match(seg, /const lastTurns = lastTurnsBlock\(lastRows\.map\(/);
+  assert.ok(seg.includes('{ turns: 30, maxChars: famKeys.length > 1 ? 6000 : 4000, lineChars: 200, othersPerTurn: 6,'));
   assert.ok(seg.includes('更早的聊天可以用 qq_get_recent_messages 自己翻。'));
   assert.ok(seg.includes('（整本在你脑子里的 日子/碎碎念/碎碎念.md，前面的都在）'));
   assert.ok(!seg.includes('handoffRecentLines') && !seg.includes('lastTwo'));

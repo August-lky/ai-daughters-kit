@@ -16,6 +16,7 @@ import {
   GO_TO_NOTE_MAX_CHARS, SLEEP_MAX_HOURS, STICKY_NOTE_HISTORY_KEEP, STICKY_NOTE_MAX_CHARS,
   createStickyNote, goToListText, handoffRecentLines, planGoTo, recentSaidBlock, resolveSleepUntil, sleepDurationText
 } from '../src/freedom.js';
+import { asleepWakeBlocked } from '../src/sleep-stages.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -238,7 +239,12 @@ const sleepSeg = seg(bridgeSrc, "url.pathname === '/api/socialV2/sleep') {", "ur
   // 2026-11-02 / 11-03 叫醒按睡眠阶段转真（老大定）：条件里多了 sleepWakeLiveV2()——转真时谁叫得醒由 noteIncomingV2 判，还睡着就只记下，
   // 回复检查 / 主动检查也不绕过判断；开关关掉退回老规则。转真那部分的断言在 test-sleep-stages.mjs ⑩
   assert.match(bridgeSrc, /if \((?:sleepWakeLiveV2\(\) \|\| )?!\(kind === 'private' && fromOwnerHere\)\) \{\n[\s\S]{0,600}?asleepLog\.record[\s\S]{0,300}?log\(`\[sleep\] \$\{key\} 的消息记下了，不叫醒（睡着中，来自 \$\{event\.user_id\}）`\);\n\s+return;/);
-  assert.match(bridgeSrc, /if \(!ownerPrivate \|\| reason === 'douyinTrouble'(?: \|\| \(sleepWakeLiveV2\(\) && reason !== 'admin'\))?\) \{\n\s+log\(`\[sleep\] \$\{key\} 在睡觉，跳过唤醒（\$\{reason\}）`\);/);
+  // 2026-12-02 跟上 11-08 判断抽成 sleep-stages.js 的 asleepWakeBlocked（抖音私信也不叫醒），桥接改成调它
+  assert.match(bridgeSrc, /if \(asleepWakeBlocked\(\{ ownerPrivate, reason, live: sleepWakeLiveV2\(\) \}\)\) \{\n\s+log\(`\[sleep\] \$\{key\} 在睡觉，跳过唤醒（\$\{reason\}）`\);/);
+  assert.equal(asleepWakeBlocked({ ownerPrivate: false, reason: 'reply', live: false }), true, '不是主人私聊：不叫醒');
+  assert.equal(asleepWakeBlocked({ ownerPrivate: true, reason: 'douyinTrouble', live: false }), true, '抖音通知：不叫醒');
+  assert.equal(asleepWakeBlocked({ ownerPrivate: true, reason: 'reply', live: false }), false, '主人私聊（旧规则）：叫醒');
+  assert.equal(asleepWakeBlocked({ ownerPrivate: true, reason: 'reply', live: true }), true, '转真时交给 noteIncomingV2 判');
   assert.doesNotMatch(wakeSeg, /别醒着乱晃|不用现在去补/);
   assert.match(wakeSeg, /【你在睡觉】你之前睡下了/);
   ok('桥接睡觉：白天闸拆了、until 进 enterSleep、主人私聊照旧叫醒、别人的消息不叫醒、记下来、【你在睡觉】只说事实');

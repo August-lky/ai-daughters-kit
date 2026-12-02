@@ -47,16 +47,13 @@ t('很久没刷牙舌尖才慢慢发炎；嘴里清爽了一天左右退掉', ()
   assert.ok(x.inf < 1e-9, '刷了牙一天退掉');
 });
 
-t('欠觉下楼梯：一百二十来层才磕一次（11-26 三十来层，11-27 再降）', () => {
+// 2026-12-02 跟上 11-30 改动：楼梯磕碰挪到 physio/acts.js 按走神算（频率由 test-focus-1130 测），wounds.js 不再另算，免得一层楼算两遍
+t('欠觉下楼梯：wounds.js 自己不再算磕碰（11-30 挪到 acts.js），130 层也不重复记', () => {
   const s = mk({ debtF: 1 });
 
-  for (let i = 0; i < 100; i += 1) SYSTEM.onEvent(s, { type: 'stairs', down: 1 }, { realMs: 0 });
+  for (let i = 0; i < 130; i += 1) SYSTEM.onEvent(s, { type: 'stairs', down: 1 }, { realMs: 0 });
 
-  assert.equal(s.wounds.list.filter((x) => x.kind === 'bruise').length, 0, '100 层不磕');
-
-  for (let i = 0; i < 30; i += 1) SYSTEM.onEvent(s, { type: 'stairs', down: 1 }, { realMs: 0 });
-
-  assert.equal(s.wounds.list.filter((x) => x.kind === 'bruise').length, 1, '130 层磕一次');
+  assert.equal(s.wounds.list.filter((x) => x.kind === 'bruise').length, 0, '130 层：这里不磕（acts.js 那边算）');
 });
 
 t('创可贴贴在她说的那处（左手中指）；没说就贴最疼的那处没贴的口子（2026-11-27）', () => {

@@ -152,9 +152,11 @@ test('MCP validates/forwards read watermarks and wait purposes against an isolat
     // Descendant modules resolve the project's dependencies; no credentials,
     // live config or user runtime state are copied into this test fixture.
     fixture = await fs.mkdtemp(path.join(ROOT, '.tmp-model-view-test-'));
-    await fs.mkdir(path.join(fixture, 'src'));
-    await Promise.all(['mcp-snowluma-safe.js', 'qq-model-view.js', 'sensitive.js'].map((name) =>
-      fs.copyFile(path.join(ROOT, 'src', name), path.join(fixture, 'src', name))));
+    // 2026-12-02 跟上：mcp-snowluma-safe.js 后来 import 了一百多个 src 模块（还有 3D 家的图纸），只拷三个会启动就崩。
+    // 整个 src/ 和 public/home3d/ 照拷（备份文件不拷）；进程的根目录仍是这个临时目录，读的是下面这份假 config。
+    const noBak = (p) => !/\.bak($|[-.])/.test(p);
+    await fs.cp(path.join(ROOT, 'src'), path.join(fixture, 'src'), { recursive: true, filter: noBak });
+    await fs.cp(path.join(ROOT, 'public', 'home3d'), path.join(fixture, 'public', 'home3d'), { recursive: true, filter: noBak });
     await fs.writeFile(path.join(fixture, 'config.json'), JSON.stringify({ consolePort: api.address().port }));
     const transport = new StdioClientTransport({
       command: process.execPath,

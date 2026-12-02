@@ -92,9 +92,18 @@ test('统计与小节报告可用于控制台预览', () => {
   assert.equal(common.injected, true);
 });
 
-test('真实人格卡可用，且筛选不丢公共内容', () => {
-  const file = new URL('../roles/小鲸鱼.md', import.meta.url);
-  const raw = fs.readFileSync(file, 'utf8');
+// 2026-12-02 跟上：卡的文件名早就不是 roles/小鲸鱼.md 了，现在用哪张卡以 state/current-role.json 为准。
+// 没有卡（比如公开仓库里故意不放）就跳过这一条，别的照跑。
+const liveCard = (() => {
+  try {
+    const name = JSON.parse(fs.readFileSync(new URL('../state/current-role.json', import.meta.url), 'utf8')).role;
+    const file = new URL(`../roles/${name}.md`, import.meta.url);
+    return name && fs.existsSync(file) ? file : null;
+  } catch { return null; }
+})();
+
+test('真实人格卡可用，且筛选不丢公共内容', { skip: liveCard ? false : '本机没有在用的人格卡（state/current-role.json 指的卡不在）' }, () => {
+  const raw = fs.readFileSync(liveCard, 'utf8');
   const v2 = selectRoleText(raw, 'v2');
   const v1 = selectRoleText(raw, 'v1');
   assert.ok(v2.length > 0 && v1.length > 0);

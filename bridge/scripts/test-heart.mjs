@@ -100,7 +100,9 @@ ok('接线：妹妹单独的「心」会话 + 冲动叫醒 + 浮上来；姐姐�
   const step = bridge.slice(bridge.indexOf('async function nowIntegrateStepV2'), bridge.indexOf('const nowTimer'));
   assert.ok(step.includes('await ensureNowSessionV2()') && !step.includes('ensureHeartSessionV2'), '当下整理用自己的会话');
   assert.ok(bridge.includes("file: path.join(STATE_DIR, 'now-session.json')"), '当下会话单独存');
-  assert.ok(step.includes('now - newest < NOW_LULL_MS && now - (Number(ns.ranAt) || 0) < NOW_MAX_WAIT_MS'), '醒着时等聊天停 3 分钟，最多 10 分钟一次');
+  // 2026-12-02 跟上 11-10 改动：判断挪进 now-facts.js 的 shouldIntegrateNow（规则本身由 test-now-facts 测），这里只查接线和 3 / 10 分钟
+  assert.ok(step.includes('shouldIntegrateNow({') && step.includes('lullMs: NOW_LULL_MS') && step.includes('maxWaitMs: NOW_MAX_WAIT_MS')
+    && bridge.includes('const NOW_LULL_MS = 3 * 60e3;') && bridge.includes('const NOW_MAX_WAIT_MS = 10 * 60e3;'), '醒着时等聊天停 3 分钟，最多 10 分钟一次');
   assert.ok(bridge.includes('frame.sessionId !== nowSessionId'), '当下会话一轮完了不被移出');
   ok('当下整理跟心分开、等一口气再整理');
 }

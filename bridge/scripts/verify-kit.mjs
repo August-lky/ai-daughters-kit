@@ -134,7 +134,7 @@ if (TESTS) {
   for (const t of tests) {
     if (SKIP.test(t)) { skipped++; continue; }
     const isPy = t.endsWith('.py');
-    const r = spawnSync(isPy ? 'python' : process.execPath, isPy ? ['-I', path.join('scripts', t)] : [path.join('scripts', t)], { cwd: BRIDGE, env, encoding: 'utf8', timeout: TIMEOUT, windowsHide: true });
+    const r = spawnSync(isPy ? 'python' : process.execPath, isPy ? ['-I', '-X', 'utf8', path.join('scripts', t)] /* 2026-12-02：-I 会忽略 PYTHONIOENCODING，打印 ✅ 就崩，要 -X utf8 */ : [path.join('scripts', t)], { cwd: BRIDGE, env, encoding: 'utf8', timeout: TIMEOUT, windowsHide: true });
     if (r.status === 0) pass++; else { fail++; failed.push(`${t}${r.error?.code === 'ETIMEDOUT' ? '（超时）' : ''}`); }
   }
   const after = edgeCount();
