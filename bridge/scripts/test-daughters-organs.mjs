@@ -466,7 +466,7 @@ try {
   for (const fn of ['renderVitals', 'renderNerves', 'renderBonds', 'renderSleep', 'nerveGraph']) assert.match(views, new RegExp(String.raw`function ${fn}\(`), `有 ${fn}`);
 
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(views), '新器官的画法不拼 HTML，全用 textContent / createElement');
-  assert.ok(!/<script[^>]+src=|https?:\/\/(?!www\.w3\.org)/.test(html), '页面不引外部库、不连外网');
+  assert.ok(!/<script[^>]+src=|https?:\/\/(?!www\.w3\.org|houchao\.example\.com\/)/.test(html), '页面不引外部库、不连外网'); // 候潮按钮（nav.js，2026-12-01）是点了才去的链接，不算连外网
   assert.match(html, /@media \(max-width:600px\)/, '手机宽度有单独的样式');
   assert.match(html, /name=viewport|name="viewport"/);
 

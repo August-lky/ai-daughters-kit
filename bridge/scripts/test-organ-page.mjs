@@ -99,7 +99,7 @@ const scripts = [...organ.matchAll(/<script(?: [^>]*)?>\n?([\s\S]*?)<\/script>/g
 const own = scripts.find((s) => s.tag === '<script>').code;
 {
   assert.ok(!/<script[^>]+src=/i.test(organ) && !/<link[^>]+href=/i.test(organ), '不用外链脚本、样式表（令牌闸门带不了请求头）');
-  assert.ok(!/https?:\/\//.test(own) && !/https?:\/\/(?!www\.w3\.org)/.test(organ), '不引外网');
+  assert.ok(!/https?:\/\//.test(own) && !/https?:\/\/(?!www\.w3\.org|houchao\.example\.com\/)/.test(organ), '不引外网'); // 候潮按钮（nav.js，2026-12-01）是点了才去的链接，不算连外网
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(own), '器官页自己的脚本不拼 HTML');
   assert.ok(!/consoleToken|x-console-token|token=/.test(own), '器官页自己的脚本不碰令牌（用共用的 api()）');
   const shared = new Set([...js.matchAll(/^(?:const|let|var|function|async function|class) ([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]));

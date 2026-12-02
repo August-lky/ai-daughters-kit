@@ -2935,7 +2935,7 @@ async function main() {
     }
     // 图一到就开始下（醒着才下；睡着时等醒了再说）。人多的慢群（slowGroups）只预取叫她的那条，别的等真要看再下
     if (!asleep() && ex.imgs?.length && (wantsHer || !cfg.slowGroups?.[gid])) prefetchImages(ex.imgs.slice(wantsHer ? -VIEW_BATCH : 0, wantsHer ? undefined : 3).map((im) => ({ ...im, mid: im.mid ?? event.message_id ?? null }))); // 2026-11-10 叫她的那条多下几张（留的是最后 VIEW_BATCH 张，见 planImages）
-    // 别人名字里带「老大」这类叫法的注一句（2026-10-25 小鲸鱼把「群友218」当成了老大）
+    // 别人名字里带「老大」这类叫法的注一句（2026-10-25 小鲸鱼把「群友220」当成了老大）
     const rawWho = event.sender?.card || event.sender?.nickname || from;
     const who = from === fishId ? '小鲸鱼' : from === ownerId ? OWN() : ((/老大|主人/.test(rawWho) || String(rawWho).includes(OWN())) ? `${rawWho}（不是${OWN()}）` : rawWho);
     if (from && rawWho && from !== fishId && from !== ownerId) { heartNameIds.set(String(rawWho), String(from)); if (heartNameIds.size > 500) heartNameIds.delete(heartNameIds.keys().next().value); } // 2026-11-01 心里的感觉按名字认人

@@ -649,7 +649,7 @@ for (const [who, make] of Object.entries(CHIBI)) {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'home3d.html'), 'utf8');
   const all = files.map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n') + html;
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(all), '不拼 HTML');
-  assert.ok(!/https?:\/\/(?!127\.0\.0\.1|www\.w3\.org)/.test(all), '不引外网');
+  assert.ok(!/https?:\/\/(?!127\.0\.0\.1|www\.w3\.org|houchao\.example\.com\/)/.test(all), '不引外网'); // 候潮按钮（nav.js，2026-12-01）是点了才去的链接，不算连外网
   assert.ok(/visibilitychange/.test(all) && /cancelAnimationFrame/.test(all), '切到后台停画');
   assert.match(all, /setPixelRatio\(Math\.min\(2,/, '分辨率倍率最高 2');
   assert.match(html, /\/vendor\/three\/three\.module\.min\.js/, 'Three.js 只用 public/vendor/three/ 那一份');

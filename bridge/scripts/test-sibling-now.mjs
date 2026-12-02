@@ -90,7 +90,7 @@ try {
   assert.equal(placeOfLog('群群B', 'fish').where, '在群B里');
   assert.equal(placeOfLog('群10034', 'sister').where, '在一个群里');
   assert.equal(placeOfLog('私聊10208', 'fish').quote, false);
-  assert.equal(placeOfLog('抖音群友460', 'fish').quote, false);
+  assert.equal(placeOfLog('抖音群友462', 'fish').quote, false);
   ok('位置旧了不说；各处的叫法，别人的私聊不带原话、不带号码');
 
   // 2026-11-11 傍晚模拟测试：程序顺手记的事（auto）给了时长、还没到点的也写，跟 3D 对得上；没给时长的（走过去找她）不写

@@ -27,7 +27,7 @@ const add = (summary, file, vec, time = '2026-11-20 21:00') => {
 };
 const lamp = add('我和姐姐说好今晚我守前半夜的灯', '2026-11-20-老大.md', V.守灯);
 const chess = add('跟姐姐下棋又输了，碗我洗', '2026-11-21-群小房子.md', V.下棋, '2026-11-21 15:00');
-const friend = add('群友459私下跟我说了她要搬家', '2026-11-22-抖音群友459.md', V.秘密, '2026-11-22 10:00');
+const friend = add('群友461私下跟我说了她要搬家', '2026-11-22-抖音群友461.md', V.秘密, '2026-11-22 10:00');
 add('跟这一轮没关系的事', '2026-11-22-群小房子.md', V.远);
 store.saveVectors();
 const embed = async (texts) => texts.map((q) => norm(q.includes('灯') ? V.守灯 : q.includes('棋') ? V.下棋 : V.远));
@@ -38,7 +38,7 @@ await t('挑最近的；不够近的不带；老大私聊里朋友私下说的�
   const out = await r.take({ query: '今晚谁守灯', viewer: { ownerPrivate: true, session: '老大' }, seenKey: 's1' });
   assert.match(out, /^【想起经历过的】/);
   assert.match(out, /11-20 我和姐姐说好今晚我守前半夜的灯/);
-  assert.match(out, /群友459私下跟我说了她要搬家（抖音朋友私下说的）/, '老大私聊里带，标出来');
+  assert.match(out, /群友461私下跟我说了她要搬家（抖音朋友私下说的）/, '老大私聊里带，标出来');
   assert.doesNotMatch(out, /下棋|没关系/);
   assert.doesNotMatch(out, /守前半夜的灯（私聊里的）/, '老大私聊里自己的私聊不用标');
 });
@@ -47,7 +47,7 @@ await t('群里：朋友私下说的不带（唯一的例外）；私聊的照�
   const r = createExperienceRecall(brain, { root, embed });
   const out = await r.take({ query: '今晚谁守灯', viewer: { ownerPrivate: false, session: '群小房子' }, seenKey: 'g' });
   assert.match(out, /守前半夜的灯（私聊里的）/);
-  assert.doesNotMatch(out, /群友459/);
+  assert.doesNotMatch(out, /群友461/);
 });
 
 await t('同一个会话带过的不再带；换了会话重新能带', async () => {

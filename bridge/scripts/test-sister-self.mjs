@@ -218,7 +218,7 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
   const base = read('sister/persona-base.md');
   for (const w of ['【你最喜欢妹妹】', '【你傲娇】', '【你的小毛病】', '你想要的：听见妹妹说的第一句话', '【拌嘴】']) assert.ok(base.includes(w), `底子原样留着：${w}`);
   const notes = ['我身边的人', '我的日子', '怎么做到', '说话'].map((n) => read(`sister/home/脑子/笔记/${n}.md`)).join('\n');
-  for (const w of ['qq_explore', 'music_score', 'bili_search', 'novel_open', 'qq_keep_moment', 'qq_impression', '十一档', '交接.md', '陪看间隔', 'qq_mom_mailbox', '设定图全图.jpg', '群友218', '三分钟热度', '可以发条说说']) assert.ok(notes.includes(w), `笔记里有：${w}`);
+  for (const w of ['qq_explore', 'music_score', 'bili_search', 'novel_open', 'qq_keep_moment', 'qq_impression', '十一档', '交接.md', '陪看间隔', 'qq_mom_mailbox', '设定图全图.jpg', '群友220', '三分钟热度', '可以发条说说']) assert.ok(notes.includes(w), `笔记里有：${w}`);
   assert.match(p, /脑子\/笔记\/[^\n]*《我身边的人》《我的日子》《怎么做到》《说话》/, '常驻只留一句「在哪翻」');
   const sis = read('sister/sister.mjs');
   assert.match(sis, /keepBase/, '底子要不要常驻是个开关（默认影子）');

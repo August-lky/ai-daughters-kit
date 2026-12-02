@@ -119,14 +119,14 @@ ok('触碰叫醒：没定过时妹妹听到老爹');
   ok('两张卡：只写他是父亲，没有女友 / 吃醋，也没补一套女儿守则；叫法她自己定，底线没动');
 }
 
-// ⑧ 工具集每人一份：「老大」换成她的叫法，群友218、关于老大不换；我有什么的短名跟着叫法
+// ⑧ 工具集每人一份：「老大」换成她的叫法，群友220、关于老大不换；我有什么的短名跟着叫法
 {
   const { personalToolset, writeToolsetFor } = await import('../src/toolset-copy.js');
   const { doingFacts } = await import('../src/what-i-have.js');
-  const src = '## 一、说话\n- **老大的电脑**（🐳📖）：pc_activity 看老大在干嘛\n- **平时说话**（🐳📖）：找老大。群友218不是他；本子「关于老大」照旧。\n';
+  const src = '## 一、说话\n- **老大的电脑**（🐳📖）：pc_activity 看老大在干嘛\n- **平时说话**（🐳📖）：找老大。群友220不是他；本子「关于老大」照旧。\n';
   const mine = personalToolset(src, '爸爸');
   assert.match(mine, /\*\*爸爸的电脑\*\*.*看爸爸在干嘛/);
-  assert.ok(mine.includes('群友218') && mine.includes('「关于老大」'));
+  assert.ok(mine.includes('群友220') && mine.includes('「关于老大」'));
   assert.equal(personalToolset(src, '老大'), src);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-call-ts-'));

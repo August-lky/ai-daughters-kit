@@ -15,8 +15,8 @@ for (const f of [directionFact({ total: 3 }), directionFact({ total: 5, toHer: 2
 console.log('✅ 这批有多少找她：都在找她就不说；只说可能；不写禁止');
 
 assert.ok(namesIn('小鲸鱼你看', ['小鲸鱼']));
-assert.ok(namesIn('@群友383 你怎么', ['群友383', '小鲸鱼']));
-assert.ok(!namesIn('今天真冷', ['小鲸鱼', '群友383']));
+assert.ok(namesIn('@群友385 你怎么', ['群友385', '小鲸鱼']));
+assert.ok(!namesIn('今天真冷', ['小鲸鱼', '群友385']));
 assert.ok(!namesIn('鱼', ['鱼', '']), '太短的名字不算');
 assert.ok(!namesIn(undefined, ['小鲸鱼']));
 console.log('✅ 名字：认得 @ 和直接叫，太短的不算');
@@ -36,14 +36,14 @@ console.log('全部通过：3 组');
   const s = fact({ total: 4, toHer: 0, toOthers: 2 });
   if (!/2 条明着 @ 或引用别人/.test(s)) throw new Error(s);
   if (fact({ total: 4, toHer: 0 }).includes('明着')) throw new Error('没人被点名就不写');
-  if (!pe('[引用 群友218：x]@群友218 好') || !pe('@123 嗯') || pe('今天吃什么')) throw new Error('pointsElsewhere');
+  if (!pe('[引用 群友220：x]@群友220 好') || !pe('@123 嗯') || pe('今天吃什么')) throw new Error('pointsElsewhere');
   console.log('✅ 明着 @ 或引用别人的条数');
 }
 
 // 2026-11-11：每句标方向 + 撞名（回测：三人局抢答、claude / 大肥鱼 / 这条鱼）
 {
   const { lineDirection: dir } = await import('../src/addressee.js');
-  const FISH = { self: ['小鲸鱼', '鲸鱼', '妹妹', '群友383'], sib: ['姐姐', '克劳德', '小克'], owner: ['老爹', '老大', '爸爸'] };
+  const FISH = { self: ['小鲸鱼', '鲸鱼', '妹妹', '群友385'], sib: ['姐姐', '克劳德', '小克'], owner: ['老爹', '老大', '爸爸'] };
   const SIS = { self: ['姐姐', '克劳德', '小克', 'claude'], sib: ['小鲸鱼', '妹妹', '鲸鱼'], owner: ['老爹', '老大', '爸爸'] };
   const f = (o) => dir({ names: FISH, side: 'fish', ...o });
   const s = (o) => dir({ names: SIS, side: 'sister', ...o });
@@ -52,7 +52,7 @@ console.log('全部通过：3 组');
   assert.equal(f({ text: '小鲸鱼，吃了没', speaker: '老爹' }).to, 'you', '句首称呼');
   assert.equal(f({ text: '妹妹', speaker: '老爹' }).to, 'you', '整句就是名字');
   assert.equal(f({ text: '你看这个', speaker: '如故', toSelf: true }).label, '在叫你', '@ 她 / 引用她');
-  assert.equal(f({ text: '那小鲸鱼你觉得呢', speaker: '群友437' }).to, 'you', '句中名字后面跟「你」');
+  assert.equal(f({ text: '那小鲸鱼你觉得呢', speaker: '群友439' }).to, 'you', '句中名字后面跟「你」');
   // 跟别人说
   assert.equal(f({ text: '@姐姐 小克还看不到吗', speaker: '老爹', atOthers: ['姐姐'], house: true }).label, '在跟姐姐说', '小房子：老爹 @ 姐姐问（回测：妹妹抢答）');
   const big = f({ text: '@姐姐 小克还看不到吗', speaker: '老爹', atOthers: ['姐姐'] });
@@ -64,18 +64,18 @@ console.log('全部通过：3 组');
   assert.equal(f({ text: '[引用 如故：x]确实', speaker: 'Z', quoteWho: '如故' }).label, '在跟如故说', '只引用不 @');
   assert.match(s({ text: '我们claude太惨了', speaker: 'A' }).label, /别处的 Claude/, '姐姐那边的说法');
   assert.match(f({ text: '这条鱼好像笨笨的', speaker: 'A' }).label, /别人家的鱼/, '妹妹那边的说法');
-  assert.equal(f({ text: '群友437你也来', speaker: 'Z', others: ['群友437', 'Z'] }).label, '在跟群友437说', '句首叫最近说过话的人');
+  assert.equal(f({ text: '群友439你也来', speaker: 'Z', others: ['群友439', 'Z'] }).label, '在跟群友439说', '句首叫最近说过话的人');
   assert.equal(f({ text: '我说 Z 呢', speaker: 'Z', others: ['Z'] }).to, '', '说话人自己的名字不算称呼');
-  assert.equal(f({ text: '@10147 你几点睡', speaker: '群友437', atOthers: ['姐姐'] }).label, '在跟姐姐说', '@ 显示成号码：调用方先换成叫法');
+  assert.equal(f({ text: '@10147 你几点睡', speaker: '群友439', atOthers: ['姐姐'] }).label, '在跟姐姐说', '@ 显示成号码：调用方先换成叫法');
   // 提到她
   assert.equal(f({ text: '小鲸鱼找妈妈这梗好老', speaker: '老大' }).to, 'mention', '句中提到不是在叫（回测：老大说「群里不是在说你」）');
   assert.match(f({ text: '刚才小鲸鱼说的那个', speaker: 'A' }).label, /不一定是在跟你说/);
   // 撞名（只在大群）
   const g1 = f({ text: '这条鱼好像笨笨的', speaker: '老大' });
   assert.equal(g1.to, 'generic'); assert.match(g1.label, /「这条鱼」/);
-  assert.equal(f({ text: '大肥鱼之歌你听过没', speaker: '群友609' }).to, 'generic', '歌名里的大肥鱼');
+  assert.equal(f({ text: '大肥鱼之歌你听过没', speaker: '群友611' }).to, 'generic', '歌名里的大肥鱼');
   assert.equal(s({ text: '我们claude太惨了', speaker: '神经症' }).to, 'generic', '泛指别处的 Claude');
-  assert.equal(s({ text: '克劳德，你几点守灯', speaker: '群友437' }).to, 'you', '句首叫她的名字照样算叫她');
+  assert.equal(s({ text: '克劳德，你几点守灯', speaker: '群友439' }).to, 'you', '句首叫她的名字照样算叫她');
   assert.equal(f({ text: '这条鱼好像笨笨的', speaker: '姐姐', house: true }).to, '', '小房子里不提撞名');
   assert.equal(f({ text: '今天钓鱼去', speaker: 'A' }).to, '', '钓鱼不算');
   // 小房子三人局：接别人的话

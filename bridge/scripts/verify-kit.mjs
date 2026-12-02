@@ -23,7 +23,8 @@ const TESTS = args.includes('--tests');
 const TIMEOUT = Number(get('--timeout', 120)) * 1000;
 const JSON_OUT = args.includes('--json');
 // 会关进程、刷新页面、开浏览器、改活配置、连活服务的测试：拉取测试不跑
-const SKIP_DEFAULT = /^test-(console|dsh-auth|dsh-session-retire|dsh-v2-wait|douyin-watchdog|douyin-chatwatch|forward|mcp-safe|onebot-connection|snowluma-upstream-health|voice-gui|voice-system)/;
+// 2026-12-02 加了会开无头浏览器的四个（draw、douyin-layer、video-tools、video-watch）：开箱测试时 video-tools 缺 DSH 插件中途退出，留下一个没关的无头 Edge
+const SKIP_DEFAULT = /^test-(console|dsh-auth|dsh-session-retire|dsh-v2-wait|douyin-watchdog|douyin-chatwatch|douyin-layer|draw|forward|mcp-safe|onebot-connection|snowluma-upstream-health|video-tools|video-watch|voice-gui|voice-system)/;
 const SKIP = get('--skip') ? new RegExp(get('--skip')) : SKIP_DEFAULT;
 
 const results = [];
@@ -109,6 +110,9 @@ if (INSTALL) {
   const r = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', [lock ? 'ci' : 'install', '--no-audit', '--no-fund'], { cwd: BRIDGE, encoding: 'utf8', shell: process.platform === 'win32', timeout: 600000 });
   add(r.status === 0 ? 'ok' : 'fail', `npm ${lock ? 'ci' : 'install'}`, r.status === 0 ? '' : (r.stderr || r.stdout || '').trim().split('\n').slice(-3).join(' | '));
   if (!fs.existsSync(path.join(BRIDGE, 'config.json')) && fs.existsSync(path.join(BRIDGE, 'config.ours.example.json'))) fs.copyFileSync(path.join(BRIDGE, 'config.ours.example.json'), path.join(BRIDGE, 'config.json'));
+  // 2026-12-02 姐姐的配置也一样（照 README 的安装步骤，用户自己装时也是复制一份再改）
+  const SIS = path.join(BRIDGE, 'sister');
+  if (!fs.existsSync(path.join(SIS, 'config.json')) && fs.existsSync(path.join(SIS, 'config.ours.example.json'))) fs.copyFileSync(path.join(SIS, 'config.ours.example.json'), path.join(SIS, 'config.json'));
 }
 
 function edgeCount() {

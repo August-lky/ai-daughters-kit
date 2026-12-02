@@ -188,7 +188,7 @@ try {
   // 页面源码
   const page = fs.readFileSync(path.join(ROOT, 'public', 'library.html'), 'utf8');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(page), '不拼 HTML');
-  assert.ok(!/<script[^>]+src=|<link[^>]+href=["']https?:|https?:\/\/(?!www\.w3\.org)/.test(page), '不引外部库、不连外网');
+  assert.ok(!/<script[^>]+src=|<link[^>]+href=["']https?:|https?:\/\/(?!www\.w3\.org|houchao\.example\.com\/)/.test(page), '不引外部库、不连外网'); // 候潮按钮（nav.js，2026-12-01）是点了才去的链接，不算连外网
   assert.match(page, /x-console-token/);
   assert.ok(!/x-library-token|server\.token/.test(page.replace(/<!--[\s\S]*?-->/, '')), '页面里不出现图书馆服务的令牌');
   assert.match(page, /@media \(max-width:\d+px\)/, '手机宽度样式');

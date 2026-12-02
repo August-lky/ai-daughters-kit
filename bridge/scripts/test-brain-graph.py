@@ -795,7 +795,7 @@ try:
     # 这张表 scripts/test-memory-links.mjs 里有一份一样的：两边的算法要一致
     for f_, lv_ in [("家/小鲸鱼/聊天记录/2026-11-05-老大.md", "private"), ("家/小鲸鱼/聊天记录/2026-11-05-姐姐.md", "private"), ("sister/聊天记录/2026-11-05.md", "private"),
                     ("家/小鲸鱼/聊天记录/2026-11-05-私聊某某.md", "private"), ("家/小鲸鱼/聊天记录/2026-11-05-群小房子.md", "group"), ("家/小鲸鱼/聊天记录/2026-11-05-抖音老大.md", "private"),
-                    ("家/小鲸鱼/聊天记录/2026-11-05-抖音群友459.md", "friend"), ("state/explore-impressions.jsonl", "self"), ("douyin/video-impressions.jsonl", "self"), ("不认识的东西", "private")]:
+                    ("家/小鲸鱼/聊天记录/2026-11-05-抖音群友461.md", "friend"), ("state/explore-impressions.jsonl", "self"), ("douyin/video-impressions.jsonl", "self"), ("不认识的东西", "private")]:
         assert G.scope_of_file(f_) == lv_, f_
     w("x/归档/轮回/2026-11-01-1442-群A.md", "# 轮回\n<!-- key: douyin:friend:某某 -->\n")
     assert G.scope_of_file("x/归档/轮回/2026-11-01-1442-群A.md", TMP) == "friend", "轮回看文件头的 key"

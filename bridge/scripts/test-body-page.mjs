@@ -300,7 +300,7 @@ function ORGAN_KEYS_OK(all, k) { return new RegExp(`^  ${k}: \{title:`, 'm').tes
   const script = body.slice(body.indexOf('<script>'));
 
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(script), '人体页不拼 HTML，全用 textContent / createElement');
-  assert.ok(!/<script[^>]+src=|<link[^>]+href=["']https?:|https?:\/\/(?!www\.w3\.org)/.test(body), '不引外部库、不连外网');
+  assert.ok(!/<script[^>]+src=|<link[^>]+href=["']https?:|https?:\/\/(?!www\.w3\.org|houchao\.example\.com\/)/.test(body), '不引外部库、不连外网'); // 候潮按钮（nav.js，2026-12-01）是点了才去的链接，不算连外网
   assert.match(body, /name="viewport"/); assert.match(body, /@media \(max-width:640px\)/, '手机宽度单独的样式（上下排）');
   assert.match(body, /:root\[data-theme="dark"\]/, '深色主题变量'); assert.match(body, /prefers-reduced-motion/, '减少动效时不闪不跳');
   assert.match(body, /<a href="\/body\.html" aria-current="page">人体<\/a><a href="\/daughters\.html"[^>]*>全部区块<\/a><a href="\/brain\.html"[^>]*>大脑<\/a>/, '顶部导航：人体｜全部区块｜大脑');

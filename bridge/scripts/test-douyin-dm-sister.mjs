@@ -16,7 +16,7 @@ const wakeLine = src.split('\n').find((l) => l.includes("reason === 'douyinDm' &
 assert.ok(wakeLine, '唤醒原因那句不在了');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-sister-'));
-const policy = { allowlist: [{ id: 'conv:owner', name: '便携式', role: 'owner' }, { id: 'conv:friend', name: '群友459', role: 'friend' }, { id: 'conv:sister', name: '克劳德', role: 'sister', mutual: true }] };
+const policy = { allowlist: [{ id: 'conv:owner', name: '便携式', role: 'owner' }, { id: 'conv:friend', name: '群友461', role: 'friend' }, { id: 'conv:sister', name: '克劳德', role: 'sister', mutual: true }] };
 const inbox = [];
 const wakes = [], chatLog = [];
 const env = {
@@ -66,7 +66,7 @@ assert.equal(env.douyinMonitor.sisterDms.length, 0);
 ok('跟姐姐的私聊带上【抖音私信·姐姐】，不带朋友隐私；送到就清掉');
 
 wakes.length = 0;
-inbox.push({ at: t + 1, recipientId: 'conv:friend', name: '群友459', direction: 'incoming', messageId: 'm2', text: '嗨' });
+inbox.push({ at: t + 1, recipientId: 'conv:friend', name: '群友461', direction: 'incoming', messageId: 'm2', text: '嗨' });
 inbox.push({ at: t + 2, recipientId: 'conv:owner', name: '便携式', direction: 'incoming', messageId: 'm3', text: '在吗' });
 B.checkDouyinDmsV2();
 assert.deepEqual(wakes, ['private:1|douyinDm']);

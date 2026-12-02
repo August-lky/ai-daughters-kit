@@ -4,7 +4,7 @@ import { BrowserController, frontIfStalled } from './core.mjs?v=9';
 import { messageFingerprint, messageWatermark, compareMessageWatermark } from './chat-message.mjs';
 import { MessageIdentityTracker } from './message-tracker.mjs';
 // 本机补丁（2026-10-24，avatar）：头像只比文件名本体（去路径、去扩展名）。会话列表和标题栏给的头像链接
-// 前缀、格式可能不同（jpeg/webp），原来一不同就判成「不是同一个人」并暂停联系人——群友459那个会话就这样被卡过两次。
+// 前缀、格式可能不同（jpeg/webp），原来一不同就判成「不是同一个人」并暂停联系人——群友461那个会话就这样被卡过两次。
 const avatarKey = (value) => String(value || '').split('/').pop().replace(/\.[a-z0-9]+$/i, '');
 const sameAvatar = (a, b) => avatarKey(a) === avatarKey(b);
 // 本机补丁（2026-10-24，settle）：私信弹窗盖在刷视频的同一个页面上，切到下一条视频时弹窗会重渲染，
@@ -100,7 +100,7 @@ export function readContactDom() {
   }));
 }
 
-// ⚠ 本机补丁（2026-11-06，contactscroll，备份 chat-browser.mjs.bak-contactscroll-1106）：群友459从联系人列表「掉」，报「指定联系人已变化」后停住。
+// ⚠ 本机补丁（2026-11-06，contactscroll，备份 chat-browser.mjs.bak-contactscroll-1106）：群友461从联系人列表「掉」，报「指定联系人已变化」后停住。
 // select 要找的人这一屏没有时，先从头往下滚着找（等列表刷出来、懒加载、只渲染一屏三种都顾到），再算找不到。最多滚 CONTACT_SCROLL_STEPS 步；
 // 点完或没找到都滚回原位。只动会话列表那一栏的 scrollTop，不点任何东西；不要找人的 listContacts 一下都不滚。
 // 只在假页面测过（scripts/test-contact-scroll.mjs），真列表没测。插件一更新要重打。
@@ -396,7 +396,7 @@ export class ChatBrowser {
     this.controller = controller ?? new BrowserController({ source });
     // 本机补丁（2026-10-26，front）：私信和自主观看共用一个 Edge 窗口的两个标签页，不在前台的那页不出新画面
     // （requestAnimationFrame 停了，visibilityState 却还报 visible），打开会话的 waitForFunction 等到超时、发送按钮也点不下去
-    // （10-26 早上她边刷边回，连着卡了十分钟，群友459被暂停）。每次私信操作先把自己这页提到前面，挂一个全局标记占着前台；
+    // （10-26 早上她边刷边回，连着卡了十分钟，群友461被暂停）。每次私信操作先把自己这页提到前面，挂一个全局标记占着前台；
     // 观看那边截图前看到标记就先等它放手（见 core.mjs 的 front 补丁）。
     const withPage = this.controller.withPage.bind(this.controller);
     this.controller.withPage = (callback, options) => withPage(async page => {

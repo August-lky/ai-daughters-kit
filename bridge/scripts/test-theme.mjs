@@ -43,7 +43,7 @@ for (const h of hrefs) {
 for (const want of ['控制台', '人体', '全部区块', '看病', '大脑', '3D 大脑', '灵魂', '家', '衣柜', '3D 家', '图书馆', '棋', '候潮']) assert.ok(nav.includes(`label: '${want}'`), `入口里有「${want}」`);
 assert.ok(readLf(path.join(PUB, 'home.html')).includes('id="wardrobeCard"'), '衣柜的锚点还在');
 assert.ok(readLf(path.join(PUB, 'daughters.html')).includes("clinic: {"), '看病那一块还在（?view=clinic）');
-assert.match(nav, /label: '候潮', href: 'https:\/\/120\.27\.221\.108\/', external: true, match: \(\) => false/, '候潮入口指向服务器、永远不算当前页');
+assert.match(nav, /label: '候潮', href: 'https:\/\/houchao\.example\.com\/', external: true, match: \(\) => false/, '候潮入口指向服务器、永远不算当前页');
 assert.match(nav, /p\.external \? \{ target: '_blank', rel: 'noopener'/, '站外入口新标签页打开、带 noopener');
 assert.match(nav, /PAGES\.filter\(\(p\) => !p\.external\)/, '站外入口不进 SITE_PATHS（不然 / 会被当成本站重复链接收起来）');
 ok('共用顶栏：14 个入口齐（含候潮）、页面都在、不拼 HTML、不碰令牌');
