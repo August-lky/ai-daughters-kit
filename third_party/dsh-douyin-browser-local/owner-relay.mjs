@@ -1,12 +1,12 @@
 // 本机补丁（2026-11-12，ownerrelay）：老大「转回私聊会话再说」。
 // douyin_chat_send 发给老爹（chat-policy 里 role=owner 的那位），又不是从老爹私聊那个会话发的（群里被定时叫醒时顺手问早之类），
-// 先不发：原话记到 E:\qq-bridge\state\douyin-owner-relay.jsonl，桥接（src/douyin-owner-relay.js）攒一段带到老爹私聊那个会话、叫醒她，
+// 先不发：原话记到 D:\qq-bridge\state\douyin-owner-relay.jsonl，桥接（src/douyin-owner-relay.js）攒一段带到老爹私聊那个会话、叫醒她，
 // 那边看得到刚才聊到哪，发不发、怎么改由那边定。认不出是哪个会话、配置读不到、开关关了（config douyinOwnerRelay.enabled=false）就照旧直接发。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const QQ_ROOT = 'E:/qq-bridge';
+export const QQ_ROOT = 'D:/qq-bridge';
 const PLUGIN_STATE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'state');
 
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; } };

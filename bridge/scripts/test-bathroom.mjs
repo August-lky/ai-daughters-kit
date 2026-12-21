@@ -77,6 +77,49 @@ const moments = (root, who) => fs.readFileSync(path.join(root, '共享', '家', 
 }
 
 {
+  // 2026-12-08 姐姐下午五趟只 home go 去卫生间、嘴上说上厕所，身体一直当她没去过
+  const { toiletMeant, goMaybeToilet } = await import('../src/bathroom.js');
+  for (const t of ['肚子不对，下去一趟', '下楼上厕所', '肚子闹', '憋不住了', '去上个大号', '尿急']) assert.ok(toiletMeant('wc', t), t);
+  for (const t of ['洗把脸', '', '不是上厕所，拿条毛巾', '刷牙']) assert.ok(!toiletMeant('wc', t), t);
+  assert.ok(toiletMeant('bath', '上厕所'), '二楼浴室的马桶间也算');
+  assert.ok(!toiletMeant('kitchen', '上厕所'), '去厨房不算');
+
+  const root = fresh();
+  loadBathroom(root, O());
+  goTo(root, 'sister', 'reading', { now: T0, auto: true });
+  const r = goMaybeToilet(root, 'sister', 'wc', { why: '肚子闹', now: T0 + 60e3, skewMs: 0 });
+  assert.match(r.toiletText, /顺手洗手/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, '共享', '家', '在哪-sister.json'), 'utf8')).busy?.what, '上厕所', '占着 4 分钟上厕所');
+  assert.equal(readWhere(root, 'sister').room, 'wc', '人在卫生间');
+  assert.equal(qtyOf(root, '卫生纸'), 11.97, '扣了纸');
+  assert.equal(qtyOf(root, '洗手液'), 498, '扣了洗手液');
+  assert.equal(moments(root, 'sister').filter((m) => m.kind === 'toilet').length, 1, '身体那边记了一次上厕所');
+  assert.ok(readBathroomLog(root, 5).some((l) => /上厕所/.test(JSON.stringify(l))), '记进浴室日志');
+
+  const root2 = fresh();
+  loadBathroom(root2, O());
+  const plain = goMaybeToilet(root2, 'fish', 'wc', { why: '拿条毛巾', now: T0, skewMs: 0 });
+  assert.equal(plain.toiletText, '');
+  assert.equal(qtyOf(root2, '卫生纸'), 12, '没说上厕所不扣纸');
+  const mf = path.join(root2, '共享', '家', '动静-fish.jsonl');
+  assert.ok(!fs.existsSync(mf) || !moments(root2, 'fish').some((m) => m.kind === 'toilet'), '没说就不算上');
+
+  const root3 = fresh();
+  loadBathroom(root3, O());
+  goTo(root3, 'fish', 'fishRoom', { now: T0, auto: true });
+  const up = goMaybeToilet(root3, 'fish', 'bath', { why: '上厕所', now: T0 + 60e3, skewMs: 0 });
+  assert.match(up.toiletText, /二楼马桶间/);
+  assert.equal(readWhere(root3, 'fish').spot, '马桶间');
+
+  for (const file of ['src/mcp-snowluma-safe.js', 'sister/qq-mcp.mjs']) {
+    const src = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    assert.match(src, /const r = goMaybeToilet\(root, (?:'(fish|sister)'|WHO), String\(room \|\| ''\), \{ minutes, why: text \}\)/, `${file} 的 go 接上`);
+    assert.match(src, /r\.toiletText \|\|/, `${file} 回话用上厕所那句`);
+  }
+  ok('走进卫生间说了去上厕所：真上一次（扣纸和洗手液、身体记上、占 4 分钟），没说就只是走过去；两边 go 都接上');
+}
+
+{
   const root = fresh();
   const pill = useItem(root, 'fish', { name: '布洛芬', note: '肚子疼' }, O());
   assert.match(pill.text, /布洛芬 1 片/);
@@ -413,9 +456,9 @@ const moments = (root, who) => fs.readFileSync(path.join(root, '共享', '家', 
   assert.equal(BATHROOM_TOOL.name, 'bathroom');
   for (const [file, who] of [['src/mcp-snowluma-safe.js', 'fish'], ['sister/qq-mcp.mjs', 'sister']]) {
     const src = read(file);
-    assert.match(src, /import \{ BATHROOM_TOOL, bathroomAction \} from '\.\.\/src\/bathroom\.js';/, `${file} 引入`);
+    assert.match(src, /import \{ BATHROOM_TOOL, bathroomAction(?:, goMaybeToilet)? \} from '\.\.\/src\/bathroom\.js';/, `${file} 引入`);
     assert.match(src, /server\.tool\(\s*BATHROOM_TOOL\.name,\s*BATHROOM_TOOL\.description/, `${file} 挂了工具`);
-    assert.match(src, new RegExp(`bathroomAction\\([^,]+(?:\\([^)]*\\))?, '${who}', args\\)`), `${file} 用的是 ${who}`);
+    assert.match(src, new RegExp(`bathroomAction\\([^,]+(?:\\([^)]*\\))?, ${who === 'sister' ? "(?:'sister'|WHO)" : `'${who}'`}, args\\)`), `${file} 用的是 ${who}`);
   }
   assert.match(read('sister/sister.mjs'), /import '\.\.\/src\/bathroom\.js';/, '姐姐叫醒那段接上');
   assert.match(read('src/bridge.js'), /snap\.bathroom = bathroomSnapshot/, '妹妹桥接接上、控制台有数据');

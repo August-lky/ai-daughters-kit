@@ -335,7 +335,7 @@ const TING = { trigger: '听雨的声音', next: '一点点清晰', meaning: '�
   try { execFileSync('python', ['--version'], { stdio: 'pipe' }); py = 'python'; } catch { py = ''; }
 
   if (!py || !fs.existsSync(path.join(repo, 'dlolib', 'shelf.py'))) {
-    console.log(String.raw`⚠️ 跳过：没有 python 或没有核心仓库 E:\digital-life-library`);
+    console.log(String.raw`⚠️ 跳过：没有 python 或没有核心仓库 D:\digital-life-library`);
   } else {
     const home = path.join(tmp(), 'lib');
     const env = { ...process.env, PYTHONPATH: repo, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' };

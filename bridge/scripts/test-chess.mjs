@@ -200,13 +200,13 @@ const play = (root, seq, game) => { for (const [w, m] of seq) chessAction(root, 
   const fish = grab('src/mcp-snowluma-safe.js'), sis = grab('sister/qq-mcp.mjs');
   const common = (k) => k.filter((x) => !['key', 'token', 'where'].includes(x));
   assert.deepEqual(common(fish.keys), common(sis.keys), '共同参数一样');
-  assert.deepEqual(common(fish.keys), ['action', 'kind', 'white', 'black', 'move', 'game', 'image', 'limit']); // 11-05 加了 kind（中国象棋）
+  assert.deepEqual(common(fish.keys), ['action', 'kind', 'white', 'black', 'move', 'game', 'image', 'text', 'limit']); // 11-05 加了 kind（中国象棋）；12-16 text（观战插嘴）
   assert.ok(fish.keys.includes('key') && fish.keys.includes('token') && sis.keys.includes('where'));
   assert.match(fish.body, /chessAction\(ROOT, 'fish'/);
-  assert.match(sis.body, /chessAction\(root, 'sister'/);
+  assert.match(sis.body, /chessAction\(root, (?:'sister'|WHO)/);
   assert.match(fish.body, /\/api\/send\/image/, '妹妹发图走桥接的发图接口');
   assert.match(sis.body, /sendAction\(key, \[\{ type: 'image'/, '姐姐发图走 sendAction');
-  assert.deepEqual([...CHESS_ACTIONS], ['start', 'move', 'look', 'resign', 'draw', 'list', 'send']);
+  assert.deepEqual([...CHESS_ACTIONS], ['start', 'move', 'look', 'resign', 'draw', 'list', 'send', 'watch', 'say']); // 12-16 观战、在棋桌边说话
   // 轮到她就递一句：两边的主程序都接了，睡着不叫
   const bridge = fs.readFileSync(path.join(ROOT, 'src', 'bridge.js'), 'utf8');
   const sister = fs.readFileSync(path.join(ROOT, 'sister', 'sister.mjs'), 'utf8');

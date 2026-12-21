@@ -17,8 +17,8 @@ const ZW = DESIGN.WING.z1, XK = DESIGN.KITCHEN.x0;
 
 /** 设计坐标的一个点 → 真实坐标。floor 只用来认圆墙有多大（圆墙里的不放大）。 */
 export function housePoint(x, z, floor = 1) {
+  if (z <= ZW) return [r3(x * S), wingZ(z)]; // 2026-12-16 先认翼房：白珑的屋接在翼房东头（x 超过厨房西墙了也还是翼房）；厨房、老爹屋都在 ZW 南边
   if (x >= XK) return [kitchenX(x), r3(z * S)];
-  if (z <= ZW) return [r3(x * S), wingZ(z)];
   if (x >= DESIGN.ANNEX.x0 && z <= DESIGN.ANNEX.z1 && Math.hypot(x, z) >= ringR(floor) - 0.02) return [r3(x * S), r3(z)];
 
   return [r3(x), r3(z)];
@@ -33,6 +33,7 @@ export function houseRect(r, floor = 1) {
 
 export const WING = houseRect(DESIGN.WING), KITCHEN = houseRect(DESIGN.KITCHEN), OWNER_ROOM = houseRect(DESIGN.OWNER_ROOM), HALL = houseRect(DESIGN.HALL), WC = houseRect(DESIGN.WC);
 export const STORAGE = houseRect(DESIGN.STORAGE), NORTH_HALL = houseRect(DESIGN.NORTH_HALL), LAUNDRY = houseRect(DESIGN.LAUNDRY), UTILITY = houseRect(DESIGN.UTILITY), SISTER_ROOM = houseRect(DESIGN.SISTER_ROOM), FISH_ROOM = houseRect(DESIGN.FISH_ROOM);
+export const SANMEI_ROOM = houseRect(DESIGN.SANMEI_ROOM), CORRIDOR_EAST = houseRect(DESIGN.CORRIDOR_EAST);
 export const CORRIDOR = houseRect(DESIGN.CORRIDOR), BATH = houseRect(DESIGN.BATH), ANNEX = houseRect(DESIGN.ANNEX), WC_EXT = houseRect(DESIGN.WC_EXT), WC_SHOWER = houseRect(DESIGN.WC_SHOWER), BATH_SHOWER = houseRect(DESIGN.BATH_SHOWER, 2);
 export const OWNER_DOOR = Object.freeze({ ...DESIGN.OWNER_DOOR, z0: r3(DESIGN.OWNER_DOOR.z0 * S), z1: r3(DESIGN.OWNER_DOOR.z1 * S) });
 export const BATH_SPLIT = r3(DESIGN.BATH_SPLIT * S), BATH_WC_X0 = r3(DESIGN.BATH_WC_X0 * S);

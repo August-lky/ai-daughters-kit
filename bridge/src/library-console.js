@@ -28,7 +28,9 @@ export const GIFT_DIR_NAME = '老大送的书';
 const GET_ROUTES = new Set(['/api/library/books', '/api/library/list', '/api/library/entry', '/api/library/stats', '/api/library/search', '/api/shelf/list']);
 const QUERY_KEYS = ['book', 'source', 'by', 'status', 'q', 'offset', 'limit', 'id', 'k', 'semantic'];
 const ACTION_KEYS = ['action', 'book', 'id', 'name', 'brief', 'aliases', 'origin', 'examples', 'era', 'refs', 'flags', 'meaning', 'type', 'fields', 'status', 'hidden'];
-const WHO_ALIAS = Object.freeze({ fish: 'fish', whale: 'fish', 小鲸鱼: 'fish', 鲸鱼: 'fish', sister: 'sister', 姐姐: 'sister', 克劳德姐姐: 'sister' });
+// 2026-12-16 白珑也教得到（sanmei / 白珑 / 三妹）；'both' 还是姐妹俩两个，true / 'all' 是三个人
+const WHO_ALIAS = Object.freeze({ fish: 'fish', whale: 'fish', 小鲸鱼: 'fish', 鲸鱼: 'fish', sister: 'sister', 姐姐: 'sister', 克劳德姐姐: 'sister', sanmei: 'sanmei', 白珑: 'sanmei', 三妹: 'sanmei' });
+const ALL_LEARNERS = Object.freeze(['fish', 'sister', 'sanmei']);
 const BOOK_EXT = /\.(txt|md|epub|html?|xhtml)$/i;
 
 export const isLibraryPath = (p) => ['/api/library/', '/api/shelf/', '/api/memewiki/'].some((x) => String(p || '').startsWith(x));
@@ -50,15 +52,17 @@ const WIKI_GET = Object.freeze({
   }
 });
 
-/** teach 字段 → ['fish','sister'] 的子集（'both' / true 都是两个人）。认不出的丢掉。 */
+/** teach 字段 → ['fish','sister','sanmei'] 的子集（'both' 是姐妹俩，true / 'all' 是三个人）。认不出的丢掉。 */
 export function teachTargets(v) {
-  if (v === true || v === 'both' || v === 'all') return ['fish', 'sister'];
+  if (v === 'both') return ['fish', 'sister'];
+  if (v === true || v === 'all') return [...ALL_LEARNERS];
 
   const list = Array.isArray(v) ? v : (typeof v === 'string' && v ? [v] : []);
   const out = [];
 
   for (const x of list) {
-    if (x === 'both' || x === 'all') return ['fish', 'sister'];
+    if (x === 'both') return ['fish', 'sister'];
+    if (x === 'all') return [...ALL_LEARNERS];
 
     const id = WHO_ALIAS[String(x)];
 
@@ -178,7 +182,7 @@ export function createLibraryConsole({ dataHome, port = 3212, teach = {}, ownDir
     const action = String(body.action ?? '');
     const ids = teachTargets(body.teach);
 
-    if (body.teach !== undefined && body.teach !== false && ids.length === 0 && !(Array.isArray(body.teach) && body.teach.length === 0)) return [400, { ok: false, error: 'teach 要写 fish / sister（或 both）' }];
+    if (body.teach !== undefined && body.teach !== false && ids.length === 0 && !(Array.isArray(body.teach) && body.teach.length === 0)) return [400, { ok: false, error: 'teach 要写 fish / sister / sanmei（或 both / all）' }];
     if (action === 'teach') {
       if (ids.length === 0) return [400, { ok: false, error: '要选教给谁（小鲸鱼 / 姐姐）' }];
 

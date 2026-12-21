@@ -33,17 +33,19 @@ nav a{color:var(--accent);text-decoration:none;margin-right:12px}
 nav a[aria-current]{color:var(--ink);font-weight:600}
 .muted{color:var(--muted)} .small{font-size:13px;color:var(--muted)}
 #banner{display:none;background:var(--warnBg);color:var(--warn);padding:8px 16px}
-main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;padding:16px;max-width:1200px;margin:0 auto}
+main{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:16px;padding:16px;max-width:1200px;margin:0 auto}
+main.three{--cols:3;max-width:1680px} /* 12-16 白珑一栏 */
 @media (max-width:760px){ main{grid-template-columns:1fr} }
 .col{display:flex;flex-direction:column;gap:14px;min-width:0}
 .who{display:flex;align-items:center;gap:8px;font-size:17px;font-weight:600;padding:2px 2px 0}
 .dot{width:10px;height:10px;border-radius:50%}
-.fish .dot{background:var(--fish)} .sister .dot{background:var(--sis)}
+.fish .dot{background:var(--fish)} .sister .dot{background:var(--sis)} .sanmei .dot{background:#9d8fc4}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-width:0}
 .card h2{font-size:14px;margin:0 0 6px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;align-items:baseline}
 .card h2 .small{font-weight:400}
 .fish .card.core{border-left:4px solid var(--fish);background:linear-gradient(90deg,var(--fishSoft),var(--card) 40%)}
 .sister .card.core{border-left:4px solid var(--sis);background:linear-gradient(90deg,var(--sisSoft),var(--card) 40%)}
+.sanmei .card.core{border-left:4px solid #9d8fc4;background:linear-gradient(90deg,rgba(157,143,196,.16),var(--card) 40%)}
 .text{white-space:pre-wrap;word-break:break-word;margin:0}
 .empty{color:var(--muted);font-style:italic}
 ul.plain{list-style:none;padding:0;margin:0}
@@ -207,6 +209,7 @@ header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; 
 <main>
   <div class="col fish" id="fish"></div>
   <div class="col sister" id="sister"></div>
+  <div class="col sanmei" id="sanmei" hidden></div>
 </main>
 <script>
 'use strict';
@@ -277,6 +280,7 @@ async function load() {
     $('#banner').style.display = 'none';
     render($('#fish'), '小鲸鱼', j.fish);
     render($('#sister'), '克劳德姐姐', j.sister);
+    if (j.sanmei) { $('#sanmei').hidden = false; document.querySelector('main').classList.add('three'); render($('#sanmei'), '白珑', j.sanmei); } // 12-16 白珑
     $('#stamp').textContent = `更新于 ${hm(j.now)}`;
   } catch (e) { const b = $('#banner'); b.style.display = 'block'; b.textContent = `读不到：${e.message}`; }
 }
@@ -300,7 +304,7 @@ setInterval(load, 60e3);
 // 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
 (function () {
   'use strict';
-  const SITE = '她们俩';
+  const SITE = '她们仨';
   // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
   let path = '', view = '', hash = '';
   const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
@@ -359,7 +363,7 @@ setInterval(load, 60e3);
       if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
     }
     for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
-    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    // 控制台左边栏的「她们仨」那一组（全站入口已经在顶栏了）
     for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
     for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
 

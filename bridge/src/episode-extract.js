@@ -23,14 +23,13 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { createEpisodeStore, detectCall, formatEpisode, moodSnapshot, normalizeEpisode } from './episodes.js';
-import { createBrains } from './brains.js';
+import { createBrains, FISH_SESSIONS_DIR } from './brains.js';
 import { rowsSwing } from './mood.js';
 import { snapshotFromPrompt } from './wake-snapshot-lines.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-export const DEFAULT_SESSIONS_DIR = process.env.EPISODE_SESSIONS_DIR
-  || path.join(os.homedir(), '.dsh', 'sessions', '--E-qq-bridge-state-agents--');
+export const DEFAULT_SESSIONS_DIR = process.env.EPISODE_SESSIONS_DIR || FISH_SESSIONS_DIR;
 const DOUYIN_STATE_DIR = process.env.EPISODE_DOUYIN_STATE_DIR
   || path.join(os.homedir(), '.dsh', 'profiles', 'tauri', 'node_modules', 'dsh-douyin-browser-local', 'state');
 const MOOD_STATE_FILE = process.env.EPISODE_MOOD_FILE || path.join(ROOT, '家', '小鲸鱼', '脑子', '最近', '心情.json'); // 2026-11-27 她自己记的心情（原来读心情插件）

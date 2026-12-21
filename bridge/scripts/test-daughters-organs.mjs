@@ -23,7 +23,7 @@ const ok = (name) => { passed += 1; console.log('✅', name); };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'daughters-organs-'));
 const TOKEN = 'test-token-0123456789abcdef';
 const T0 = Date.parse('2026-10-30T02:00:00Z'); // 假的“本机现在”
-const NUM = '10178'; // 假号码，用来查打码
+const NUM = '10200'; // 假号码，用来查打码
 const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof data === 'string' ? data : JSON.stringify(data)); };
 
 /** 一个返回值里所有的字符串（含键名），用来查有没有漏打码的号码。 */
@@ -221,7 +221,7 @@ const organs = createOrgans({ brains, stateDirOf, now: () => nowMs, memoryPort: 
   noRawNumber(r, '关系');
   const names = [...r.people.map((p) => p.name), ...r.groups.map((g) => g.name)];
   assert.ok(names.some((n) => n.includes('••••••0671')), '名字里的号码打码'); assert.ok(r.felt.bonds.includes('••••••0671'));
-  assert.equal(maskDeep({ 'k10178': ['a10178b', 7, null] })['k••••••0671'][0], 'a••••••0671b', 'maskDeep 连键名一起打码，不动数字');
+  assert.equal(maskDeep({ 'k10200': ['a10200b', 7, null] })['k••••••0671'][0], 'a••••••0671b', 'maskDeep 连键名一起打码，不动数字');
   ok('关系：亲近度前 8 个只给名字不给 id、群气氛、走神（私聊标出来）、熟练度和体感句，号码打码');
 }
 

@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { claudeCodeRoots, findClaudeExe } from '../src/claude-exe.js';
 import { createCowatch, whaleWatching } from './cowatch.mjs';
 import { createGlimpse } from './glimpse.mjs';
 import { createMaterial, createExplorer, recentTalkTopics, talkTopicsLine } from '../src/whale-explore.mjs';
@@ -89,7 +90,7 @@ import { createSoulCore } from '../src/soul-core.js';
 import { recentToolsLine } from '../src/new-tools.js';
 import { trailBlock, extractClaudeLife, writeLife, lastTurnsBlock } from '../src/past-life.js';
 import { createSenseNow } from '../src/sense-now.js'; // 2026-11-20 刚感觉到
-import { createBodyFelt, bodyMoodLevels, readPhysioNow, physioWake, sleepComfortOf } from '../src/body-felt.js';
+import { createBodyFelt, bodyMoodLevels, readPhysioNow, physioWake, sleepComfortOf, bedtimeBladderNote } from '../src/body-felt.js';
 import { noteHobby } from '../src/hobby-moments.js';
 import { wakeUrges, urgeLine, hormoneWakeOn, lurkChanceFromHormone } from '../src/hormone-wake.js'; // 2026-11-21 定时唤醒切成激素 // 2026-11-21 弹琴、读书、画画、刷视频记进动静 // 2026-11-21 身体接到她身上（跟小鲸鱼同一套）
 import { createNowFacts, renderNow, integratePrompt, parseOps, shouldIntegrateNow, placeScopeOf } from '../src/now-facts.js';
@@ -111,7 +112,11 @@ import '../src/bathroom.js'; // 2026-11-08 洗漱：引入时接上叫醒那段�
 import { appendUnsaid, readUnsaid, unsaidLine } from '../src/unsaid-log.js'; // 2026-11-22 写了没发出去的也进当下整理（跟妹妹同一套）
 import { readDmPending } from '../src/douyin/inbox-watch.js'; // 2026-11-11 抖音互动消息：引入时接上【家·灯塔】后面「抖音上有几条新的互动」（评论那套开着才会有）（2026-11-21 也接上「抖音私信」那句，老大私信时叫醒她）
 // 2026-11-08 老大（岔开、慢）：小房子里看妹妹在不在想，前后脚的话标出来（见 src/house-turns.js）
-import { createHouseTurn, readHouseTurn, shouldYield, crossNote, houseTurnFile, staleQuoteTarget } from '../src/house-turns.js';
+import { createHouseTurn, readHouseTurn, crossNote, houseTurnFile, staleQuoteTarget, readOtherHouseTurns, yieldToWhom } from '../src/house-turns.js';
+import { REPLY_TOOL, mergeReply } from './reply-tool.mjs'; // 2026-12-17 晚 回话工具
+import { readHouseWords, houseWakeFile, houseCalled, createHouseGlance, createHouseFollow, HOUSE_LEAD_WORDS, mentionSegments, familyRoster } from '../src/house-wake.js'; // 2026-12-17 小房子按唤醒词 / @ 叫她，老爹照叫，15 分钟保底；写「@名字」发出去是真的 @ // 12-16 三个人：看别人里有谁（yieldToWhom）
+import { freshRecall, sectionDelta } from '../src/section-delta.js'; // 2026-12-16 挪到 src/section-delta.js（白珑也用同一套），这里照旧 export
+export { freshRecall, sectionDelta };
 import { createSisterLive, createSisterActions, buildNow, readAcceptedTokens, persistJsonConfig } from './live-server.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -161,7 +166,9 @@ const OAUTH_FILE = path.join(HERE, '.oauth-token');
 const BRIDGE_STATE = path.join(HERE, '..', 'state');
 // 2026-11-08 小房子里谁在想（src/house-turns.js）：姐姐写 sister/state/house-turn-sister.json，读妹妹的 state/house-turn-fish.json
 const houseTurn = createHouseTurn({ file: houseTurnFile(path.join(HERE, '..'), 'sister') });
-const fishHouseTurn = () => readHouseTurn(houseTurnFile(path.join(HERE, '..'), 'fish'));
+// 2026-12-16 白珑入住：看的是「别人」（妹妹和白珑，各自的 house-turn-*.json）
+const otherHouseTurns = () => readOtherHouseTurns(path.join(HERE, '..'), 'sister');
+const HOUSE_NAME = { fish: '小鲸鱼', sanmei: '三妹' };
 const WATCH_FILE = path.join(process.env.USERPROFILE || 'C:/Users/admin', '.dsh', 'profiles', 'tauri', 'node_modules', 'dsh-douyin-browser-local', 'state', 'video-impressions.jsonl');
 
 export const DEFAULT_LIMITS = { convosPerDay: 3, roundsPerConvo: 6, ownerRepliesPerDay: 30, ownerProactivePerDay: 6, convoGapMin: 30, debounceSec: 40, maxWaitSec: 150 };
@@ -345,18 +352,6 @@ export function rotateIdleMsOf(cfg) {
   return (Number.isFinite(n) && n > 0 ? n : 3) * 60e3;
 }
 
-/**
- * 2026-11-05 七之七（跟妹妹的记忆插件同一个改法）：按话题想起的，同一个会话里 3 小时内给过的不再给（附过的还在会话里，她看得到）。
- * shown 是 { sid, at: Map(那一行 -> 上次给的时间) }，换了会话就清空。返回去掉重复行之后的 result（一行不剩就是 null）。
- */
-export function freshRecall(result, shown, sid, now = Date.now(), ttlMs = 3 * 3600e3) {
-  if (!result?.lines?.length || !shown) return result;
-  if (shown.sid !== sid || !(shown.at instanceof Map)) { shown.sid = sid; shown.at = new Map(); }
-  const lines = result.lines.filter((l) => { const t = shown.at.get(l); return t === undefined || now - t >= ttlMs; });
-  for (const l of lines) shown.at.set(l, now);
-  return lines.length ? { ...result, lines } : null;
-}
-
 /** 2026-11-05 七之七：会话装到这么多 token 就不等空闲，在两回合之间换（下一回合开头换）：config.rotateHardAtTokens，没写默认 9 万，写 0 = 不用。 */
 export function hardRotateTokensOf(cfg) {
   const raw = cfg?.rotateHardAtTokens;
@@ -429,17 +424,18 @@ export function mergeWakeCtx(a, b) {
  *   note   —— 拍她但她睡着了（只有老大私聊拍才叫醒，跟「只有老大私聊能叫醒」一致），记下醒来告诉她；
  *   record —— 别人互相拍，默认只记一行不叫醒。
  */
-export function pokeDecision(event, { selfId, fishId, ownerId, asleep = false, pokeOthers = false, allowGroup = () => true } = {}) {
+export function pokeDecision(event, { selfId, fishId, ownerId, sanmeiId = '', asleep = false, pokeOthers = false, allowGroup = () => true } = {}) {
   if (!event || event.sub_type !== 'poke' || (event.notice_type && event.notice_type !== 'notify')) return { action: 'ignore' };
   const sender = String(event.sender_id ?? event.user_id ?? '');
   const target = String(event.target_id ?? '');
   const self = String(selfId ?? '');
   if (!sender || sender === self) return { action: 'ignore' };
   const gid = event.group_id != null ? String(event.group_id) : '';
-  if (gid ? !allowGroup(gid) : (sender !== String(fishId) && sender !== String(ownerId))) return { action: 'ignore' };
+  const isSanmei = Boolean(sanmeiId) && sender === String(sanmeiId); // 2026-12-16 三妹私聊拍也认
+  if (gid ? !allowGroup(gid) : (sender !== String(fishId) && sender !== String(ownerId) && !isSanmei)) return { action: 'ignore' };
   // 私聊里事件不带被拍的人时，只可能是对方拍她
   const pokedMe = target === self || (!gid && !target);
-  const where = gid ? `group:${gid}` : (sender === String(fishId) ? 'fish' : 'owner');
+  const where = gid ? `group:${gid}` : (sender === String(fishId) ? 'fish' : isSanmei ? 'sanmei' : 'owner');
   const base = { where, pokedMe, sender, target };
   if (!pokedMe) return { ...base, action: !asleep && pokeOthers && gid ? 'wake' : 'record' };
   if (asleep) return !gid && sender === String(ownerId) ? { ...base, action: 'wake', wakeFromSleep: true } : { ...base, action: 'note' };
@@ -500,7 +496,7 @@ export function recentRambling(raw, maxChars = 700) {
 // 2026-11-03：发之前拦下模型写进正文的「想法」（规则在 src/leak-filter.js，姐妹俩共用）
 export { dropLeakedThought };
 
-export function routeReply(raw, defaultPeer = null, groups = {}, { lurk = false } = {}) {
+export function routeReply(raw, defaultPeer = null, groups = {}, { lurk = false, rotateTurn = false } = {}) {
   // 2026-11-09 M54：路过群（没人叫她）写了 [不回]，这一轮没带箭头的行都算心里想的，不发（心情、下次醒和带箭头的照旧）。
   // 只管路过：有人跟她说话时她常常回完几句再写 [不回]，那几句是真要发的。
   if (lurk && String(raw ?? '').split(/\n+/).some((l) => /^\[?不回\]?$/.test(l.trim()))) defaultPeer = null;
@@ -511,6 +507,9 @@ export function routeReply(raw, defaultPeer = null, groups = {}, { lurk = false 
   for (const l of String(raw ?? '').split(/\n+/)) {
     const t0 = l.trim();
     reportTail = reportTail || isReportHead(t0);
+    // 2026-12-17 老大：带着「要换新会话了」的那一轮，她改完交接常把给自己的小结当回话发出去（12-16 私聊「交接也写好了……」、12-17 小房子「交接写好了，换会话也接得上……」）。
+    // 只在这一轮：说到交接 / 换会话的那行起，后面都不发。
+    if (rotateTurn && /交接|换(?:个|新)?会话/.test(t0)) reportTail = true;
     const t = dropLeakedThought(t0);
     if (t !== t0) leaked.push(t0.slice(0, 120));
     if (!t) continue;
@@ -541,19 +540,84 @@ export function routeReply(raw, defaultPeer = null, groups = {}, { lurk = false 
       if (key && body && sends.filter((x) => x.peer === key).length < 3) sends.push({ peer: key, line: body });
       continue;
     }
-    const m = new RegExp(`^(?:→|->)\\s*(老大|${OWN_RE()}|小鲸鱼)\\s*[:：]\\s*(.*)$`).exec(t);
-    const peer = m ? (m[1] === '小鲸鱼' ? 'fish' : 'owner') : defaultPeer;
+    const m = new RegExp(`^(?:→|->)\\s*(老大|${OWN_RE()}|小鲸鱼|三妹)\\s*[:：]\\s*(.*)$`).exec(t); // 2026-12-15 加三妹
+    const peer = m ? (m[1] === '小鲸鱼' ? 'fish' : m[1] === '三妹' ? 'sanmei' : 'owner') : defaultPeer;
     const body = splitReply(m ? m[2] : t, 1)[0];
     if (peer && body && sends.filter((x) => x.peer === peer).length < 3) sends.push({ peer, line: body });
   }
   return { sends, nextWakeMin, pauseCowatchMin, cowatchEveryMin, sleepSpec, moodSpec, leaked };
 }
 
+/**
+ * 2026-12-17 老大「大姐也太容易漏了，得查根因」→「直接改」：
+ * 原来她这一轮最后写的那段字就是消息，Claude Code 做完事习惯在最后写小结（刚做了什么、为啥不接话），一不小心就发出去了（10-24 起她自己认了的 25 次）。
+ * 二姐靠发送工具说话、白珑的回答分栏，都没这毛病。现在大姐也分栏（claude -p --json-schema）：只有 replies / to_others 会发，note 是她给自己记的，不发。
+ * 2026-12-17 晚：--json-schema 是硬按格式生成，长会话里中文按字节拼错（她当天认了二十来个错字，全在分栏那一路）。老大选「换成回话工具」：
+ * 栏目不变，改成她最后调一次 MCP 工具 reply（sister/reply-tool.mjs），这里从事件流里捡参数（栏目说明在 reply-tool.mjs，只有那一份）。
+ */
+
+/**
+ * 2026-12-18 回话工具也一样出错字（唤→喚、喊→嗊、焯→焰、碗→磗、三妹→三妖）：12-17 晚到 12-18 中午，
+ * 她用 reply 工具交的 1 万多字里有七八个，同期她直接写的正文 1.9 万字一个没有——中文走工具参数（JSON）就会出这种按字节/编码拼错的字，
+ * 不光是 --json-schema。所以要说的话回到正文：写在 <回话> 和 </回话> 中间，块里按原来一行一条的写法；块外面是她给自己记的，不发。
+ * 漏话的根治还在：只有块里的会发。没写块（也没调旧的 reply）才退回老办法（整段最后那段字，漏话窄拦截照旧）。
+ */
+const REPLY_BLOCK_RE = /<回话>([\s\S]*?)(?:<\/回话>|$)/g;
+
+/** 这一轮正文里 <回话> 块的内容（几个块接起来）；一个块都没写返回 null。 */
+export function replyBlocks(texts) {
+  const parts = [];
+  let found = false;
+
+  for (const t of (Array.isArray(texts) ? texts : [texts]).map((x) => String(x ?? ''))) {
+    for (const m of t.matchAll(REPLY_BLOCK_RE)) { found = true; parts.push(m[1].trim()); }
+  }
+
+  return found ? parts.filter(Boolean).join('\n') : null;
+}
+
+/** 上一轮写了字却没写 <回话> 块（一句没发）：下一轮递一句事实，一小时以上的不提。 */
+export function noBlockNoteText(at, now = Date.now()) {
+  return at && now - Number(at) < 3600e3 ? '[上一轮你写的字没放进 <回话> 块，一句也没发出去]\n' : '';
+}
+
+/** 块外面那些（她给自己记的），日志里看一眼用。 */
+export function outsideBlocks(texts) {
+  return (Array.isArray(texts) ? texts : [texts]).map((x) => String(x ?? '').replace(REPLY_BLOCK_RE, ' ')).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** 分栏转回原来一行一条的写法，交给 routeReply（每人 3 条、→ 别处、心情行、漏话拦截都照旧）。note 不进来。 */
+export function structuredToRaw(so) {
+  const lines = [];
+  const split = (v) => String(v ?? '').split(/\n+/).map((x) => x.trim()).filter(Boolean);
+  const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
+
+  for (const r of Array.isArray(so?.replies) ? so.replies : []) lines.push(...split(r));
+  for (const o of Array.isArray(so?.to_others) ? so.to_others : []) {
+    const to = String(o?.to ?? '').trim().replace(/^(?:→|->)\s*/, '').replace(/[:：]\s*$/, '');
+    const text = split(o?.text).join(' ');
+
+    if (to && text) lines.push(`→${to}：${text}`);
+  }
+  if (lines.length === 0) lines.push('[不回]');
+  const mood = split(so?.mood).join(' ').replace(/^心情\s*[:：]\s*/, '');
+
+  if (mood) lines.push(`心情：${mood}`);
+  if (num(so?.next_wake_min) !== null) lines.push(`下次醒：${num(so.next_wake_min)}`);
+  const sleep = split(so?.sleep).join(' ').replace(/^去睡了\s*[:：]?\s*/, '');
+
+  if (sleep) lines.push(`去睡了：${sleep}`);
+  if (num(so?.cowatch_every_min) !== null) lines.push(`陪看间隔：${num(so.cowatch_every_min)}`);
+  if (num(so?.cowatch_pause_min) !== null) lines.push(`先不跟着看：${num(so.cowatch_pause_min)}`);
+
+  return lines.join('\n');
+}
+
 /** 2026-10-29 施工单 C：唤醒提示里的一句许可（想写心情就写，不写也行）。一个会话给一次就够——她的会话是接着续的。 */
 /** 群里叫醒时那几行印象（groupImpressions 拼的）：wake 里认出来，跟上次一字不差就拿掉。 */
 export const IMPRESSIONS_TAIL = '（印象是你自己记的，想改用 qq_impression。）';
 export const GROUP_IMPRESSIONS_RE = /\n【你对这些人的印象】\n(?:- [^\n]*\n)+（印象是你自己记的，想改用 qq_impression。）/;
-export const MOOD_LINE_HINT = '[想的话，回话最后可以单独写一行「心情：……，因为……」，会记进你的心情里，这一行不会发出去；不写也完全可以，qq_mood 照旧能用]\n';
+export const MOOD_LINE_HINT = '[想的话，mood 那一栏写「……，因为……」，会记进你的心情里，不会发出去；不写也完全可以，qq_mood 照旧能用]\n';
 
 /**
  * 2026-10-29 施工单 C：这一轮出错的工具记一笔（state/tool-errors.jsonl，一行一个 { at, name, why }），「看看我自己」(self_view) 读它。
@@ -698,25 +762,6 @@ export function selfChainLimits(cfg = {}) {
   const c = cfg.selfChain || {};
   const n = Number(c.maxRounds), m = Number(c.maxMin);
   return { maxRounds: Number.isFinite(n) && n >= 1 ? Math.min(5, Math.floor(n)) : SELF_CHAIN_DEFAULTS.maxRounds, maxMs: Number.isFinite(m) && m > 0 ? Math.min(30, m) * 60e3 : SELF_CHAIN_DEFAULTS.maxMs };
-}
-
-/**
- * 2026-11-05 会话瘦身：一段「变了才带」的东西，变了只给改了的几行（跟妹妹 freshDiffV2 同一个办法）。
- * prev = 上次给她的 { text, at }（换新会话清成 null）。整份：第一次、隔 refreshMs、改了超过六成；没变给 ''。
- * 返回 { text: 这一轮带的, next: 记下来的 }。
- */
-export function sectionDelta(prev, cur, { now = Date.now(), refreshMs = 12 * 3600e3, title = '' } = {}) {
-  if (!cur) return { text: '', next: prev || null };
-  if (!prev || typeof prev.text !== 'string' || now - (Number(prev.at) || 0) >= refreshMs) return { text: cur, next: { text: cur, at: now } };
-  if (prev.text === cur) return { text: '', next: prev };
-  const rows = (s) => String(s).split('\n').map((l) => l.trim()).filter(Boolean);
-  const a = rows(prev.text), b = rows(cur);
-  const had = new Set(a), has = new Set(b);
-  const added = b.filter((l) => !had.has(l)), removed = a.filter((l) => !has.has(l));
-  if (!added.length && !removed.length) return { text: '', next: { text: cur, at: prev.at } };
-  if ([...added, ...removed].join('').length > cur.length * 0.6) return { text: cur, next: { text: cur, at: now } };
-  const out = `${title}\n${[...added.map((l) => `${l.startsWith('·') ? '' : '· '}${l}`), ...removed.map((l) => `· 不再是这样了：${l.replace(/^·\s*/, '')}`)].join('\n')}\n\n`;
-  return { text: out, next: { text: cur, at: prev.at } };
 }
 
 /**
@@ -980,31 +1025,8 @@ export function splitReply(raw, max = 3) {
 }
 
 // ── 叫 Claude ───────────────────────────────────────────────────────────────
-/**
- * 2026-10-26：桌面版换成了商店（MSIX）安装，它新下的 Claude Code 写进自己的私有目录
- * （%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\claude-code）。姐姐经 explorer 在外面起，
- * 只看得到 %APPDATA% 里那份旧的，一直停在 2.1.293。两处都找，挑最新的，跟着桌面版走。
- */
-export function claudeCodeRoots() {
-  const roots = [path.join(process.env.APPDATA || '', 'Claude', 'claude-code')];
-  const pkgs = path.join(process.env.LOCALAPPDATA || '', 'Packages');
-  try {
-    for (const d of fs.readdirSync(pkgs)) if (/^Claude_/.test(d)) roots.push(path.join(pkgs, d, 'LocalCache', 'Roaming', 'Claude', 'claude-code'));
-  } catch { /* 不是商店版 */ }
-  return roots;
-}
-export function findClaudeExe(roots = claudeCodeRoots()) {
-  const found = [];
-  for (const root of [roots].flat()) {
-    try {
-      for (const v of fs.readdirSync(root)) for (const h of fs.readdirSync(path.join(root, v))) {
-        const p = path.join(root, v, h, 'claude.exe');
-        if (fs.existsSync(p)) found.push({ p, t: fs.statSync(p).mtimeMs });
-      }
-    } catch { /* 这处没装 */ }
-  }
-  return found.sort((a, b) => b.t - a.t)[0]?.p || null;
-}
+// 2026-10-26 商店版私有目录、2026-12-07 新机器的 Claude-Data 目录：找法挪到 src/claude-exe.js，三处共用。
+export { claudeCodeRoots, findClaudeExe };
 
 /**
  * 额度保险：每次调用 claude 都会带回订阅额度的情况（rate_limit_event）。只看得到周额度的百分比，5 小时的只给「允不允许」。
@@ -1042,6 +1064,7 @@ export function spawnClaude({ exe, sessionId, resume, model, effort, cwd, proxy,
     '--strict-mcp-config', '--mcp-config', ensureMcpConfig(), '--no-chrome', '--autocompact', String(autocompact), // 2026-11-25 老大：换会话线抬到 30 万（窗口 100 万），自动压缩要在换会话线之上
     // 人设每次现读（默认会在会话第一次请求时存下来、之后一直用旧的，改了人设、她改了「我自己.md」都不生效）
     '--system-prompt-file', systemFile, '--system-prompt-snapshot', 'off',
+    // 2026-12-17 早上这里加过 --json-schema（回话分栏），中文会按字节拼错，晚上改成回话工具 reply（sister/reply-tool.mjs），这里不再带
     ...(resume ? ['--resume', sessionId] : ['--session-id', sessionId])];
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY; // 走订阅，不走按量计费
@@ -1061,6 +1084,8 @@ export function runClaude({ child }, { prompt, images = [], sessionId, timeoutMs
   return new Promise((resolve, reject) => {
     let buf = '', err = '', limit = null, done = false;
     const toolsUsed = [];
+    let structured = null; // 2026-12-17 回话分栏（StructuredOutput 那一步，不算她用的工具）；12-18 起只认旧会话里还可能调的 reply
+    const texts = []; // 2026-12-18 这一轮写的每一段正文（<回话> 块可能不在最后那段里）
     // 2026-10-29 单次兜底：按每次请求的用量估算这一轮花了多少，超线就中止（同一次请求在流里会出现好几次，按 message.id 去重）。她看不到
     const usageById = new Map();
     let ctxTokens = 0;
@@ -1074,6 +1099,7 @@ export function runClaude({ child }, { prompt, images = [], sessionId, timeoutMs
     const timing = () => ({ startToInitMs: initAt ? initAt - startAt : null, initToFirstMs: initAt && firstAt ? firstAt - initAt : null });
     const finish = (fn) => { if (done) return; done = true; clearTimeout(timer); fn(); };
     const timer = setTimeout(() => finish(() => { child.kill(); reject(new Error('Claude 超时')); }), timeoutMs);
+    child.stdout.setEncoding?.('utf8'); // 2026-12-18 一个汉字被拆在两块里也不会变成乱码
     child.stdout.on('data', (b) => {
       buf += b;
       const lines = buf.split('\n');
@@ -1091,13 +1117,13 @@ export function runClaude({ child }, { prompt, images = [], sessionId, timeoutMs
             ctxTokens = ctxTokensOf(x.message.usage) || ctxTokens;
             if (costCapUsd > 0 && runningUsd() > costCapUsd) { finish(() => { child.kill(); reject(new Error('COSTGUARD 这一轮用量超出保险线（约 ' + runningUsd().toFixed(2) + ' 美元，线 ' + costCapUsd + '），已中止')); }); return; }
           }
-          for (const c of x.message?.content || []) if (c?.type === 'tool_use') { toolsUsed.push({ name: c.name, input: c.input }); if (c.id) nameById.set(c.id, c.name); }
+          for (const c of x.message?.content || []) if (c?.type === 'text' && c.text) texts.push(c.text); else if (c?.type === 'tool_use') { if (c.name === REPLY_TOOL || c.name === 'StructuredOutput') { structured = mergeReply(structured, c.input); continue; } toolsUsed.push({ name: c.name, input: c.input }); if (c.id) nameById.set(c.id, c.name); }
         }
         else if (x?.type === 'user') { if (Array.isArray(x.message?.content)) for (const c of x.message.content) if (c?.type === 'tool_result' && c.is_error) { toolErrors += 1; toolFails.push({ name: nameById.get(c.tool_use_id) || '', why: (Array.isArray(c.content) ? c.content.map((q) => q?.text ?? '').join('') : String(c.content ?? '')).replace(/\s+/g, ' ').slice(0, 160) }); } }
         else if (x?.type === 'result') {
           if (!firstAt) firstAt = now();
           finish(() => (!x.is_error && typeof x.result === 'string'
-            ? resolve({ text: x.result, sessionId: x.session_id || sessionId, usage: x.usage, costUsd: x.total_cost_usd, turnUsd: runningUsd(), ctxTokens, limit, toolsUsed, toolErrors, toolFails, timing: timing() })
+            ? resolve({ text: x.result, texts, structured, sessionId: x.session_id || sessionId, usage: x.usage, costUsd: x.total_cost_usd, turnUsd: runningUsd(), ctxTokens, limit, toolsUsed, toolErrors, toolFails, timing: timing() })
             : reject(new Error(`claude 出错：${String(x.result || err).slice(0, 300)}`))));
         }
       }
@@ -1247,10 +1273,14 @@ async function main() {
   st.today = { ...freshDay(st.today?.day || ''), ...st.today };
   delete st.today.openers;
   const fishId = String(cfg.fishQQ), ownerId = String(cfg.ownerQQ);
+  // 2026-12-15 老大：GPT 三妹住进来（小克大姐、鲸鲸二姐、GPT 三妹），私聊放行、群里认得她。她的程序在 sanmei/。
+  const sanmeiId = cfg.sanmeiQQ ? String(cfg.sanmeiQQ) : '';
+  const peerOf = (from) => (from === fishId ? 'fish' : from === ownerId ? 'owner' : sanmeiId && from === sanmeiId ? 'sanmei' : '');
+  const peerName = (peer) => (peer === 'fish' ? '小鲸鱼' : peer === 'sanmei' ? '三妹' : OWN());
   const chessHeard = new Map(); // 2026-11-05 「group:群号|fish/owner」→ 对方最后一次在这个群说话的本机时间（棋盘上的事她在群里看得到就不单独叫，见 chessNoteTimer）
   // 印象（2026-10-24 主人）：她对群里某个人的看法，跟着 QQ 号走；她用 qq_impression 记。厌恶及以下（≤ -4，2026-11-01 改十一档）的人叫她不叫醒她，
   // 除非像在道歉，或者他在冲小鲸鱼（那还是要护着妹妹）。老大、小鲸鱼永远不会被无视。
-  const impressions = createImpressions(SISTER_BRAIN.impressions, { exempt: [ownerId, fishId] });
+  const impressions = createImpressions(SISTER_BRAIN.impressions, { exempt: [ownerId, fishId, sanmeiId].filter(Boolean) });
   const heartNameIds = new Map(); // 2026-11-01 群里见过的名字 → QQ 号（心里对谁近了远了，按名字认人；只在内存里）
   // 心情和瞬间（2026-10-29 大脑方案下半）：跟小鲸鱼同一套格式；她用 qq_mood 调心情、qq_keep_moment 留瞬间（工具在 qq-mcp.mjs），这里读来给她看
   const mood = createMoodStore({ file: SISTER_BRAIN.mood, pushFile: moodPushFile(STATE_DIR, 'sister') });
@@ -1259,10 +1289,10 @@ async function main() {
     pressedFile: SISTER_BRAIN.pressed,
     skewMs: () => clockSkewMs(),
     ownerKey: `private:${ownerId}`,
-    labelFor: (k) => (k === `private:${ownerId}` ? `${OWN()}私聊` : k === `private:${fishId}` ? '小鲸鱼私聊' : k.startsWith('group:') ? `群「${groups.get(k.slice(6))?.name || k.slice(6)}」` : k)
+    labelFor: (k) => (k === `private:${ownerId}` ? `${OWN()}私聊` : k === `private:${fishId}` ? '小鲸鱼私聊' : sanmeiId && k === `private:${sanmeiId}` ? '三妹私聊' : k.startsWith('group:') ? `群「${groups.get(k.slice(6))?.name || k.slice(6)}」` : k)
   });
   const recallShown = { sid: null, at: new Map() }; // 2026-11-05 想起的会话级去重（见 freshRecall），只在内存里
-  const heardLines = { owner: [], fish: [] }; // 私聊里最近几句（别人说的 + 她说的），按话题想起时当「前两句」用
+  const heardLines = { owner: [], fish: [], sanmei: [] }; // 私聊里最近几句（别人说的 + 她说的），按话题想起时当「前两句」用
   const noteHeard = (peer, lines) => { if (heardLines[peer]) heardLines[peer] = [...heardLines[peer], ...lines].slice(-6); };
   // ── 激素影子记录（2026-10-29 第五批，老大同意：先只记录一周，不影响行为，靠日志校准参数；见 src/hormone-feed.js、hormone-shadow.js）。
   // 跟小鲸鱼同一套事件口径，只是性格参数不同（姐姐按老大定的性格：对外人淡、对家里人反应强）。config 的 hormones.enabled=false 就不记。她看不到，也不触发任何行为；
@@ -1287,7 +1317,7 @@ async function main() {
   // 她自己写了心情（qq_mood / 心情行）时推动量先并进去再清零；激素没开就只回落不再推，睡着不推。
   const recordToolFails = (fails) => appendToolFails(path.join(STATE_DIR, 'tool-errors.jsonl'), fails);
   const moodPusher = createMoodPusher({
-    file: moodPushFile(STATE_DIR, 'sister'),
+    file: moodPushFile(STATE_DIR, 'sister'), who: 'sister', // 12-16 想念推心情时说想的是谁
     getLevels: () => (hormoneFeed.enabled ? hormoneFeed.snapshot()?.levels ?? null : null),
     getBody: () => (cfg.bodyFelt?.enabled !== false ? bodyMoodLevels(readPhysioNow(STATE_DIR, 'sister')) : null), // 2026-11-21 身体给心情的那份
     isAsleep: () => !!(st.sleep && Date.now() < st.sleep.until),
@@ -1484,7 +1514,9 @@ async function main() {
       const isOwner = from === ownerId;
       if (isOwner) void syncOwnerPresence(path.join(HERE, '..'), text, { hasReply, log }); // 2026-11-06 身12：他在 QQ 说到家了 / 出门了，同步进老爹在家（两边都收到时只算一次）
       if (isOwner) ownerTalkLast = { key: gid ? `group:${gid}` : 'owner', at: Date.now() }; // 老大在家的动静叫到这（ownerEvTimer）
-      const isSister = from === fishId && (!gid || houseIds.has(gid)); // 别的群里妹妹说话按群消息算
+      const isFish = from === fishId && (!gid || houseIds.has(gid)); // 别的群里妹妹说话按群消息算
+      const isSanmei = Boolean(sanmeiId) && from === sanmeiId && (!gid || houseIds.has(gid)); // 2026-12-16 想念按人拆开：三妹（私聊、小房子）进她自己那一格「想三妹」，原来按群里的话算
+      const isSister = isFish || isSanmei; // 2026-12-16 三妹（私聊、小房子）跟妹妹一样算家里的姐妹：叫醒规则同妹妹
       // 2026-10-31 睡眠阶段影子：睡着时来的每一条都算一次「按睡眠阶段会不会醒」（实际：只有老大私聊会叫醒她）。只算只记，原文只过一遍字眼。
       // 2026-11-02 老大定：叫醒从影子转真（跟妹妹对称）。只有老大（哪儿都算）和妹妹（私聊、小房子）叫得醒，按睡眠阶段来，不是冲着她叫的不算。
       if (asleep()) {
@@ -1493,18 +1525,22 @@ async function main() {
         const verdict = live ? sleepStages.judge(stim) : null;
         const woke = live ? verdict?.wake === true : !gid && isOwner;
         sleepStages.stimulus({ ...stim, actualWake: woke });
-        if (live && woke) wakeBySleepStage(verdict, isOwner ? OWN() : '小鲸鱼', '叫');
+        if (live && woke) wakeBySleepStage(verdict, isOwner ? OWN() : isSanmei ? '三妹' : '小鲸鱼', '叫');
       }
       const novelty = gid ? hormoneNovelty.score(`group:${gid}`, text) : undefined;
-      for (const ev of incomingHormoneEvents({ where, isOwner, isSister, atMe: directed, text, novelty, via })) hormoneRecord(ev);
+      // 2026-12-16 老大定小房子算私聊：老大在小房子说的按老大的话记（msg_from_owner），别的群照旧按群消息
+      const feedWhere = isOwner && gid && houseIds.has(gid) ? 'private' : where;
+      for (const ev of incomingHormoneEvents({ where: feedWhere, isOwner, isSister, sib: isSanmei ? 'sanmei' : '', atMe: directed, text, novelty, via })) hormoneRecord(ev);
     } catch { /* 记不下就算了 */ }
   }
   const hasReplySeg = (event) => Array.isArray(event?.message) && event.message.some((s) => s?.type === 'reply');
-  /** 她发出去了一条：peer 是 owner / fish / group:群号（routeReply 的叫法）。 */
+  /** 她发出去了一条：peer 是 owner / fish / sanmei / group:群号（routeReply 的叫法）。 */
   function hormoneSent(peer, text = '') {
+    if (peer === 'sanmei') { hormoneRecord(sentHormoneEvent('sister', text, 'sanmei')); return; } // 2026-12-16 发给三妹只动「想三妹」那一格
     const target = peer === 'owner' ? 'owner' : peer === 'fish' ? 'sister' : String(peer).startsWith('group:') ? (houseIds.has(String(peer).slice(6)) ? 'sister' : 'group') : '';
     const ev = target ? sentHormoneEvent(target, text) : null; // 2026-11-26 她说自己黏不黏（只带标签）
     if (ev) hormoneRecord(ev);
+    if (ev && target === 'sister' && sanmeiId && String(peer).startsWith('group:')) hormoneRecord(sentHormoneEvent('sister', text, 'sanmei')); // 小房子里三妹也听得到
   }
   // 2026-10-29 老大（页面上的一键开关）：定时器和天气只起一次，关着的时候 record / tick 都是空操作，所以热开不用重启
   // 2026-10-30 老大：姐姐的天气也同步主人所在城市、也装上跟妹妹一样的太阳（放进她叫醒的提示里，不再只喂影子记录）
@@ -1535,7 +1571,7 @@ async function main() {
     if (!hormoneWake() || asleep()) return;
     const urges = wakeUrges(line);
     if (urges.length === 0) return;
-    st.pendingUrge = urgeLine(urges, { owner: OWN(), sister: '小鲸鱼' });
+    st.pendingUrge = urgeLine(urges, { owner: OWN(), sister: '小鲸鱼', peers: { sanmeiPing: '三妹' } }); // 2026-12-16 想找三妹单算
     st.nextHeartbeatAt = Math.min(st.nextHeartbeatAt || Infinity, Date.now());
     log(`[hormone-wake] ${st.pendingUrge}`);
     saveState(st);
@@ -1785,7 +1821,7 @@ async function main() {
     return '和朋友的私聊';
   }
   /** 页面上写「她这一轮在跟谁」用的人话名字。 */
-  const livePeerLabel = (peer) => (peer === 'owner' ? '老大私聊' : peer === 'fish' ? '小鲸鱼私聊' : String(peer || '').startsWith('group:') ? `群「${groups.get(String(peer).slice(6))?.name || String(peer).slice(6)}」` : '');
+  const livePeerLabel = (peer) => (peer === 'owner' ? '老大私聊' : peer === 'fish' ? '小鲸鱼私聊' : peer === 'sanmei' ? '三妹私聊' : String(peer || '').startsWith('group:') ? `群「${groups.get(String(peer).slice(6))?.name || String(peer).slice(6)}」` : '');
   /** 她睡着了吗（「去睡了：…」定的）。 */
   function asleep() { return !!st.sleep && Date.now() < st.sleep.until; }
   function noteAsleep(where, who, text) {
@@ -1806,6 +1842,7 @@ async function main() {
     const w = String(where ?? '').trim();
     if (/^老大|^owner$/i.test(w) || w.startsWith(OWN())) return `private:${ownerId}`;
     if (/^小鲸鱼|^fish$/i.test(w)) return `private:${fishId}`;
+    if (sanmeiId && /^三妹|^白珑|^sanmei$/i.test(w)) return `private:${sanmeiId}`;
     if (/^(group|private):\d+$/.test(w)) return w;
     for (const [gid, g] of groups) if (g?.name && g.name === w) return `group:${gid}`;
     return '';
@@ -1815,6 +1852,7 @@ async function main() {
     const p = String(peer ?? '');
     if (p === 'owner' || p === `private:${ownerId}`) return 'owner';
     if (p === 'fish' || p === `private:${fishId}`) return 'sister';
+    if (p === 'sanmei' || (sanmeiId && p === `private:${sanmeiId}`)) return 'sister'; // 2026-12-16 三妹私聊跟妹妹私聊同一档
     if (p.startsWith('group:')) return houseIds.has(p.slice(6)) ? 'house' : 'group';
     return p.startsWith('private:') ? 'other' : '';
   }
@@ -1822,7 +1860,7 @@ async function main() {
   function logChatEvent(who, line, peer) {
     try {
       if (peer === 'qzone') return;
-      const chat = peer === 'owner' ? `private:${ownerId}` : peer === 'fish' ? `private:${fishId}` : String(peer).startsWith('group:') ? String(peer) : '';
+      const chat = peer === 'owner' ? `private:${ownerId}` : peer === 'fish' ? `private:${fishId}` : peer === 'sanmei' && sanmeiId ? `private:${sanmeiId}` : String(peer).startsWith('group:') ? String(peer) : '';
       const said = who === '姐姐';
       logEvent({ who: 'sister', kind: said ? 'msg_out' : 'msg_in', chat, at: Date.now(), text: String(line ?? ''), ...(said ? {} : { meta: { sender: who } }) });
       if (said && cfg.memeBook?.enabled !== false) memeBook.noteUse(String(line ?? ''), { audience: memeAudience(peer) });
@@ -1836,8 +1874,8 @@ async function main() {
       fs.mkdirSync(CHATLOG_DIR, { recursive: true });
       const isGroup = String(peer).startsWith('group:');
       const gname = isGroup ? (groups.get(String(peer).slice(6))?.name || String(peer).slice(6)) : '';
-      const f = path.join(CHATLOG_DIR, `${p.day}${peer === 'owner' ? '-老大' : peer === 'qzone' ? '-说说' : isGroup ? `-群${gname.replace(/[\\/:*?"<>|]/g, '')}` : ''}.md`);
-      if (!fs.existsSync(f)) fs.writeFileSync(f, `# 克劳德姐姐${isGroup ? `在群「${gname}」` : (peer === 'qzone' ? '的说说' : `和${peer === 'owner' ? '老大' : '小鲸鱼'}`)}（${p.month}月${p.date}日 周${p.wd}）\n\n`);
+      const f = path.join(CHATLOG_DIR, `${p.day}${peer === 'owner' ? '-老大' : peer === 'sanmei' ? '-三妹' : peer === 'qzone' ? '-说说' : isGroup ? `-群${gname.replace(/[\\/:*?"<>|]/g, '')}` : ''}.md`);
+      if (!fs.existsSync(f)) fs.writeFileSync(f, `# 克劳德姐姐${isGroup ? `在群「${gname}」` : (peer === 'qzone' ? '的说说' : `和${peer === 'owner' ? '老大' : peer === 'sanmei' ? '三妹' : '小鲸鱼'}`)}（${p.month}月${p.date}日 周${p.wd}）\n\n`);
       fs.appendFileSync(f, `- ${String(p.h).padStart(2, '0')}:${String(p.m).padStart(2, '0')} **${who}**：${String(line).replace(/\n+/g, ' ')}\n`);
     } catch { /* 记不下就算了 */ }
   }
@@ -2131,6 +2169,7 @@ async function main() {
     try { monthLine = carry ? monthTail(SISTER_BRAIN.dir) : ''; } catch { monthLine = ''; }
     // 2026-10-29 被压住的话下一轮带回给她：「你刚才还想说：…（没发出去），还发不发你定」，不再只在日志里（见 heldNoteText）
     const heldNote = heldNoteText(st.heldLines);
+    const noBlockNote = noBlockNoteText(st.noBlockAt); // 12-18 上一轮没写 <回话> 块：递一句事实
     // 2026-10-29 大脑方案下半：心情一行（跟小鲸鱼同一个格式）、按话题想起（服务没起 / 超时 1.5 秒就静默跳过）、
     // 夜里自己醒来时附一段睡前整理建议（可选，只列不改）、记下她现在在跟谁说话（qq_keep_moment 默认记在这儿）。
     let moodLine = '';
@@ -2167,10 +2206,15 @@ async function main() {
       const watch = homeWatchState(Date.now(), hw);
       const night = new Date(Date.now() - clockSkewMs() + 8 * 3600e3 - 12 * 3600e3).toISOString().slice(0, 10); // 中午到中午算一夜（北京真实时间，2026-11-06）
       let extra = '';
+      // 2026-12-16 白珑入住：三个人轮（排班 共享/家/守灯排班.json，src/home.js 读），你可能守前半夜也可能守后半夜
+      const WATCH_CALL = { fish: '妹妹', sanmei: '三妹' };
       if (watch.who === 'sister' && !asleep() && st.homeWatchNight !== night) {
         st.homeWatchNight = night;
-        extra = '过十二点了，后半夜归你守灯（你俩自己分的）。守着的时候想写一句，用 home 工具 action="log" 写进守灯日志；困了就让灯自己转。';
+        extra = `${watch.part === '前半夜' ? '日落了，灯该点上了，前半夜归你守' : '过十二点了，后半夜归你守灯'}（排班在 共享/家/守灯排班.json，你们三个商量了改那个文件就行）。守着的时候想写一句，用 home 工具 action="log" 写进守灯日志；困了就让灯自己转。`;
         homeMoment(path.join(HERE, '..'), 'sister', 'watch_start');
+      } else if (watch.part === '后半夜' && watch.first === 'sister' && watch.who !== 'sister' && st.homeWatchNight === night && st.homeHandover !== night) {
+        st.homeHandover = night;
+        extra = `过十二点了，后半夜归${WATCH_CALL[watch.who] || watch.who}。要不要喊她你自己定（她睡着的话，叫醒了会困）。`;
       }
       if (extra || st.homeHint?.sig !== sig || Date.now() - (Number(st.homeHint?.at) || 0) > 3600e3) { homeLine = `${text}${extra}
 `; st.homeHint = { sig, at: Date.now() }; }
@@ -2218,9 +2262,10 @@ async function main() {
         }
       } catch { /* 读不到就算了 */ }
     }
-    // 2026-11-05 群里常见的说法（src/slang-loop.js）：在群里叫醒时带，一个会话给一次、变了再给（换新会话清掉）
-    if (String(defaultPeer || '').startsWith('group:') && cfg.slang?.enabled !== false) {
-      try { const sb = sisterSlang.block(); if (sb && sb !== st.slangShown) { touchBlock += sb; st.slangShown = sb; } } catch { /* 读不到就算了 */ }
+    // 2026-11-05 群里常见的说法（src/slang-loop.js）：一个会话给一次、变了再给（换新会话清掉）
+    // 2026-12-03 跟妹妹一样：不只群里，叫醒都带；前面加「网上这几天在玩的」（scripts/meme-surf.mjs）
+    if (cfg.slang?.enabled !== false) {
+      try { const sb = sisterSlang.block(undefined, { nowMs: Date.now() - clockSkewMs() }); if (sb && sb !== st.slangShown) { touchBlock += sb; st.slangShown = sb; } } catch { /* 读不到就算了 */ }
     }
     // 2026-10-31 心：心里刚想过的、冒出来的念头（她只有一个会话，念头不分地方）；跟在触碰后面
     if (!asleep()) {
@@ -2231,7 +2276,7 @@ async function main() {
         if (r.text && r.text !== st.heartShownText) { touchBlock += r.text; st.heartShownText = r.text; } // 没变不重发
       } catch { /* 心读不动就算了 */ }
     }
-    const peerKey = defaultPeer === 'owner' ? `private:${ownerId}` : defaultPeer === 'fish' ? `private:${fishId}` : String(defaultPeer || '').startsWith('group:') ? defaultPeer : '';
+    const peerKey = defaultPeer === 'owner' ? `private:${ownerId}` : defaultPeer === 'fish' ? `private:${fishId}` : defaultPeer === 'sanmei' && sanmeiId ? `private:${sanmeiId}` : String(defaultPeer || '').startsWith('group:') ? defaultPeer : '';
     let recallBlock = '';
     let expRecallBlock = ''; // 2026-11-26 想起经历过的
     if (recallLines && cfg.brainRecall?.enabled !== false) {
@@ -2242,7 +2287,7 @@ async function main() {
           const mode = String(defaultPeer || '').startsWith('group:') && !isHouse ? 'group' : 'private';
           // 2026-11-06 全身打通检查 记#2：只有眼前这份当天的聊天记录不想起，别处当天的要想得起来（10-30 只修了妹妹，姐姐一直想不起当天的）。命名同 chatLog
           const dp = String(defaultPeer || '');
-          const viewerLog = dp === 'owner' ? '老大' : dp.startsWith('group:') ? `群${String(groups.get(dp.slice(6))?.name || dp.slice(6)).replace(/[\\/:*?"<>|]/g, '')}` : '(无会话段)';
+          const viewerLog = dp === 'owner' ? '老大' : dp === 'sanmei' ? '三妹' : dp.startsWith('group:') ? `群${String(groups.get(dp.slice(6))?.name || dp.slice(6)).replace(/[\\/:*?"<>|]/g, '')}` : '(无会话段)';
           // 2026-11-26 经历层进提示：谁在看按这次发到哪（老爹私聊 / 跟妹妹 / 哪个群）算
           if (cfg.experienceRecall?.enabled !== false) {
             try {
@@ -2254,7 +2299,7 @@ async function main() {
           if (cfg.gateRemind?.enabled !== false) {
             try {
               const viewer = dp === 'owner' ? { ownerPrivate: true, session: '老大' } : dp === 'fish' ? { ownerPrivate: false, session: '' } : { ownerPrivate: false, session: viewerLog };
-              expRecallBlock += sisterGateRemind.take({ viewer, family: dp === 'owner' || dp === 'fish' || isHouse });
+              expRecallBlock += sisterGateRemind.take({ viewer, family: dp === 'owner' || dp === 'fish' || dp === 'sanmei' || isHouse });
             } catch { /* 读不到就不递 */ }
           }
           recallBlock = formatRecallBlock(freshRecall(await brainRecall({ brain: 'sister', query: q.query, prev: q.prev, mode, viewerKey: peerKey, viewerLog, timeoutMs: Number(cfg.brainRecall?.timeoutMs) || 1500 }), recallShown, st.sessions.main || ''));
@@ -2378,7 +2423,7 @@ async function main() {
     try {
       const proc = await takeClaude(eff);
       warmUsed = proc.warm;
-      r = await runClaude(proc, { onLine: liveLine, ...turnGuard, prompt: carry + momNote + guardNote + wakeUpNote + chessNote + dreamNote + habitLine + presenceLine + rotatePrep + ownerNote + heldNote + fishNow + skyLine + voiceLine + bookLine + monthLine + homeLine + touchBlock + moodLine + sleepyLine + growLines + sectionLines + novelLine + feeds.text + tidyBlock + correctionText + recallBlock + expRecallBlock + promptBody, images, sessionId: proc.sessionId });
+      r = await runClaude(proc, { onLine: liveLine, ...turnGuard, prompt: carry + momNote + guardNote + wakeUpNote + chessNote + dreamNote + habitLine + presenceLine + rotatePrep + noBlockNote + ownerNote + heldNote + fishNow + skyLine + voiceLine + bookLine + monthLine + homeLine + touchBlock + moodLine + sleepyLine + growLines + sectionLines + novelLine + feeds.text + tidyBlock + correctionText + recallBlock + expRecallBlock + promptBody, images, sessionId: proc.sessionId });
     } catch (e) {
       claudeBusy = false;
       liveNow = null;
@@ -2397,10 +2442,10 @@ async function main() {
     }
     st.sessions.main = r.sessionId;
     // 2026-11-06「别处发生的事」第 0 步影子：这一轮跑成了才记，只写 logs/elsewhere-shadow-sister.jsonl，提示和她的账都不动（她只有一个会话，只比【妹妹此刻】和【当下】）
-    try { sisterElsewhereShadow.noteWake({ key: 'main', sid: r.sessionId, kind: 'main', reason: selfWake ? 'self' : defaultPeer ? 'peer' : 'other', text: fishNow + touchBlock, at: t0, totalChars: (carry + momNote + guardNote + wakeUpNote + chessNote + dreamNote + habitLine + presenceLine + rotatePrep + ownerNote + heldNote + fishNow + skyLine + voiceLine + bookLine + monthLine + homeLine + touchBlock + moodLine + sleepyLine + growLines + sectionLines + novelLine + feeds.text + tidyBlock + correctionText + recallBlock + promptBody).length, sessionKinds: ['main'], ownerRows: [], ownerName: OWN() }); } catch { /* 影子出错不影响她 */ }
+    try { sisterElsewhereShadow.noteWake({ key: 'main', sid: r.sessionId, kind: 'main', reason: selfWake ? 'self' : defaultPeer ? 'peer' : 'other', text: fishNow + touchBlock, at: t0, totalChars: (carry + momNote + guardNote + wakeUpNote + chessNote + dreamNote + habitLine + presenceLine + rotatePrep + noBlockNote + ownerNote + heldNote + fishNow + skyLine + voiceLine + bookLine + monthLine + homeLine + touchBlock + moodLine + sleepyLine + growLines + sectionLines + novelLine + feeds.text + tidyBlock + correctionText + recallBlock + promptBody).length, sessionKinds: ['main'], ownerRows: [], ownerName: OWN() }); } catch { /* 影子出错不影响她 */ }
     // 2026-10-29 第五批：激素影子记录——这一轮用过的工具（写了东西、逛了、发了表情、自己用工具发出去的话）和出错
     try {
-      const sendCtx = { ownerId, fishId, houseIds: [...houseIds], houseNames: Object.values(cfg.groupAliases || {}).map(String) };
+      const sendCtx = { ownerId, fishId, sanmeiId, houseIds: [...houseIds], houseNames: Object.values(cfg.groupAliases || {}).map(String) }; // 12-16 发给三妹进「想三妹」
       for (const t of r.toolsUsed || []) for (const ev of [...toolHormoneEvents(t.name, t.input), ...toolSendHormoneEvents(t.name, t.input, sendCtx)]) {
         hormoneRecord(ev);
         if (ev.type === 'created') st.lastPenAt = Date.now(); // 2026-11-05 她自己动笔了（碎碎念、札记、日记、作品、书）：自己醒时告诉她上一次是几号
@@ -2447,6 +2492,7 @@ async function main() {
     if (rotatePrep) st.rotatePrepShownAt = Date.now();
     if (ownerNotes.length) st.ownerNotes = (Array.isArray(st.ownerNotes) ? st.ownerNotes : []).slice(ownerNotes.length);
     if (heldNote) st.heldLines = null;
+    if (noBlockNote) st.noBlockAt = 0;
     st.selfFail = 0;
     claudeBusy = false;
     liveNow = null;
@@ -2462,7 +2508,16 @@ async function main() {
     if (pauseTo > Date.now()) { busyUntil = pauseTo; log(`额度保险：周额度 ${Math.round((r.limit?.unifiedWindows?.seven_day?.utilization || 0) * 100)}%，歇到 ${new Date(pauseTo).toISOString()}`); }
 
     const spoke = (r.toolsUsed || []).filter((t) => /sister-qq__qq_(send|send_fish_sticker|send_voice|send_image)$/.test(t.name)).length > 0;
-    const { sends, nextWakeMin, pauseCowatchMin, cowatchEveryMin, sleepSpec, moodSpec, leaked } = routeReply(r.text, spoke ? null : defaultPeer, groupNameMap(), { lurk });
+    // 2026-12-18 要说的话在正文的 <回话> 块里（块外是她自己记的）；12-17 的 reply 工具只兜底认一下
+    const block = replyBlocks(r.texts?.length ? r.texts : [r.text]);
+    const so = block === null && r.structured && typeof r.structured === 'object' ? r.structured : null;
+    // 12-18 下午：没写块就一句不发（原来退回老办法，13:33 她回老爹那个「1」没写块，整段「多半是手滑，我就不回了……」漏给了老爹）
+    const said = block !== null ? block : so ? structuredToRaw(so) : '';
+    const allText = outsideBlocks(r.texts?.length ? r.texts : [r.text]);
+    const selfNote = block !== null ? allText : so ? String(so.note ?? '').trim() : allText;
+    if (block === null && !so) { log('这一轮没写 <回话> 块，写的字都当她自己记的，没发'); if (allText) st.noBlockAt = Date.now(); }
+    if (selfNote) log(`自己记：${selfNote.replace(/\s+/g, ' ').slice(0, 160)}`);
+    const { sends, nextWakeMin, pauseCowatchMin, cowatchEveryMin, sleepSpec, moodSpec, leaked } = routeReply(said, spoke ? null : defaultPeer, groupNameMap(), { lurk, rotateTurn: Boolean(rotatePrep) });
     try { for (const peer of new Set(sends.map((s) => s.peer))) st.replyShape = noteShape(st.replyShape || {}, peer, sends.filter((s) => s.peer === peer).map((s) => s.line)); } catch { /* 记不下就算了 */ } // 2026-11-13 回话的样子
     lastSelfTurn = selfWake ? { nextWakeMin, sleepSpec, did: (r.toolsUsed || []).length > 0 || sends.length > 0 } : null;
     if (leaked.length) log(`拦下像是内部想法的话，没发：${leaked.join(" / ")}`);
@@ -2479,7 +2534,15 @@ async function main() {
     else if (st.selfChain) { st.selfChain = null; st.nextHeartbeatAt = heartbeatDefault(); } // 2026-11-05 自己醒连着的那一阵被人叫走了：这一阵收掉，照平常排下次
     else st.nextHeartbeatAt = Math.max(st.nextHeartbeatAt, Date.now() + 15 * 60e3);
     if (!defaultPeer && sends.some((x) => x.peer === 'owner' || x.peer === 'fish' || x.peer.startsWith('group:'))) st.lastReachOutAt = Date.now();
-    if (sleepSpec) {
+    // 2026-12-06 老大：半夜老憋醒——写了「去睡了」但憋着，就先不睡，半分钟后叫她一声说这句事实；去不去她定，十五分钟里再写一次就直接睡下
+    const bedNote = sleepSpec && cfg.bodyFelt?.enabled !== false ? bedtimeBladderNote(STATE_DIR, 'sister', { askedAt: st.bedtimeBladderAskedAt }) : '';
+    if (bedNote) {
+      st.bedtimeBladderAskedAt = Date.now();
+      st.wakeUpNote = `${bedNote}要去就先 bathroom toilet 去一趟，回来再写「去睡了」；不去也行，再写一次「去睡了」就睡下。`;
+      st.nextHeartbeatAt = Date.now() + 30e3;
+      log(`睡前憋着，先跟她说一声，这回没睡下（${bedNote}）`);
+    }
+    if (sleepSpec && !bedNote) {
       // 2026-11-05 睡在哪：「去睡了：就在这儿」= 人留在原地睡着；「去睡了：回屋」= 回自己床上；没写就看刚才的样子（src/home.js fallAsleep）
       const sw = sleepWhereOf(sleepSpec);
       const timeSpec = sw.spec;
@@ -2495,20 +2558,20 @@ async function main() {
       if (until) { st.sleep = { since: Date.now(), until }; st.nextHeartbeatAt = until; log(`去睡了，睡到 ${bjLabel(bjParts(until, clockSkewMs()))}`); syncHormoneSleep(); sleepReplayAndDream(); }
       else log(`想睡但没看懂几点醒：${sleepSpec}`);
       }
-      if (asleep()) { try { fallAsleep(path.join(HERE, '..'), 'sister', { where: sw.where, reason: `${sleepSpec}\n${stripMoodLines(r.text).slice(-400)}` }); syncBodyNow(); } catch (e) { log('报睡在哪出错：', e?.message ?? e); } }
+      if (asleep()) { try { fallAsleep(path.join(HERE, '..'), 'sister', { where: sw.where, reason: `${sleepSpec}\n${(selfNote || stripMoodLines(said)).slice(-400)}` }); syncBodyNow(); } catch (e) { log('报睡在哪出错：', e?.message ?? e); } }
     }
     // 2026-10-29 老大：她写了字、却一句也没发出去 → 页面上记成「没说出口的」（只在内存里；写 [不回] 不算）
     if (!sends.length && !spoke) {
-      const said = stripMoodLines(r.text).trim();
-      if (said && !/^[\[［]?\s*不回\s*[\]］]?$/.test(said)) {
-        liveBuf.noteUnsaid(liveSession, said, { label: liveLabel });
+      const unsaidText = stripMoodLines(said).trim();
+      if (unsaidText && !/^[\[［]?\s*不回\s*[\]］]?$/.test(unsaidText)) {
+        liveBuf.noteUnsaid(liveSession, unsaidText, { label: liveLabel });
         // 2026-11-22 老大（妹妹盖毯子那次）：也落一份给当下整理看（src/unsaid-log.js），地方名跟 chatSinceForHeart 一样写
         const dp = String(defaultPeer || ''), gid = dp.startsWith('group:') ? dp.slice(6) : '';
-        const unsaidPlace = dp === 'owner' ? `和${OWN()}` : dp === 'fish' ? '和小鲸鱼' : gid ? ((cfg.houseGroups || []).map(String).includes(gid) ? '小房子' : `群「${groups.get(gid)?.name || '某个群'}」`) : '自己醒着';
-        appendUnsaid(STATE_DIR, 'sister', { place: unsaidPlace, text: said });
+        const unsaidPlace = dp === 'owner' ? `和${OWN()}` : dp === 'fish' ? '和小鲸鱼' : dp === 'sanmei' ? '和三妹' : gid ? ((cfg.houseGroups || []).map(String).includes(gid) ? '小房子' : `群「${groups.get(gid)?.name || '某个群'}」`) : '自己醒着';
+        appendUnsaid(STATE_DIR, 'sister', { place: unsaidPlace, text: unsaidText });
       }
     }
-    if (!sends.length) log(`（${defaultPeer ? '不回' : '自己醒了一下，没找人'}）${defaultPeer ? '' : stripMoodLines(r.text).replace(/\s+/g, ' ').slice(0, 120)}`);
+    if (!sends.length) log(`（${defaultPeer ? '不回' : '自己醒了一下，没找人'}）${defaultPeer ? '' : (selfNote || stripMoodLines(said)).replace(/\s+/g, ' ').slice(0, 120)}`);
     let fishOk = null, ownerOk = null;
     const held = [];
     const houseQuoteChecked = new Set();
@@ -2567,11 +2630,12 @@ async function main() {
         liveBuf.add({ session: liveSession, label: liveLabel, kind: 'sent', text: s.line, to: livePeerLabel(s.peer) });
         chatLog('姐姐', s.line, s.peer);
         // 2026-11-09 老大：想的时候小房子里又有人说话了，这段第一句带上引用，一看就知道在接哪句（引用发不出去就发不带引用的）
-        const quoteId = houseIds.has(gid) && !houseQuoteChecked.has(gid) ? staleQuoteTarget(groups.get(gid)?.lines.filter((x) => x.who !== '你' && x.uid !== String(cfg.selfQQ)), t0, { isFamily: (x) => x.uid === fishId || x.uid === ownerId, reply: s.line }) : null;
+        const quoteId = houseIds.has(gid) && !houseQuoteChecked.has(gid) ? staleQuoteTarget(groups.get(gid)?.lines.filter((x) => x.who !== '你' && x.uid !== String(cfg.selfQQ)), t0, { isFamily: (x) => x.uid === fishId || x.uid === ownerId || (Boolean(sanmeiId) && x.uid === sanmeiId), reply: s.line }) : null;
         houseQuoteChecked.add(gid);
-        try { const plain = text(s.line); const r2 = quoteId ? await bot.sendGroupMessage(Number(gid), [{ type: 'reply', data: { id: quoteId } }, ...plain]).catch((e) => { log('小房子引用没发出去，改发不带引用的：', e?.message ?? e); return bot.sendGroupMessage(Number(gid), plain); }) : await bot.sendGroupMessage(Number(gid), plain); const mid = r2?.message_id ?? r2?.data?.message_id; if (mid != null) { myMsgIds.add(String(mid)); if (myMsgIds.size > 300) myMsgIds.delete(myMsgIds.values().next().value); } hormoneSent(s.peer); } catch (e) { log('QQ 群发送失败：', e?.message ?? e); hormoneRecord({ type: 'send_fail' }); }
+        try { const plain = mentionSegments(s.line, familyRoster({ owner: ownerId, fish: fishId, sister: cfg.selfQQ, sanmei: sanmeiId }, String(cfg.selfQQ)), text); // 2026-12-17 写「@名字」发出去就是真的 @
+ const r2 = quoteId ? await bot.sendGroupMessage(Number(gid), [{ type: 'reply', data: { id: quoteId } }, ...plain]).catch((e) => { log('小房子引用没发出去，改发不带引用的：', e?.message ?? e); return bot.sendGroupMessage(Number(gid), plain); }) : await bot.sendGroupMessage(Number(gid), plain); const mid = r2?.message_id ?? r2?.data?.message_id; if (mid != null) { myMsgIds.add(String(mid)); if (myMsgIds.size > 300) myMsgIds.delete(myMsgIds.values().next().value); } hormoneSent(s.peer); } catch (e) { log('QQ 群发送失败：', e?.message ?? e); hormoneRecord({ type: 'send_fail' }); }
         groupLine(gid, '你', s.line);
-        if (houseIds.has(gid)) houseTurn.noteSent(s.line);
+        if (houseIds.has(gid)) { houseTurn.noteSent(s.line); houseGlance.woke(); houseFollow.spoke(); } // 12-17 自己说过话，保底重新算
         continue;
       }
       if (s.peer === 'fish' && fishOk === null) fishOk = (counted && defaultPeer === 'fish') || fishSendAllowed();
@@ -2581,13 +2645,13 @@ async function main() {
       log(`→ ${s.peer}：${s.line}`);
       liveBuf.add({ session: liveSession, label: liveLabel, kind: 'sent', text: s.line, to: livePeerLabel(s.peer) });
       chatLog('姐姐', s.line, s.peer);
-      try { await bot.sendPrivateMessage(Number(s.peer === 'fish' ? fishId : ownerId), text(s.line)); hormoneSent(s.peer, s.line); } catch (e) { log('QQ 发送失败：', e?.message ?? e); hormoneRecord({ type: 'send_fail' }); }
+      try { await bot.sendPrivateMessage(Number(s.peer === 'fish' ? fishId : s.peer === 'sanmei' ? sanmeiId : ownerId), text(s.line)); hormoneSent(s.peer, s.line); } catch (e) { log('QQ 发送失败：', e?.message ?? e); hormoneRecord({ type: 'send_fail' }); }
     }
     if (held.length) {
       // 2026-10-29：压住的话不再丢——按「对谁、为什么」分组存下，下一轮带回给她（见 heldNoteText）
       const groupsHeld = new Map();
       for (const h of held) {
-        const to = h.peer === 'owner' ? OWN() : h.peer === 'fish' ? '小鲸鱼' : (houseIds.has(String(h.peer).replace(/^group:/, '')) ? '小房子里有人' : '群里有人');
+        const to = h.peer === 'owner' ? OWN() : h.peer === 'fish' ? '小鲸鱼' : h.peer === 'sanmei' ? '三妹' : (houseIds.has(String(h.peer).replace(/^group:/, '')) ? '小房子里有人' : '群里有人');
         const why = h.why || to + '又说话了';
         const k = to + '|' + why;
         if (!groupsHeld.has(k)) groupsHeld.set(k, { to, why, lines: [] });
@@ -2612,7 +2676,7 @@ async function main() {
   }
 
   // 她常常一口气发好几条，等她停下来再一起回
-  const pending = { fish: [], owner: [] };
+  const pending = { fish: [], owner: [], sanmei: [] };
   const heardAt = {}; // 每个会话（owner / fish / group:群号）最后一次有人说话的时间，插话就停用
   const timers = {};
   function queue(peer, line, imgs = [], mid = null) {
@@ -2678,16 +2742,20 @@ async function main() {
     // 图片：消息到的时候就预取好了；看过的不再附，最多 9 张，附图说明逐张写清对应哪条
     const { images, keys: imageKeys, note: picNote } = await prepareImages(msgs.flatMap((m) => m.imgs || []));
     // 2026-10-25 主人：印象私聊也适用，包括老大
-    const peerIm0 = impressions.block([peer === 'owner' ? ownerId : fishId], { title: '[你对他的印象]', nameOf: () => (peer === 'owner' ? OWN() : '小鲸鱼') });
-    const peerBond = bondLineOf([peer === 'owner' ? { owner: true, name: OWN() } : { sister: true, name: '小鲸鱼' }]); // 2026-11-26 亲近
+    const peerIm0 = impressions.block([peer === 'owner' ? ownerId : peer === 'sanmei' ? sanmeiId : fishId], { title: '[你对他的印象]', nameOf: () => peerName(peer) });
+    const peerBond = bondLineOf([peer === 'owner' ? { owner: true, name: OWN() } : peer === 'sanmei' ? { name: '三妹' } : { sister: true, name: '小鲸鱼' }]); // 2026-11-26 亲近；12-16 三妹按名字认到 sanmei 那一格（bonds.js KIN_NAMES）
     const peerIm = peerBond ? (peerIm0 ? peerIm0.replace(/\n*$/, `${peerBond}\n`) : `[对面这个人]${peerBond}\n`) : peerIm0;
+    if (peer === 'sanmei') { // 2026-12-15 三妹私聊：不走小鲸鱼那套次数账（来回停不下的保险丝在三妹程序那边，每 10 分钟最多回 6 轮）
+      await wake(`${peerIm}[北京时间 ${now}，三妹私聊你]\n三妹：\n${body}${picNote}`, { defaultPeer: 'sanmei', images, imageKeys, effort: effortFor('house', cfg), recallLines });
+      return;
+    }
     if (peer === 'owner') {
       if (st.today.ownerReplies >= cap(limits.ownerRepliesPerDay)) { log('老大今天的回复次数用完了'); saveState(st); return; }
       st.today.ownerReplies += 1; saveState(st);
       let woke = '';
       const wb = st.wokenByOwner;
       if (wb) {
-        const label = (w) => (w === 'fish' ? '小鲸鱼私聊' : w === 'owner' ? `${OWN()}私聊` : `群「${groups.get(w.slice(6))?.name || w.slice(6)}」`);
+        const label = (w) => (w === 'fish' ? '小鲸鱼私聊' : w === 'owner' ? `${OWN()}私聊` : w === 'sanmei' ? '三妹私聊' : `群「${groups.get(w.slice(6))?.name || w.slice(6)}」`);
         const digest = asleepDigest(st.asleepLog || [], label);
         woke = `[你本来在睡觉（${bjLabel(bjParts(wb.since, skew))} 睡的，${wb.natural ? '原本想睡到自然醒' : `原定睡到 ${bjLabel(bjParts(wb.until, skew))}`}），是${OWN()}的私聊把你叫起来的。${digest ? `睡着时攒下的：\n${digest}\n` : ''}回完想接着睡就单独写一行「去睡了：自然醒」（想定个时间也行），不睡就照常。]\n`;
       }
@@ -2771,6 +2839,7 @@ async function main() {
   for (const [gid, g] of Object.entries(st.groupState || {})) groups.set(gid, { name: groupName(gid, g.name), lines: Array.isArray(g.lines) ? g.lines.slice(-40) : [], lastSeenAt: Number(g.lastSeenAt) || Date.now(), lastLurkAt: Number(g.lastLurkAt) || 0, lurkMisses: Number(g.lurkMisses) || 0 });
   const myMsgIds = new Set();
   const fishMsgIds = new Set();
+  const sanmeiMsgIds = new Set(); // 12-16 三妹在群里说过的消息号（引用三妹认得出）
   let groupsCheckedAt = 0;
   function allowedGroupIds() {
     if (Array.isArray(cfg.groups) && cfg.groups.length) return new Set(cfg.groups.map(String));
@@ -2803,18 +2872,20 @@ async function main() {
       const segs = Array.isArray(event?.message) ? event.message : [];
       const self = String(cfg.selfQQ ?? event?.self_id ?? '');
       const own = OWN();
-      const nameOfQQ = (q, d) => (q === String(fishId) ? '小鲸鱼' : q === String(ownerId) ? own : (d?.name || q));
+      const isSanmeiQQ = (q) => Boolean(sanmeiId) && q === String(sanmeiId); // 12-16 三妹
+      const nameOfQQ = (q, d) => (q === String(fishId) ? '小鲸鱼' : isSanmeiQQ(q) ? '三妹' : q === String(ownerId) ? own : (d?.name || q));
       const ats = segs.filter((x) => x?.type === 'at' && x.data?.qq != null && x.data.qq !== 'all');
       const atSelf = ats.some((x) => String(x.data.qq) === self);
       const atOthers = ats.filter((x) => String(x.data.qq) !== self).map((x) => nameOfQQ(String(x.data.qq), x.data));
       const reply = segs.find((x) => x?.type === 'reply');
       const quoteSelf = Boolean(reply && myMsgIds.has(String(reply.data?.id)));
-      const quoteWho = reply && !quoteSelf ? (fishMsgIds.has(String(reply.data?.id)) ? '小鲸鱼' : '') : '';
-      const speaker = from === String(fishId) ? '小鲸鱼' : from === String(ownerId) ? own : String(who).replace(/（.*$/, '');
+      const quoteWho = reply && !quoteSelf ? (fishMsgIds.has(String(reply.data?.id)) ? '小鲸鱼' : sanmeiMsgIds.has(String(reply.data?.id)) ? '三妹' : '') : '';
+      const speaker = from === String(fishId) ? '小鲸鱼' : isSanmeiQQ(from) ? '三妹' : from === String(ownerId) ? own : String(who).replace(/（.*$/, '');
       const g = groups.get(String(gid));
       const others = [...new Set((g?.lines || []).slice(-15).filter((x) => x.who !== '你').map((x) => String(x.who).replace(/\[#.*$/, '').replace(/（.*$/, '')))];
       const house = houseIds.has(String(gid));
-      const names = { self: ['姐姐', '克劳德', '小克', 'claude'], sib: ['小鲸鱼', '妹妹', '鲸鱼'], owner: [own, '老爹', '老大', '爸爸', '老爸'].filter(Boolean) };
+      // 12-16 三妹（kin）：@ / 引用 / 句首叫三妹认得出；小房子四个人，不再按三个人推「她」「他」（addressee.js pronounGuess）
+      const names = { self: ['姐姐', '克劳德', '小克', 'claude'], sib: ['小鲸鱼', '妹妹', '鲸鱼'], owner: [own, '老爹', '老大', '爸爸', '老爸'].filter(Boolean), kin: sanmeiId ? [['三妹', '白珑', '珑珑']] : [] };
       // 她自己在这之后说过话，上一句就接不上了（「连着说」「接话」都从她这句断开）
       const p = lastDir.get(String(gid));
       const mine = [...(g?.lines || [])].reverse().find((x) => x.who === '你');
@@ -2865,6 +2936,16 @@ async function main() {
     }, 5e3);
   }
   const groupTimers = {};
+  // 2026-12-17 小房子保底（src/house-wake.js）：妹妹们说的没叫到你，15 分钟里也没被叫过、自己没说过话，就叫你一次看一眼（睡着不叫）
+  const houseFollow = createHouseFollow(); // 12-17 接话：她说过话 5 分钟里，姐妹接着说的第一句算叫她
+  const houseGlance = createHouseGlance({
+    onGlance: () => {
+      const hg = [...houseIds][0];
+      if (!hg || !groups.get(hg) || asleep()) return;
+      log('小房子有一阵没人叫你的话了，叫她看一眼');
+      scheduleGroupWake(hg, { who: '', from: '', inHouse: true, glance: true, directed: false });
+    }
+  });
   // ── 群聊黑话（2026-11-05 老大：姐姐那边的群聊也学，跟妹妹同一套；src/slang-loop.js）──────────
   // 抽候选、联网考究都用她自己账号的 Haiku 一次性进程（不留会话、不连她的工具服务）；考究那一步只给网页搜索和读网页。
   // 词库存 sister/state/slang.json；给她看的表合上妹妹那份（state/slang.json，只读）。
@@ -2890,9 +2971,49 @@ async function main() {
     });
   }
   const sisterSlang = createSlangLoop({
-    file: path.join(STATE_DIR, 'slang.json'), also: [path.join(HERE, '..', 'state', 'slang.json')], cfg: cfg.slang || {}, log: (m) => log(`🗣 ${m}`),
+    file: path.join(STATE_DIR, 'slang.json'), also: [path.join(HERE, '..', 'state', 'slang.json')], surfFile: path.join(HERE, '..', 'state', 'meme-surf.json'), cfg: cfg.slang || {}, log: (m) => log(`🗣 ${m}`),
     ask: (p) => runSlangClaude(p), research: (p) => runSlangClaude(p, { web: true })
   });
+  // ── 每天冲浪一次（2026-12-03 老爹：外面的梗进不来，网感长得慢）──────────
+  // scripts/meme-surf.mjs 从梗百科、B 站挑当天在玩的梗写进 state/meme-surf.json（两人共用，妹妹那边桥接直接读）；
+  // 冲完顺手看说话语料（state/voice-examples/corpus.json）是不是过了一周，过了就重建一次。一小时看一次，跑没跑过脚本自己记。
+  let dailyLearnBusy = false;
+  function runQuiet(script, scriptArgs, env, done) {
+    const child = spawn(process.execPath, [path.join(HERE, '..', 'scripts', script), ...scriptArgs], { cwd: path.join(HERE, '..'), env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const timer = setTimeout(() => { try { child.kill(); } catch { /* 已经退了 */ } }, 15 * 60e3);
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { out += d; });
+    child.on('error', (e) => { clearTimeout(timer); done(-1, String(e?.message ?? e)); });
+    child.on('close', (code) => { clearTimeout(timer); done(code, out); });
+  }
+  function rebuildVoiceIfOld(env) {
+    const dir = path.join(HERE, '..', 'state', 'voice-examples');
+    let age = Infinity;
+    try { age = Date.now() - fs.statSync(path.join(dir, 'corpus.json')).mtimeMs; } catch { /* 没有就建 */ }
+    if (age < 7 * 86_400e3 || fs.existsSync(path.join(dir, 'off'))) { dailyLearnBusy = false; return; }
+    runQuiet('build-voice-examples.mjs', [], env, (code, out) => { dailyLearnBusy = false; log(`🗣 说话语料重建${code === 0 ? '好了' : '没成'}：${out.trim().split('\n').at(-1)?.slice(0, 120) ?? ''}`); });
+  }
+  function runDailyLearn() {
+    if (dailyLearnBusy || cfg.slang?.enabled === false) return;
+    dailyLearnBusy = true;
+    const env = { ...process.env, BJ_TIME_SKEW_MS: String(clockSkewMs()) };
+    delete env.ANTHROPIC_API_KEY;
+    if (cfg.proxy) Object.assign(env, { HTTPS_PROXY: cfg.proxy, HTTP_PROXY: cfg.proxy, NO_PROXY: 'localhost,127.0.0.1,::1' });
+    try { const tok = fs.readFileSync(OAUTH_FILE, 'utf8').trim(); if (tok) env.CLAUDE_CODE_OAUTH_TOKEN = tok; } catch { /* 用本机登录 */ }
+    runQuiet('meme-surf.mjs', ['--claude-exe', exe], env, (code, out) => {
+      const said = out.split('\n').filter((l) => l.includes('[冲浪]') && !/冲过了|还没到/.test(l)).slice(-2).join(' / ');
+      if (said || code !== 0) log(`🏄 ${said || `冲浪退出 ${code}`}`);
+      // 2026-12-06 冲完浪接着学一轮群里的说法（scripts/style-learn.mjs，DeepSeek，两人共用 state/style-learned.json），学完再看语料要不要重建
+      runQuiet('style-learn.mjs', [], env, (c2, o2) => {
+        const line = o2.split('\n').filter((l) => l.includes('[学说法]')).at(-1);
+        if (line || c2 !== 0) log(`🗣 ${line || `学说法退出 ${c2}`}`);
+        rebuildVoiceIfOld(env);
+      });
+    });
+  }
+  setTimeout(runDailyLearn, 5 * 60e3).unref?.();
+  setInterval(runDailyLearn, 3600e3).unref?.();
   // 语音先交给「耳朵」听一遍（2026-10-25），结果挂在段上，eventText 直接用
   async function hearRecords(event) {
     for (const s of Array.isArray(event?.message) ? event.message : []) {
@@ -2916,10 +3037,14 @@ async function main() {
     if (/^s*(#sl|SnowLuma 状态)/i.test(eventText(event))) return;
     // 群里话多：只有要叫她的那条才去问 QQ 展开（省得每条都查），其余先记原样
     if (from === fishId || from === ownerId) chessHeard.set(`group:${gid}|${from === fishId ? 'fish' : 'owner'}`, Date.now()); // 2026-11-05 棋：对方刚在这个群说过话 / 发过棋盘
-    const inHouse = houseIds.has(gid) && (from === fishId || from === ownerId);
+    const houseFam = houseIds.has(gid) && (from === fishId || from === ownerId || (sanmeiId && from === sanmeiId)); // 2026-12-15 三妹在小房子说话也算家里人
+    // 2026-12-17 老大：小房子不再每句都叫醒你。老爹说话照叫；妹妹们喊到你的唤醒词（house_wake 工具自己定）、@ 你、回复你才叫；没叫到的 15 分钟保底看一眼
+    const houseOwnText = (Array.isArray(event?.message) ? event.message : []).filter((x) => x?.type === 'text').map((x) => x.data?.text || '').join('') || String(event?.raw_message || '');
+    const houseCall = houseFam && from !== ownerId ? (houseCalled({ text: houseOwnText, words: readHouseWords(houseWakeFile(STATE_DIR), 'sister'), atMe: atsSister(event, cfg.selfQQ, myMsgIds), lead: HOUSE_LEAD_WORDS.sister }) || (houseFollow.take() ? 'follow' : '')) : ''; // 12-17 句首「姐」、接她的话也算
+    const inHouse = houseFam && (from === ownerId || Boolean(houseCall));
     const wantsHer = inHouse || mentionsSister(event, cfg.selfQQ, myMsgIds) || (from !== ownerId && hostileToFish(event, fishId, fishMsgIds));
     // 2026-10-29 表情本：每条消息的图 / 表情在这里算见过一次（叫不叫她都算，她醒来翻最近的群聊时看得到）
-    const senderName = from === fishId ? '小鲸鱼' : from === ownerId ? OWN() : (event.sender?.card || event.sender?.nickname || '');
+    const senderName = from === fishId ? '小鲸鱼' : from === ownerId ? OWN() : sanmeiId && from === sanmeiId ? '三妹' : (event.sender?.card || event.sender?.nickname || '');
     const imageLabel = stickerLabelsOf(event, senderName);
     const ex = wantsHer ? await expandEvent(event, { imageLabel }) : { text: eventText(event, { imageLabel }), imgs: eventImages(event), logText: eventText(event) };
     let line = ex.text;
@@ -2928,16 +3053,17 @@ async function main() {
     if (lyricNote) line = `${line} ${lyricNote}`;
     const memeNote = cfg.memeBook?.enabled === false ? '' : await memeBook.noteFor(eventText(event), { sessionKey: `group:${gid}`, audience: memeAudience(`group:${gid}`) }); // 2026-10-30 梗本（聊天记录里记的仍是原话）
     if (memeNote) line = `${line} ${memeNote}`;
-    if (houseIds.has(gid) && from === fishId) { // 2026-11-08 交错：她开始想之后你又说过话，她这句可能在回你更早那句
+    const crossWho = from === fishId ? 'fish' : sanmeiId && from === sanmeiId ? 'sanmei' : ''; // 12-16 三妹的话也标
+    if (houseIds.has(gid) && crossWho) { // 2026-11-08 交错：她开始想之后你又说过话，她这句可能在回你更早那句
       const g1 = groups.get(gid);
-      const cross = crossNote({ other: readHouseTurn(houseTurnFile(path.join(HERE, '..'), 'fish')), mySent: (g1?.lines || []).filter((x) => x.who === '你'), arrivedAt: Date.now(), name: '小鲸鱼' });
+      const cross = crossNote({ other: readHouseTurn(houseTurnFile(path.join(HERE, '..'), crossWho)), mySent: (g1?.lines || []).filter((x) => x.who === '你'), arrivedAt: Date.now(), name: HOUSE_NAME[crossWho] });
       if (cross) line = `${line} ${cross}`;
     }
     // 图一到就开始下（醒着才下；睡着时等醒了再说）。人多的慢群（slowGroups）只预取叫她的那条，别的等真要看再下
     if (!asleep() && ex.imgs?.length && (wantsHer || !cfg.slowGroups?.[gid])) prefetchImages(ex.imgs.slice(wantsHer ? -VIEW_BATCH : 0, wantsHer ? undefined : 3).map((im) => ({ ...im, mid: im.mid ?? event.message_id ?? null }))); // 2026-11-10 叫她的那条多下几张（留的是最后 VIEW_BATCH 张，见 planImages）
-    // 别人名字里带「老大」这类叫法的注一句（2026-10-25 小鲸鱼把「群友220」当成了老大）
+    // 别人名字里带「老大」这类叫法的注一句（2026-10-25 小鲸鱼把「群友237」当成了老大）
     const rawWho = event.sender?.card || event.sender?.nickname || from;
-    const who = from === fishId ? '小鲸鱼' : from === ownerId ? OWN() : ((/老大|主人/.test(rawWho) || String(rawWho).includes(OWN())) ? `${rawWho}（不是${OWN()}）` : rawWho);
+    const who = from === fishId ? '小鲸鱼' : from === ownerId ? OWN() : sanmeiId && from === sanmeiId ? '三妹' : ((/老大|主人/.test(rawWho) || String(rawWho).includes(OWN())) ? `${rawWho}（不是${OWN()}）` : rawWho);
     if (from && rawWho && from !== fishId && from !== ownerId) { heartNameIds.set(String(rawWho), String(from)); if (heartNameIds.size > 500) heartNameIds.delete(heartNameIds.keys().next().value); } // 2026-11-01 心里的感觉按名字认人
     const dir = groupDirection(gid, event, from, who);
     groupLine(gid, who, line, event.message_id ?? null, ex.imgs || [], from, wantsHer, dir ? dir === '在叫你' : mentionsSister(event, cfg.selfQQ, myMsgIds), dir); // wantsHer = 这条会叫她（@ / 小房子里的家人 / 冲小鲸鱼），带图时优先给她看这条的图
@@ -2945,13 +3071,16 @@ async function main() {
     heardAt[`group:${gid}`] = Date.now();
     hormoneIncoming({ from, gid, text: ex.logText ?? line, directed: mentionsSister(event, cfg.selfQQ, myMsgIds), atMe: atsSister(event, cfg.selfQQ, myMsgIds), via: hormoneViaOf(event), hasReply: hasReplySeg(event) }); // 2026-10-29 第五批：激素影子记录
     if (from === fishId && event.message_id != null) { fishMsgIds.add(String(event.message_id)); if (fishMsgIds.size > 300) fishMsgIds.delete(fishMsgIds.values().next().value); }
+    if (sanmeiId && from === sanmeiId && event.message_id != null) { sanmeiMsgIds.add(String(event.message_id)); if (sanmeiMsgIds.size > 300) sanmeiMsgIds.delete(sanmeiMsgIds.values().next().value); }
     const forFish = from !== ownerId && hostileToFish(event, fishId, fishMsgIds);
+    if (houseFam && !inHouse && !forFish) { houseGlance.heard(); return; } // 2026-12-17 小房子里没叫到你：只记着，15 分钟保底
+    if (houseFam) houseGlance.woke();
     if (!forFish && !inHouse && !mentionsSister(event, cfg.selfQQ, myMsgIds)) { maybeLurk(gid); return; }
     if (!forFish && impressions.ignored(from) && !apologizing(line)) { log(`懒得理 ${who}（${from}），只记不叫醒`); return; }
     const sorry = impressions.scoreOf(from) < 0 && apologizing(line);
     chatLog(who, ex.logText ?? line, `group:${gid}`);
     if (asleep()) { noteAsleep(`group:${gid}`, who, forFish ? `${line}（像是在冲小鲸鱼）` : line); return; }
-    scheduleGroupWake(gid, { who, from, inHouse, forFish, sorry, directed: mentionsSister(event, cfg.selfQQ, myMsgIds) });
+    scheduleGroupWake(gid, { who, from, inHouse, forFish, sorry, directed: (Boolean(houseCall) && houseCall !== 'follow') || mentionsSister(event, cfg.selfQQ, myMsgIds) });
   });
 
   /**
@@ -3022,9 +3151,9 @@ async function main() {
       if (houseNow && g0.housePendingSince) {
         const ht = cfg.houseTiming || {};
         const capMs = ((Number(ht.sisterMaxWaitSec) || 30) + (Number(ht.sisterYieldMaxSec) || 40)) * 1e3;
-        const other = fishHouseTurn();
-        if (Date.now() - g0.housePendingSince < capMs && shouldYield({ mySince: g0.housePendingSince, other, tieYield: true })) {
-          if (!g0.houseYielding) { g0.houseYielding = true; log(`小房子：小鲸鱼${other.state === 'thinking' ? '正往外发' : '先排上了'}，等一下再开口`); }
+        const y = yieldToWhom({ me: 'sister', mySince: g0.housePendingSince, others: otherHouseTurns() }); // 12-16 三个人：一样早时妹妹先、你再、三妹最后（src/house-turns.js）
+        if (Date.now() - g0.housePendingSince < capMs && y) {
+          if (!g0.houseYielding) { g0.houseYielding = true; log(`小房子：${HOUSE_NAME[y.who] || y.who}${y.sending ? '正往外发' : '先排上了'}，等一下再开口`); }
           groupTimers[gid] = setTimeout(fire, 1000);
           return;
         }
@@ -3073,6 +3202,7 @@ async function main() {
     const why = ctx.forFish ? '里好像有人在冲小鲸鱼（是玩笑还是真找茬你自己判断；真找茬就护着她，完了可以用 qq_impression 给他记一笔）'
       : ctx.sorry ? `里你印象不好的 ${ctx.sorryWho || who} 好像在道歉（原不原谅看你自己：可以原谅，也可以还记着、继续不理他）`
       : ctx.poke && !ctx.directed ? (ctx.pokedMe ? `里${who}拍了拍你` : '里有人拍了拍别人')
+      : ctx.inHouse && ctx.glance && !ctx.who ? '（你们的小房子）里有一阵没人叫你的话了，你来看一眼' // 2026-12-17 保底
       : ctx.inHouse ? `（你们的小房子）里${who}${ctx.directed ? '在跟你说话' : '说话了'}` // 2026-11-10：没 @ 没引用没叫她就只说「说话了」，原来一律「在跟你说话」，老爹跟群友聊也这么写
       : '里有人叫你';
     const pics = await groupImages(g);
@@ -3127,12 +3257,13 @@ async function main() {
     const from = String(event?.user_id ?? '');
     if (from === String(event?.self_id ?? '')) return;
     await hearRecords(event);
-    if (from !== fishId && from !== ownerId) return;
-    let { text: line, imgs, logText } = await expandEvent(event, { imageLabel: stickerLabelsOf(event, from === fishId ? '小鲸鱼' : OWN()) }); // 2026-10-29 表情本
+    const peer = peerOf(from); // 2026-12-15 三妹也放行
+    if (!peer) return;
+    let { text: line, imgs, logText } = await expandEvent(event, { imageLabel: stickerLabelsOf(event, peerName(peer)) }); // 2026-10-29 表情本
     if (!line) return;
-    const lyricNote = await lyricRadar.noteFor(eventText(event), { sessionKey: from === fishId ? 'fish' : 'owner' }); // 2026-10-30 歌词雷达（聊天记录里记的仍是原话）
+    const lyricNote = await lyricRadar.noteFor(eventText(event), { sessionKey: peer }); // 2026-10-30 歌词雷达（聊天记录里记的仍是原话）
     if (lyricNote) line = `${line} ${lyricNote}`;
-    const memeNote = cfg.memeBook?.enabled === false ? '' : await memeBook.noteFor(eventText(event), { sessionKey: from === fishId ? 'fish' : 'owner' }); // 2026-10-30 梗本（聊天记录里记的仍是原话）
+    const memeNote = cfg.memeBook?.enabled === false ? '' : await memeBook.noteFor(eventText(event), { sessionKey: peer }); // 2026-10-30 梗本（聊天记录里记的仍是原话）
     if (memeNote) line = `${line} ${memeNote}`;
     hormoneIncoming({ from, text: logText ?? line, via: hormoneViaOf(event), hasReply: hasReplySeg(event) }); // 2026-10-29 第五批：激素影子记录（睡着时来的也算）
     if (asleep() && from === ownerId && !sleepWakeLive()) { // 2026-11-02 转真后：叫不叫得醒在 hormoneIncoming 里按睡眠阶段判过了
@@ -3143,15 +3274,17 @@ async function main() {
       log('睡着了，老大来私聊，叫醒她');
       syncHormoneSleep();
     }
-    if (asleep()) { chatLog(from === fishId ? '小鲸鱼' : OWN(), logText ?? line, from === fishId ? 'fish' : 'owner'); noteAsleep(from === fishId ? 'fish' : 'owner', from === fishId ? '小鲸鱼' : OWN(), line); return; }
+    if (asleep()) { chatLog(peerName(peer), logText ?? line, peer); noteAsleep(peer, peerName(peer), line); return; }
     const mid = event.message_id ?? null;
     if (imgs?.length) prefetchImages(imgs.map((im) => ({ ...im, mid: im.mid ?? mid })));
-    heardAt[from === fishId ? 'fish' : 'owner'] = Date.now();
-    if (from === fishId) { chatLog('小鲸鱼', logText ?? line, 'fish'); queue('fish', line, imgs, mid); } else if (from === ownerId) { chatLog(OWN(), logText ?? line, 'owner'); queue('owner', line, imgs, mid); }
+    heardAt[peer] = Date.now();
+    chatLog(peerName(peer), logText ?? line, peer);
+    queue(peer, line, imgs, mid);
   });
   // 拍一拍（2026-10-29 主人：姐姐原来完全不管拍一拍）。拍她 = 被叫；睡着时只有老大私聊拍能叫醒；别人互相拍默认只记一行（pokeOthers 开了才叫醒）。
   async function pokeName(gid, id) {
     if (id === fishId) return '小鲸鱼';
+    if (sanmeiId && id === sanmeiId) return '三妹';
     if (id === ownerId) return OWN();
     if (id === String(cfg.selfQQ)) return '你';
     if (!gid) return '有人';
@@ -3159,7 +3292,7 @@ async function main() {
     return '有人';
   }
   async function handlePoke(event) {
-    const pokeOpts = { selfId: cfg.selfQQ, fishId, ownerId, pokeOthers: cfg.pokeOthers === true, allowGroup: (g) => groups.has(g) || allowedGroupIds().has(g) };
+    const pokeOpts = { selfId: cfg.selfQQ, fishId, ownerId, sanmeiId, pokeOthers: cfg.pokeOthers === true, allowGroup: (g) => groups.has(g) || allowedGroupIds().has(g) };
     let d = pokeDecision(event, { ...pokeOpts, asleep: asleep() });
     if (d.action === 'ignore') return;
     const gid = d.where.startsWith('group:') ? d.where.slice(6) : '';
@@ -3171,12 +3304,13 @@ async function main() {
     if (d.action === 'record') { log(`${line}（别人互相拍，只记下）`); return; }
     // 2026-11-02 转真：老大在哪拍、妹妹在私聊 / 小房子拍，都算肢体接触，按睡眠阶段决定醒不醒（深睡也可能被拍醒）
     if (asleep() && d.pokedMe) {
-      const stim = { kind: 'poke', fromOwner: d.sender === ownerId, fromSister: d.sender === fishId, house: Boolean(gid) && houseIds.has(gid), private: !gid };
+      const pokeSanmei = Boolean(sanmeiId) && d.sender === sanmeiId; // 2026-12-16 三妹跟妹妹一样算姐妹
+      const stim = { kind: 'poke', fromOwner: d.sender === ownerId, fromSister: d.sender === fishId || pokeSanmei, house: Boolean(gid) && houseIds.has(gid), private: !gid };
       const live = sleepWakeLive();
       const verdict = live ? sleepStages.judge(stim) : null;
       const woke = live ? verdict?.wake === true : d.wakeFromSleep === true;
       sleepStages.stimulus({ ...stim, actualWake: woke });
-      if (live && woke && wakeBySleepStage(verdict, d.sender === ownerId ? OWN() : '小鲸鱼', '拍')) d = pokeDecision(event, { ...pokeOpts, asleep: false });
+      if (live && woke && wakeBySleepStage(verdict, d.sender === ownerId ? OWN() : pokeSanmei ? '三妹' : '小鲸鱼', '拍')) d = pokeDecision(event, { ...pokeOpts, asleep: false });
       else if (live && d.wakeFromSleep) d = { ...d, wakeFromSleep: false, action: 'note' };
     }
     const peer = gid ? `group:${gid}` : d.where;
@@ -3193,7 +3327,7 @@ async function main() {
     if (!gid) { heardAt[peer] = Date.now(); queue(peer, line, [], null); return; }
     if (impressions.ignored(d.sender)) { log(`懒得理 ${actor}（${d.sender}）的拍一拍，只记不叫醒`); return; }
     heardAt[peer] = Date.now();
-    const inHouse = houseIds.has(gid) && (d.sender === fishId || d.sender === ownerId);
+    const inHouse = houseIds.has(gid) && (d.sender === fishId || d.sender === ownerId || (sanmeiId && d.sender === sanmeiId)); // 12-16 三妹在小房子拍也算家里人
     scheduleGroupWake(gid, { who: actor, from: d.sender, inHouse, poke: true, pokedMe: d.pokedMe, directed: false });
   }
   bot.onNotice?.('notify', async (event) => {
@@ -3211,6 +3345,7 @@ async function main() {
     if (asleep()) return 'sleep';
     const k = String(liveNow?.key || '');
     if (k === `private:${ownerId}`) return 'owner';
+    if (sanmeiId && k === `private:${sanmeiId}`) return 'sanmeiTalk'; // 12-16 跟三妹私聊：在白珑屋门口
     if (k === `private:${fishId}`) return 'sisters';
     if (k.startsWith('group:')) return houseIds.has(k.slice(6)) ? 'house' : 'group';
     try { if (cowatch?.watching()) return 'cowatch'; } catch { /* 不算 */ }
@@ -3239,7 +3374,7 @@ async function main() {
       for (const n of names) {
         const gname = n.includes('-群') ? n.slice(n.indexOf('-群') + 2, -3) : '';
         // 群名不知道时文件名里是群号：小房子认得出就叫小房子，别的叫群名（11-01：当下里出现过「群「10034」」）
-        const where = n.includes('-老大') ? `和${OWN()}` : gname ? (/^\d+$/.test(gname) ? ((cfg.houseGroups || []).map(String).includes(gname) ? '小房子' : (groups.get(gname)?.name ? `群「${groups.get(gname).name}」` : '某个群')) : `群「${gname}」`) : '和小鲸鱼';
+        const where = n.includes('-老大') ? `和${OWN()}` : n.includes('-三妹') ? '和三妹' : gname ? (/^\d+$/.test(gname) ? ((cfg.houseGroups || []).map(String).includes(gname) ? '小房子' : (groups.get(gname)?.name ? `群「${groups.get(gname).name}」` : '某个群')) : `群「${gname}」`) : '和小鲸鱼';
         let lines = [];
         try { lines = fs.readFileSync(path.join(CHATLOG_DIR, n), 'utf8').split('\n'); } catch { lines = []; }
         for (const l of lines) {
@@ -3380,6 +3515,7 @@ async function main() {
       const resolve = (name) => {
         const n = String(name || '').trim();
         if (/^(老大|主人)$/.test(n) || n === OWN()) return ownerId;
+        if (sanmeiId && /三妹|白珑|珑珑/.test(n)) return sanmeiId; // 12-16 心里写三妹 / 白珑 / 珑珑，认成三妹（她在 exempt 里：印象照记，不会被无视）
         if (/小鲸鱼|妹妹/.test(n)) return fishId;
         if (heartNameIds.has(n)) return heartNameIds.get(n);
         for (const [k, v] of heartNameIds) if (n.length >= 2 && k.length >= 2 && (k.includes(n) || n.includes(k))) return v;
@@ -3541,7 +3677,7 @@ async function main() {
       serial(async () => {
         const now = bjLabel(bjParts(Date.now(), clockSkewMs()));
         const log2 = st.asleepLog || [];
-        const label = (w) => (w === 'fish' ? '小鲸鱼私聊' : w === 'owner' ? '老大私聊' : `群「${groups.get(w.slice(6))?.name || w.slice(6)}」`);
+        const label = (w) => (w === 'fish' ? '小鲸鱼私聊' : w === 'owner' ? '老大私聊' : w === 'sanmei' ? '三妹私聊' : `群「${groups.get(w.slice(6))?.name || w.slice(6)}」`);
         const digest = asleepDigest(log2, label);
         const hours = ((Date.now() - slept.since) / 3600e3).toFixed(1);
         log(`睡醒了（睡了 ${hours} 小时，攒了 ${log2.length} 条）`);

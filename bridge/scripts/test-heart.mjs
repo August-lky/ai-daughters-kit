@@ -17,9 +17,9 @@ const p = heartPrompt({ who: 'fish', clock: '10-31 14:00', soulCore: '我怕的�
 assert.match(p, /^【心】这里不是在跟谁说话，是你自己心里。现在是 10-31 14:00。/);
 assert.match(p, /【灵魂内核】\n我怕的：被丢下/);
 assert.match(p, /【上次想过以后发生的事】\n小房子 \[13:10\] 姐姐：晚上一起守灯/);
-assert.match(p, /想找 老大 \/ 姐姐 \/ 小房子/);
+assert.match(p, /想找 老大 \/ 姐姐 \/ 三妹 \/ 小房子/); // 2026-12-16 三妹也在候选里
 assert.doesNotMatch(p, /【上次心里想的】/, '没有就不写');
-assert.match(heartPrompt({ who: 'sister', clock: 'x' }), /想找 老大 \/ 妹妹 \/ 小房子/);
+assert.match(heartPrompt({ who: 'sister', clock: 'x' }), /想找 老大 \/ 妹妹 \/ 三妹 \/ 小房子/);
 assert.match(heartPrompt({ who: 'sister', clock: 'x' }), /【上次想过以后】没什么特别的事/);
 ok('拼提示：自己、身上、发生的事都在；姐妹俩能找的人不一样');
 
@@ -35,13 +35,13 @@ ok('解析：心里话 + 一条冲动；没有 / 找错人 / 没写轻重都处�
 
 // 2026-11-01 印象是潜意识里的感觉：心里写「感觉：」行，程序记进印象；谁都算（包括老大）；原不原谅看她的性子
 {
-  const r2 = parseHeart('今天群里乱。\n感觉：群友200｜远了很多｜又追着骂妹妹\n感觉：老大｜近一点｜他护着我们\n感觉：路人甲｜远一点\n感觉：第四个｜近一点｜多的不要\n冲动：没有', 'sister');
+  const r2 = parseHeart('今天群里乱。\n感觉：群友215｜远了很多｜又追着骂妹妹\n感觉：老大｜近一点｜他护着我们\n感觉：路人甲｜远一点\n感觉：第四个｜近一点｜多的不要\n冲动：没有', 'sister');
   assert.equal(r2.thought, '今天群里乱。', '感觉行不算心里话');
-  assert.deepEqual(r2.feelings.map((f) => [f.name, f.delta]), [['群友200', -2], ['老大', 1], ['路人甲', -1]], '最多三行；「很多」算两档');
+  assert.deepEqual(r2.feelings.map((f) => [f.name, f.delta]), [['群友215', -2], ['老大', 1], ['路人甲', -1]], '最多三行；「很多」算两档');
   const calls = [];
-  const ids = { 群友200: '10267', 老大: '10100' };
+  const ids = { 群友215: '10301', 老大: '10111' };
   const felt = applyFeelings(r2.feelings, { resolve: (n) => ids[n] || '', update: (id, o) => calls.push([id, o.delta, o.note]) });
-  assert.deepEqual(calls.map((c) => [c[0], c[1]]), [['10267', -2], ['10100', 1]], '认不出的（路人甲）就算了');
+  assert.deepEqual(calls.map((c) => [c[0], c[1]]), [['10301', -2], ['10111', 1]], '认不出的（路人甲）就算了');
   assert.match(calls[0][2], /^（心里）又追着骂妹妹/);
   assert.equal(felt.length, 2);
   assert.match(heartPrompt({ who: 'fish', clock: 'x' }), /原不原谅、记多久，都是你自己心里的事/);

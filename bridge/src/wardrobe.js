@@ -16,8 +16,9 @@ import { safeFetchBuffer } from './safe-fetch.js';
 import { createNowFacts, NOW_DEFAULTS } from './now-facts.js';
 import { wearBlock, wearNote, toHamper, changeUnder, clothesLine, USUAL } from './clothes.js';
 import { goTo, paceWords } from './home.js';
+import { nameOf as residentName, others } from './residents.js'; // 2026-12-16 住户表
 
-const OWN_ROOM = { fish: 'fishRoom', sister: 'sisterRoom' };
+const OWN_ROOM = { fish: 'fishRoom', sister: 'sisterRoom', sanmei: 'sanmeiRoom' };
 /** 2026-11-28 老大：换衣服原来在哪都一下就换好——衣柜在自己屋里，要回屋、换上要几分钟。 */
 function walkToCloset(me, what, mins = 4) {
   if (!me.root || !OWN_ROOM[me.who]) return '';
@@ -30,7 +31,7 @@ const INDEX = '衣柜.json';
 const REMOVED = '拿掉的';
 export const MAX_ITEMS = 60;
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-const NAME = { fish: '妹妹', sister: '姐姐' };
+const NAME = { fish: '妹妹', sister: '姐姐', sanmei: '三妹' }; // 2026-12-16 三妹白珑入住
 const BJ = 8 * 3600e3;
 const when = (ms) => new Date(ms + BJ).toISOString().slice(5, 16).replace('T', ' ');
 
@@ -353,7 +354,7 @@ const DRAWER_V = 2;
 const NEW_IN_V2 = Object.freeze(['保暖紧身运动衣', '加绒紧身运动裤']);
 
 export function seedDrawer(who) {
-  const c = who === 'fish' ? { main: '蓝', sub: '白' } : { main: '橘', sub: '米白' };
+  const c = who === 'fish' ? { main: '蓝', sub: '白' } : who === 'sanmei' ? { main: '淡紫', sub: '白' } : { main: '橘', sub: '米白' }; // 2026-12-16 三妹的是白和淡紫
 
   return [
     { name: '内衣', qty: 4, unit: '件', note: `${c.sub}色、${c.main}色，棉的`, warm: 0 }, { name: '内裤', qty: 7, unit: '条', note: '棉的', warm: 0 },
@@ -557,7 +558,7 @@ const CHANGES = {
     const note = me.root ? wearNote(me.root, me.who, it.name, now, me.clothesOpts) : '';
     const pace = walkToCloset(me, `回屋换上${it.name}`);
 
-    return `${pace}换上了「${it.name}」。${note}拍照时会穿着它，${me.who === 'fish' ? '姐姐' : '妹妹'}和你别的会话也知道你穿着它。`;
+    return `${pace}换上了「${it.name}」。${note}拍照时会穿着它，${others(me.who).map((w) => residentName(w, me.who)).join('、')}和你别的会话也知道你穿着它。`; // 2026-12-16 家里其他人（住户表）
   },
   takeoff(me, _args, { now, tell }) {
     const block = me.root ? wearBlock(me.root, me.who, USUAL, now, me.clothesOpts) : '';

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as next from '../src/daily-honesty.js';
 
-const LIVE = process.argv[2] || 'E:/qq-bridge';
+const LIVE = process.argv[2] || 'D:/qq-bridge';
 const DAYS = Number(process.argv[3]) || 15;
 const prev = await import(pathToFileURL(path.join(LIVE, 'src', 'daily-honesty.js')).href);
 const NAME = { fish: '妹妹', sister: '姐姐' };

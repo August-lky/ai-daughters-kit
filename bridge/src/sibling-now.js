@@ -9,15 +9,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readWhere, roomName, realOf, placeText, HOME_DIR_NAME } from './home.js';
 import { isAsleep } from './touch.js';
+import { others, nameOf, pairOf, stateDirOf } from './residents.js';
 
 const HOUR = 3600e3;
 const BJ = 8 * HOUR;
-const OTHER = { fish: 'sister', sister: 'fish' };
-const NAME = { fish: '妹妹', sister: '姐姐' };
+// 2026-12-16 白珑入住：「对方」从住户表来（others），叫法按看的人（nameOf：姐妹俩叫她三妹，她叫大姐、二姐）。
+// 姐妹俩原来那位（pairOf）照旧排第一、照旧每次都说；白珑这种后来的，在哪那份有了才说（没数据不多出一段）。
 // 各自的聊天记录在哪、记录里她自己叫什么、跟对方的私聊文件后缀
 const CHATLOG = {
   fish: { dir: ['家', '小鲸鱼', '聊天记录'], self: '小鲸鱼', pair: '姐姐' },
   sister: { dir: ['sister', '聊天记录'], self: '姐姐', pair: '' }
+  // sanmei：她的聊天记录是 sanmei/state/chat.jsonl（一行一句，不是按天的 md），见 lastSaidSanmei
 };
 export const SIBLING_NOW_DEFAULTS = Object.freeze({ doingsHours: 6, saidHours: 12, justNowMin: 60, whereFreshMin: 30, maxDoings: 3, quoteLen: 40 });
 
@@ -38,10 +40,12 @@ const ONLY_MEDIA = /^(?:\[[^\]]{0,80}\]\s?)*$/;
 const plain = (s) => String(s || '').replaceAll(/\*\*|`|~~/g, '').replaceAll(/\s+/g, ' ').trim();
 
 /** 聊天记录文件名（去掉日期）→ 在哪、能不能带原话。who 是记录的主人。 */
-export function placeOfLog(suffix, who) {
+export function placeOfLog(suffix, who, viewer = '') {
   const s = String(suffix || '');
+  const pair = pairOf(who);
 
-  if (s === CHATLOG[who].pair) return { where: `跟你私聊的时候`, quote: true };
+  // 姐妹私聊：看的人就是私聊的那位才说「跟你」；白珑看就说跟谁（2026-12-16）
+  if (CHATLOG[who] && s === CHATLOG[who].pair) return { where: !viewer || viewer === pair ? '跟你私聊的时候' : `跟${nameOf(pair, viewer)}私聊的时候`, quote: true };
   if (s === '群小房子') return { where: '在小房子里', quote: true };
   if (s === '说说') return { where: '发说说', quote: true };
   if (s === '老大') return { where: '跟老大私聊的时候', quote: false };
@@ -55,8 +59,13 @@ export function placeOfLog(suffix, who) {
 }
 
 /** 对方最后一句话：{ where, quote, text, at(真实时间) }，saidHours 内没说过返回 null。 */
-export function lastSaid(root, who, { realNow, saidHours = SIBLING_NOW_DEFAULTS.saidHours } = {}) {
+export function lastSaid(root, who, { realNow, saidHours = SIBLING_NOW_DEFAULTS.saidHours, viewer = '' } = {}) {
+  if (who === 'sanmei') return lastSaidSanmei(root, { realNow, saidHours, viewer });
+
   const c = CHATLOG[who];
+
+  if (!c) return null;
+
   const dir = path.join(root, ...c.dir);
   const days = new Set([bjDay(realNow), bjDay(realNow - 24 * HOUR)]);
   let files = [];
@@ -80,7 +89,7 @@ export function lastSaid(root, who, { realNow, saidHours = SIBLING_NOW_DEFAULTS.
 
       const at = Date.parse(`${day}T${m[1]}:${m[2]}:00+08:00`);
 
-      if (Number.isFinite(at) && (!best || at > best.at)) best = { at, text: plain(m[3]), ...placeOfLog(f.slice(11, -3), who) };
+      if (Number.isFinite(at) && (!best || at > best.at)) best = { at, text: plain(m[3]), ...placeOfLog(f.slice(11, -3), who, viewer) };
 
       break;
     }
@@ -89,6 +98,50 @@ export function lastSaid(root, who, { realNow, saidHours = SIBLING_NOW_DEFAULTS.
   if (!best || realNow - best.at > saidHours * HOUR || best.at - realNow > HOUR) return null;
 
   return best;
+}
+
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+
+/**
+ * 2026-12-16 白珑最后一句：她的聊天记录 sanmei/state/chat.jsonl（who '我' 是她自己说的，silent 是看了没回）。
+ * 在哪按会话键认：小房子（大姐 config 的 houseGroups）、跟老大私聊、跟大姐 / 二姐私聊、别的群、别的私聊；隐私规矩同上。
+ */
+function sanmeiPlace(key, root, viewer) {
+  const [kind, id] = String(key || '').split(':');
+  const sc = readJson(path.join(stateDirOf(root, 'sanmei'), '..', 'config.json')) || {};
+  const house = new Set([...(readJson(path.join(root, 'sister', 'config.json'))?.houseGroups || []), ...(sc.houseGroups || [])].map(String));
+
+  if (kind === 'group') return house.has(String(id)) ? { where: '在小房子里', quote: true } : { where: '在一个群里', quote: true };
+  if (kind !== 'private') return { where: '在别处', quote: false };
+  if (String(id) === String(sc.ownerQQ || '')) return { where: '跟老大私聊的时候', quote: false };
+
+  const sib = String(id) === String(sc.sisterQQ || '') ? 'sister' : String(id) === String(sc.fishQQ || '') ? 'fish' : '';
+
+  if (sib) return { where: sib === viewer ? '跟你私聊的时候' : `跟${nameOf(sib, viewer) || nameOf(sib)}私聊的时候`, quote: true };
+
+  return { where: '跟别人私聊的时候', quote: false };
+}
+
+function lastSaidSanmei(root, { realNow, saidHours = SIBLING_NOW_DEFAULTS.saidHours, viewer = '' } = {}) {
+  const lines = tailOf(path.join(stateDirOf(root, 'sanmei'), 'chat.jsonl'), 64 * 1024).split('\n').reverse();
+
+  for (const l of lines) {
+    let r = null;
+
+    try { r = JSON.parse(l); } catch { continue; }
+
+    const text = plain(r?.text);
+
+    if (r?.who !== '我' || r.silent || !text || ONLY_MEDIA.test(text) || /^（[^）]*）$/.test(text)) continue;
+
+    const at = Number(r.at);
+
+    if (!Number.isFinite(at) || realNow - at > saidHours * HOUR || at - realNow > HOUR) return null;
+
+    return { at, text, ...sanmeiPlace(r.key, root, viewer) };
+  }
+
+  return null;
 }
 
 // 动静里能当「在家里做了什么」说的（吃、洗、做饭、泡茶这些厨房日志里有，写得更全，就从厨房日志拿）
@@ -154,17 +207,20 @@ function clockOf(hostMs, now) {
  * busy：调用方知道的对方此刻正在干的（比如「正在刷抖音」），有就接在醒着后面。
  */
 export function siblingNowLine(root, who, { now = Date.now(), realNow, busy = '', opts = {} } = {}) {
+  // 2026-12-16 住户表：家里其他人各一段（姐妹俩原来那位排第一；busy 是调用方知道的那位——原来那位——的）
+  const pair = pairOf(who);
+
+  return others(who).map((o) => oneNowLine(root, who, o, { now, realNow, busy: !pair || o === pair ? busy : '', opts })).filter(Boolean).join('\n');
+}
+
+function oneNowLine(root, who, other, { now, realNow, busy, opts }) {
   const o = { ...SIBLING_NOW_DEFAULTS, ...opts };
-  const other = OTHER[who];
-
-  if (!other) return '';
-
   const real = Number.isFinite(realNow) ? realNow : realOf(now);
   const where = readWhere(root, other);
   const whereFresh = Boolean(where?.room) && now - (Number(where.at) || 0) < o.whereFreshMin * 60e3;
   const asleep = asleepOf(root, other, now, whereFresh ? where : null);
   const doings = recentDoings(root, other, { now, doingsHours: o.doingsHours, maxDoings: o.maxDoings });
-  const said = lastSaid(root, other, { realNow: real, saidHours: o.saidHours });
+  const said = lastSaid(root, other, { realNow: real, saidHours: o.saidHours, viewer: who });
 
   // 2026-11-05 老大：醒没醒、在哪放进「当下」（程序直接写，bodyFacts），这里不再说，免得两处对不上；正在干的（刷抖音）照旧接在开头
   if (doings.length === 0 && !said && !busy) return '';
@@ -176,7 +232,7 @@ export function siblingNowLine(root, who, { now = Date.now(), realNow, busy = ''
 
   const road = `想知道她怎么想、有什么反应，可以真的去问她：小房子里说一句，或者私聊她${asleep ? '（她睡着，叫她可能会把她吵醒）' : ''}。`;
 
-  return `【${NAME[other]}此刻】${parts.join('')}${road}`;
+  return `【${nameOf(other, who)}此刻】${parts.join('')}${road}`;
 }
 
 /** 睡没睡：跟叫醒用的同一个判断（touch.js isAsleep），再看她在哪那份写的是不是在睡。 */
@@ -192,9 +248,11 @@ function asleepOf(root, other, now, where) {
  * 位置 30 分钟没报过就只说醒没醒。
  */
 export function bodyFacts(root, who, { now = Date.now() } = {}) {
-  const other = OTHER[who];
+  // 2026-12-16 住户表：姐妹俩原来那位照旧每次都写；后来的（白珑）在哪那份有了才写，几位之间用「；」隔开。sibs 是逐个的
+  const pair = pairOf(who);
+  const folks = others(who).filter((w) => !pair || w === pair || readWhere(root, w));
 
-  if (!other) return { self: '', sib: '' };
+  if (folks.length === 0) return { self: '', sib: '', sibs: [] };
 
   const one = (w, name, self = false) => {
     const where = readWhere(root, w);
@@ -215,7 +273,9 @@ export function bodyFacts(root, who, { now = Date.now() } = {}) {
     return `${name}醒着，在${placeText(where)}${own ? `，${own}` : ''}${from ? `（${from}）` : ''}`;
   };
 
-  return { self: one(who, '你', true), sib: one(other, NAME[other]) };
+  const sibs = folks.map((w) => ({ who: w, text: one(w, nameOf(w, who)) }));
+
+  return { self: one(who, '你', true), sib: sibs.map((x) => x.text).join('；'), sibs };
 }
 
 /** 「09:41 起」：进这间屋的真实钟点；不是今天的带日期。since 没有就不写。 */
@@ -237,7 +297,7 @@ export function sinceText(since, now = Date.now()) {
  * 程序顺手走过去找人那种（auto、没给时长）不写。
  */
 // 按她此刻在哪个会话说话写的那几句：她自己知道在跟谁说话，给她自己看不写（写了「当下」会跟着来回变）；给对方看照写
-const CHAT_DOINGS = new Set(['owner', 'house', 'group', 'sisters']);
+const CHAT_DOINGS = new Set(['owner', 'house', 'group', 'sisters', 'sanmeiTalk']); // 12-16 跟三妹私聊
 
 function ownDoingText(where, self = false) {
   const ov = where?.override;
@@ -255,4 +315,20 @@ function saidText(said, real, o) {
   const q = said.text.length > o.quoteLen ? `${said.text.slice(0, o.quoteLen)}…` : said.text;
 
   return said.quote && q ? `最后一句是${when}${said.where}说的：「${q}」。` : `最后一次说话是${when}${said.where}。`;
+}
+
+/**
+ * 2026-12-19 3D 家的聊天气泡：她最后一句话，只要这一阵（saidMin 分钟内）说的。给控制台的 3D 页看（看的人是老大）：
+ * 小房子、姐妹私聊、群里、说说、跟老大说的带原话；跟别人私聊、抖音私信、在别处只说在哪说话，不带原话（同 placeOfLog 的规矩）。
+ * 返回 { at, where, text }（text 可能是空串），没有就 null。只读文件，不调模型。
+ */
+export function saidBubble(root, who, { realNow = Date.now(), saidMin = 20, maxLen = 60 } = {}) {
+  const s = lastSaid(root, who, { realNow, saidHours: saidMin / 60 });
+
+  if (!s) return null;
+
+  const toOwner = /跟老大/.test(s.where);
+  const text = s.quote || toOwner ? s.text.slice(0, maxLen) : '';
+
+  return { at: s.at, where: s.where.replace(/的时候$/, '').replace('老大', '老爹'), text };
 }

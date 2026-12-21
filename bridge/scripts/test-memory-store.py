@@ -322,11 +322,15 @@ try:
     c_all = store.export_events(ST, out_dir / "all", everything=True)
     c1 = store.export_events(ST, out_dir)
     c2 = store.export_events(ST, out_dir)
-    def ev_lines(d, owner="whale"):           # 2026-11-12 按月拆：events-<owner>/<YYYY-MM>.jsonl
+    def ev_lines(d, owner="whale"):           # 2026-11-12 按月拆，2026-12-08 改按天：events-<owner>/<YYYY-MM-DD>.jsonl
         return [l for f in store._event_files(d, owner) for l in f.read_text(encoding="utf-8").splitlines()]
     assert c1 == c2 and c_all["whale"] > c1["whale"] > 3 and list((out_dir / "events-whale").glob("*.jsonl")), (c_all, c1, c2)
     assert not (out_dir / "events-whale.jsonl").exists() and len(ev_lines(out_dir)) == c1["whale"]
-    assert all(re.fullmatch(r"\d{4}-\d{2}", p.stem) for p in (out_dir / "events-whale").glob("*.jsonl"))
+    assert all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem) for p in (out_dir / "events-whale").glob("*.jsonl"))
+    # 2026-12-08：之前按月导出的旧文件，再导一次要清掉；按月的旧备份照样能导回来
+    (out_dir / "events-whale" / "2020-01.jsonl").write_text("", encoding="utf-8")
+    store.export_events(ST, out_dir)
+    assert not (out_dir / "events-whale" / "2020-01.jsonl").exists()
     kinds = {(json.loads(l)["kind"], json.loads(l)["source"] == "live") for l in ev_lines(out_dir)}
     assert ("hormone", False) in kinds and ("tool", False) in kinds and ("msg_out", True) in kinds, kinds
     assert not any(k in ("msg_in", "msg_out", "moment") and not live for k, live in kinds), "默认不带能从 md 重新生成的消息和瞬间；live 的照带"

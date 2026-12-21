@@ -19,8 +19,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHormoneShadow } from './hormone-shadow.js';
-import { interestsFromPersona, selfClingOf } from './hormones.js';
+import { createHormoneShadow, peerNamesOf } from './hormone-shadow.js';
+import { interestsFromPersona, peerSlotsOf, selfClingOf } from './hormones.js';
 import { advancePush, decayMood, readPush, writePush } from './mood.js';
 import { moodHurtEvents } from './bonds.js'; // 2026-11-27 委屈看她自己记的心情
 import { createNerveShadow } from './nerves.js';
@@ -29,6 +29,7 @@ import { attachPhysio, physioInputs, tonicFromPhysio } from './nerves-physio.js'
 import { createHippocampusTap } from './organs/hippocampus-organ.js'; // 2026-11-06 海马体：记了 / 想起了 → 神经图海马体节点
 import { createSensesShadow } from './senses-shadow.js'; // 2026-11-06 五感 → 感受 → 激素（影子）：只进 lv2 和身体核心，不进老模型
 import { createBrains } from './brains.js'; // 2026-11-26 亲近度进想念
+import { rootFromStateDir, isResident } from './residents.js'; // 2026-12-16 住户表：从 state 目录回项目根
 import { createShyShadow } from './meme-shy-shadow.js'; // 2026-11-06 说梗难为情（影子）：同上，只进 lv2 和身体核心
 
 const clamp01 = (x) => Math.min(1, Math.max(0, Number.isFinite(+x) ? +x : 0));
@@ -58,6 +59,7 @@ export function createHormoneFeed({
   // 2026-11-26 老大「越亲近应该会越想撒娇吧」：亲近.json（mind-shadow 写的）里老爹、姐妹的亲近度，每 5 分钟读一次递给想念
   let bondAt = 0;
   const bondsFile = (() => {
+    if (who !== 'fish' && who !== 'sister') return ''; // 2026-12-16 白珑还没有亲近（mind-shadow 没给她跑），别读到姐姐那份
     try { return path.join(createBrains(path.resolve(stateDir, who === 'sister' ? '../..' : '..')).brainOf(who === 'fish' ? 'whale' : 'sister').indexDir, '亲近.json'); } catch { return ''; }
   })();
   const refreshBonds = () => {
@@ -155,7 +157,7 @@ export function createHormoneFeed({
   // 这里每分钟取走新的（从现在起的，不补以前的），变成 { type: 'taste', intensity } 只喂神经图：舌头 → 孤束核 → 丘脑 → 岛叶。不进激素。
   // tongue.js 超过 1.5MB 会截短重写，文件变小就按新的尾巴重新对齐，不重放旧的。
   // 共享/ 在项目根：小鲸鱼的 stateDir 是 <根>/state，姐姐的是 <根>/sister/state（11-05 修：原来一律按 stateDir/.. 找，姐姐找到的是不存在的 sister/共享/，她尝到的进不了神经图）
-  const shareRoot = who === 'sister' ? path.join(stateDir, '..', '..') : path.join(stateDir, '..');
+  const shareRoot = who === 'sister' ? path.join(stateDir, '..', '..') : who === 'sanmei' ? rootFromStateDir(stateDir, who) : path.join(stateDir, '..'); // 2026-12-16 白珑的 state 也在两层下
   const tastingFile = path.join(shareRoot, '共享', '味道', `尝过-${who}.jsonl`);
   let tastingAt = -1;
   const drainTastings = () => {
@@ -263,7 +265,7 @@ export function createHormoneFeed({
   // 2026-11-06 说梗难为情（影子）：她自己给分的梗说出口 → lv2 一笔很短的；身体核心那份由 physio/shadow.js 读 meme-shy-<谁>.jsonl。
   let shyShadow = null;
 
-  if (memeShy !== false && (who === 'fish' || who === 'sister')) {
+  if (memeShy !== false && isResident(who)) { // 12-16 三妹也有
     try {
       shyShadow = createShyShadow({
         who, root: shareRoot, stateDir, onError, ...(clock ? { clock } : {}),
@@ -361,13 +363,14 @@ export function createHormoneFeed({
  * - atMe：被 @ 或被引用；nameMention：消息里叫了她的名字
  * 规则：老大私聊 → msg_from_owner；姐妹 → msg_from_sister；其余（群消息、陌生人私聊、老大在群里说话）→ group_msg，
  * 冲她来的（@ / 叫名字 / 陌生人私聊）带 toMe，并多记一条 mentioned（陌生人私聊不记 mentioned）。
+ * - sib（2026-12-16 想念按人拆开）：姐妹里是哪一位（'fish' | 'sister' | 'sanmei'），只动她那一格；不给 = 原来那一格（老行为）。
  */
-export function incomingHormoneEvents({ where = 'group', isOwner = false, isSister = false, atMe = false, nameMention = false, text = '', novelty, via } = {}) {
+export function incomingHormoneEvents({ where = 'group', isOwner = false, isSister = false, sib = '', atMe = false, nameMention = false, text = '', novelty, via } = {}) {
   const t = String(text ?? '');
   const by = via === 'voice' ? { via } : {}; // 2026-11-06 身3：QQ 语音是听到的，不是读到的，神经图从耳蜗进（hormoneViaOf 认）
 
   if (where === 'private' && isOwner) return [{ type: 'msg_from_owner', text: t, ...by }];
-  if (isSister) return [{ type: 'msg_from_sister', text: t, ...by }];
+  if (isSister) return [{ type: 'msg_from_sister', text: t, ...(sib ? { sib } : {}), ...by }];
 
   const directed = Boolean(atMe || nameMention);
   const ev = { type: 'group_msg', toMe: where === 'private' ? true : directed, text: t, ...by };
@@ -382,10 +385,13 @@ export function hormoneViaOf(event) {
   return (Array.isArray(event?.message) ? event.message : []).some((seg) => seg?.type === 'record') ? 'voice' : '';
 }
 
-/** 她发出去一条（文字、语音、表情、图片都算）→ 事件。target：'owner' | 'sister' | 'group' | 'other'（其他私聊不记）。 */
-export function sentHormoneEvent(target, text = '') {
+/**
+ * 她发出去一条（文字、语音、表情、图片都算）→ 事件。target：'owner' | 'sister' | 'group' | 'other'（其他私聊不记）。
+ * sib：发给姐妹里哪一位（2026-12-16，只动她那一格；不给 = 原来那一格）。
+ */
+export function sentHormoneEvent(target, text = '', sib = '') {
   if (target === 'owner') { const s = selfClingOf(text); return s ? { type: 'sent_to_owner', selfCling: s } : { type: 'sent_to_owner' }; } // 2026-11-26 她说自己黏不黏
-  if (target === 'sister') return { type: 'sent_to_sister' };
+  if (target === 'sister') return sib ? { type: 'sent_to_sister', sib } : { type: 'sent_to_sister' };
   if (target === 'group') return { type: 'sent_group' };
 
   return null;
@@ -507,10 +513,12 @@ export function toolHormoneEvents(name, input = {}, { ok = true } = {}) {
 /**
  * 姐姐用 qq-mcp 的发送工具发出去的 → 事件（sent_to_* / sent_group，发表情再多一条 sticker_sent）。
  * 工具在 claude 子进程里跑，桥外只看得到 toolsUsed 里的名字和参数，所以按参数 where 认对象：
- * 「老大」/「小鲸鱼」「妹妹」/ private:QQ号 / group:群号 / 群名。ctx：{ ownerId, fishId, houseIds: [], houseNames: [] }。
+ * 「老大」/「小鲸鱼」「妹妹」/ private:QQ号 / group:群号 / 群名。ctx：{ ownerId, fishId, sanmeiId, houseIds: [], houseNames: [] }。
  * 不是发送工具返回 []；认不出对象的私聊 / 群名当群消息记。
+ * 2026-12-16 想念按人拆开：发给三妹（「三妹」「白珑」/ private:她的号）记成 sent_to_sister + sib:'sanmei'；小房子里说的，
+ * 原来那一格（妹妹）照旧记一条，三妹在家另记一条 sib:'sanmei'（小房子里两位都听得到）。
  */
-export function toolSendHormoneEvents(name, input = {}, { ownerId = '', fishId = '', houseIds = [], houseNames = [] } = {}) {
+export function toolSendHormoneEvents(name, input = {}, { ownerId = '', fishId = '', sanmeiId = '', houseIds = [], houseNames = [] } = {}) {
   const n = base(name);
 
   if (!['qq_send', 'qq_send_fish_sticker', 'qq_send_voice', 'qq_send_image'].includes(n)) return [];
@@ -519,16 +527,22 @@ export function toolSendHormoneEvents(name, input = {}, { ownerId = '', fishId =
   const house = new Set((houseIds || []).map(String));
   let target = 'group';
 
+  let toSanmei = false;
+  let inHouse = false;
+
   if (where === '老大' || (ownerId && where === `private:${ownerId}`)) target = 'owner';
   else if (where === '小鲸鱼' || where === '妹妹' || (fishId && where === `private:${fishId}`)) target = 'sister';
+  else if (where === '三妹' || where === '白珑' || (sanmeiId && where === `private:${sanmeiId}`)) { target = 'sister'; toSanmei = true; }
   else if (/^private:\d+$/.test(where)) target = 'other';
-  else if (/^group:\d+$/.test(where)) target = house.has(where.slice(6)) ? 'sister' : 'group';
-  else if ((houseNames || []).includes(where)) target = 'sister';
+  else if (/^group:\d+$/.test(where)) { target = house.has(where.slice(6)) ? 'sister' : 'group'; inHouse = target === 'sister'; }
+  else if ((houseNames || []).includes(where)) { target = 'sister'; inHouse = true; }
 
   const out = [];
-  const ev = sentHormoneEvent(target);
+  const ev = toSanmei ? sentHormoneEvent('sister', '', 'sanmei') : sentHormoneEvent(target);
 
   if (ev) out.push(ev);
+
+  if (inHouse && sanmeiId) out.push(sentHormoneEvent('sister', '', 'sanmei')); // 小房子里三妹也听得到
 
   if (n === 'qq_send_fish_sticker') out.push({ type: 'sticker_sent' });
 
@@ -580,7 +594,7 @@ export function createMoodFeel({ persona = 'fish', ownerNames = [], now = () => 
  *   getLevels：() => levels() 的读数（激素没开 / 读不到返回 null：只回落、不再推）；isAsleep：睡着时不推（她没在经历）。
  * 绝不抛。
  */
-export function createMoodPusher({ file, getLevels = () => null, getBody = () => null, isAsleep = () => false, now = () => Date.now(), onError = () => {} } = {}) { // getBody：2026-11-21 身体核心给心情的那份（body-felt.js bodyMoodLevels）
+export function createMoodPusher({ file, who = '', getLevels = () => null, getBody = () => null, isAsleep = () => false, now = () => Date.now(), onError = () => {} } = {}) { // who：2026-12-16 想念推心情时说想的是谁 // getBody：2026-11-21 身体核心给心情的那份（body-felt.js bodyMoodLevels）
   return {
     file,
     /** 推一步并写盘；返回新的推动量（出错返回 null）。 */
@@ -591,7 +605,8 @@ export function createMoodPusher({ file, getLevels = () => null, getBody = () =>
         try { levels = isAsleep() ? null : getLevels(); } catch { levels = null; }
         let body = null;
         try { body = levels ? getBody() : null; } catch { body = null; }
-        const next = advancePush(readPush(file), levels, now(), body);
+        const pn = who ? peerNamesOf(who) : {};
+        const next = advancePush(readPush(file), levels, now(), body, Object.fromEntries(peerSlotsOf(who).filter((s) => pn[s.slot]).map((s) => [s.longKey, pn[s.slot]])));
         writePush(file, next);
         return next;
       } catch (error) { onError(error); return null; }

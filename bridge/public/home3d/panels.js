@@ -25,7 +25,7 @@ function ownerOutText(out, snap) {
 
   return out.out === 'work' ? `你在上班（${at} 去的）` : `你 ${at} 下班了，在回家路上`;
 }
-const SHORT = { fish: '妹妹', sister: '姐姐', owner: '你' };
+const SHORT = { fish: '妹妹', sister: '姐姐', sanmei: '三妹', owner: '你' };
 const who2 = (w) => SHORT[w] || w;
 const qtyOf = (it) => `${Math.round(Number(it.qty) * 100) / 100}${it.unit ? ` ${it.unit}` : ''}`;
 const TIER = { top: '上层', middle: '中层', bottom: '下层' };
@@ -79,7 +79,7 @@ export function createPanels({ headers, getSnap, reload }) {
     if (!ds.length) { body.append(el('div', { class: 'small', text: '长桌上空着。' })); return; }
     const ul = el('ul');
     for (const d of ds) {
-      const li = el('li', {}, el('b', { text: d.name }), el('span', { class: 'small', text: `　${who2(d.by)} ${hm(d.at)} 做的${d.portions > 1 ? `，${d.portions} 份` : ''}${d.with?.length ? `，给${d.with.join('、')}留的` : ''}${d.forOwner ? '，留给你的' : ''}${d.heatedAt ? '（热过）' : ''}` }));
+      const li = el('li', {}, el('b', { text: d.name }), el('span', { class: 'small', text: `　${who2(d.by)} ${hm(d.at)} 做的${d.portions > 1 ? `，${d.portions} ${d.unit || '份'}` : ''}${d.with?.length ? `，给${d.with.join('、')}留的` : ''}${d.forOwner ? '，留给你的' : ''}${d.heatedAt ? '（热过）' : ''}` }));
       if (d.how && recipe) li.append(el('div', { class: 'small', text: d.how })); // 怎么做的：点长桌时才看，老爹在家那块太长
       li.append(row(button(said, d.forOwner ? '吃一份' : '吃一口', { action: 'eat', what: d.name }), button(said, '热一热', { action: 'heat', what: d.name })));
       ul.append(li);
@@ -118,19 +118,20 @@ export function createPanels({ headers, getSnap, reload }) {
     const tins = (k.places || []).flatMap((g) => g.items.filter((it) => it.kind === '茶叶').map((it) => [it.name, it.name]));
     const teaSel = select(tins.length ? tins : [['', '茶柜里没茶叶']]), treats = input('点心（可不写）', 12), teaRoom = select(rooms, 'living');
     sec(body, '泡一壶');
-    body.append(row(teaSel, treats, teaRoom, button(said, '泡一壶，叫她俩来喝', () => ({ action: 'kitchen', kitchen: { action: 'tea', tea: teaSel.value, treats: treats.value ? treats.value.split(/[、,，]/) : [], room: teaRoom.value, with: ['妹妹', '姐姐'] } }))));
+    body.append(row(teaSel, treats, teaRoom, button(said, snap.where?.sanmei ? '泡一壶，叫她们来喝' : '泡一壶，叫她俩来喝', () => ({ action: 'kitchen', kitchen: { action: 'tea', tea: teaSel.value, treats: treats.value ? treats.value.split(/[、,，]/) : [], room: teaRoom.value, with: ['妹妹', '姐姐', ...(snap.where?.sanmei ? ['三妹'] : [])] } }))));
   }
   function personRow(body, said, snap, w) {
     const where = snap.where?.[w];
     const r = row(el('b', { text: NAMES[w] }), el('span', { class: 'small', text: where ? `${snap.house?.rooms?.[where.room]?.name || where.room || ''}　${where.pose || where.text || ''}` : '' }));
     if (where?.doing === 'sleep') {
-      const own = w === 'fish' ? 'fishRoom' : 'sisterRoom';
+      const own = { fish: 'fishRoom', sister: 'sisterRoom', sanmei: 'sanmeiRoom' }[w];
       if (where.room !== own) r.append(button(said, '抱回她屋里睡', { action: 'touch', to: w, kind: 'carry', room: own }));
       r.append(button(said, '盖条毯子', { action: 'touch', to: w, kind: 'blanket' }), button(said, '掖掖被子', { action: 'touch', to: w, kind: 'tuck' }));
     }
     for (const [kind, t] of where?.acts || []) r.append(button(said, t, { action: 'touch', to: w, kind }));
     for (const [kind, t] of TOUCH) r.append(button(said, t, { action: 'touch', to: w, kind }));
-    if (w === 'fish') r.append(button(said, 'ruarua 尾巴', { action: 'touch', to: w, kind: 'ruarua_tail' }));
+    if (w === 'fish' || w === 'sanmei') r.append(button(said, 'ruarua 尾巴', { action: 'touch', to: w, kind: 'ruarua_tail' }));
+    if (w === 'sanmei') r.append(button(said, 'ruarua 翅膀', { action: 'touch', to: w, kind: 'ruarua_wings' })); // 12-16 白珑有翅膀
     body.append(r);
   }
 
@@ -153,7 +154,7 @@ export function createPanels({ headers, getSnap, reload }) {
       if (it.status) {
         body.append(el('div', { text: b.busy ? `牌子翻着「有人」：${who2(b.busy.who)}在里面${b.busy.how === 'shower' ? '冲澡' : '泡澡'}。` : '牌子翻着「空着」，这会儿没人。' }));
         const when = (x) => (x?.at ? `${new Date(x.at + BJ).toISOString().slice(5, 16).replace('T', ' ')}` : '还没有过');
-        for (const w of ['fish', 'sister']) body.append(el('div', { class: 'small', text: `${who2(w)}：洗澡 ${when(b.last?.[w]?.bath)}，洗头 ${when(b.last?.[w]?.hair)}` }));
+        for (const w of ['fish', 'sister', 'sanmei'].filter((x) => x !== 'sanmei' || b.last?.[x])) body.append(el('div', { class: 'small', text: `${who2(w)}：洗澡 ${when(b.last?.[w]?.bath)}，洗头 ${when(b.last?.[w]?.hair)}` }));
       }
       for (const g of b.places.filter((p) => it.places.includes(p.id))) {
         sec(body, `${g.roomName}的${g.name}`);
@@ -228,7 +229,7 @@ export function createPanels({ headers, getSnap, reload }) {
         const pct = (b, w) => (b.progress?.[w] && b.chars ? `${Math.round((b.progress[w] / b.chars) * 100)}%` : '');
         const ul = el('ul');
         for (const b of books) {
-          const who = [['fish', '小鲸鱼'], ['sister', '姐姐'], ['together', '一起读']].filter(([w]) => b.status?.[w]).map(([w, n]) => `${n}${st[b.status[w]] || b.status[w]}${pct(b, w) && b.status[w] !== 'done' ? ` ${pct(b, w)}` : ''}`);
+          const who = [['fish', '小鲸鱼'], ['sister', '姐姐'], ['sanmei', '三妹'], ['together', '一起读']].filter(([w]) => b.status?.[w]).map(([w, n]) => `${n}${st[b.status[w]] || b.status[w]}${pct(b, w) && b.status[w] !== 'done' ? ` ${pct(b, w)}` : ''}`);
           ul.append(el('li', {}, el('b', { text: b.title }), el('span', { class: 'small', text: `　${b.author || ''}${b.category ? ` · ${b.category}` : ''} · ${Math.round((b.chars || 0) / 1000)}k 字${b.bookmarks ? ` · 书签 ${b.bookmarks}` : ''}` }), who.length ? el('div', { class: 'small', text: who.join('；') }) : null));
         }
         body.append(ul);
@@ -236,7 +237,7 @@ export function createPanels({ headers, getSnap, reload }) {
         if (days.length) {
           sec(body, '这几天读了多少（字）');
           const dl = el('ul');
-          for (const [d, v] of days) dl.append(el('li', { text: `${d.slice(5)}　${Object.entries(v).map(([w, n]) => `${w === 'fish' ? '小鲸鱼' : w === 'sister' ? '姐姐' : w} ${n}`).join('，')}` }));
+          for (const [d, v] of days) dl.append(el('li', { text: `${d.slice(5)}　${Object.entries(v).map(([w, n]) => `${({ fish: '小鲸鱼', sister: '姐姐', sanmei: '三妹' })[w] || w} ${n}`).join('，')}` }));
           body.append(dl);
         }
       } catch (e) { if (my === token) clear(body).append(el('div', { class: 'small', text: `书架暂时打不开：${e.message || e}` })); }
@@ -281,7 +282,7 @@ export function createPanels({ headers, getSnap, reload }) {
       body.append(row(el('span', { text: me ? `你在家，在${snap.house?.rooms?.[me.room]?.name || me.room}${me.text ? `（${me.text}）` : ''}` : outText }), roomSel, button(said, me ? '去这间屋' : '回家', () => ({ action: 'go', room: roomSel.value })), me ? button(said, '出门', { action: 'leave' }) : null,
         out?.out === 'work' ? null : button(said, '上班', { action: 'work' }), me || out?.out === 'offwork' ? null : button(said, '下班', { action: 'offwork' })));
       // 2026-11-11 门厅伞桶：拿一把走 / 还回来（跟 2D 家页一样）
-      const umbSel = select([['', '哪把伞（默认黑色大伞）'], ['黑', '黑色大伞'], ['蓝', '蓝伞'], ['红', '红伞'], ['透明', '透明折叠伞']]);
+      const umbSel = select([['', '哪把伞（默认黑色大伞）'], ['黑', '黑色大伞'], ['蓝', '蓝伞'], ['红', '红伞'], ['透明', '透明折叠伞'], ['白', '白伞']]);
       body.append(row(el('span', { text: '门厅伞桶' }), umbSel, button(said, '拿把伞走', () => ({ action: 'umbrella', kind: 'take', what: umbSel.value })), button(said, '还伞', { action: 'umbrella', kind: 'back' })));
       if (k && Array.isArray(k.places)) {
         sec(body, '长桌上');
@@ -306,8 +307,8 @@ export function createPanels({ headers, getSnap, reload }) {
       const wl = input('在守灯日志上写一句', 20);
       body.append(row(wl, button(said, '写上', () => ({ action: 'watchlog', text: wl.value }))));
       if (snap.notes?.length) body.append(el('div', { class: 'small', text: `最近的字条：${snap.notes.slice().reverse().map((n) => n.text).join('；')}` }));
-      sec(body, '她们俩');
-      for (const w of ['fish', 'sister']) personRow(body, said, snap, w);
+      sec(body, snap.where?.sanmei ? '她们仨' : '她们俩');
+      for (const w of ['fish', 'sister', 'sanmei']) if (w !== 'sanmei' || snap.where?.sanmei) personRow(body, said, snap, w); // 12-16 三妹搬进来了才有她那一行
     }
   };
 

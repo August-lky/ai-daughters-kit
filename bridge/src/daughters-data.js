@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { MOOD_BASE, MOOD_DIMS, decayMood, moodWord, overlayMood, readMoodFile, readPush } from './mood.js';
-import { summarize } from './hormone-shadow.js';
+import { peerNamesOf, summarize } from './hormone-shadow.js';
+import { peerSlotsOf } from './hormones.js';
 import { createNovel } from './novel.js';
 import { createEarOrgan, maskNumbers } from './daughters-ear.js';
 import { createOrgans } from './daughters-organs.js';
@@ -30,6 +31,8 @@ import { hippocampusOrgan } from './organs/hippocampus-organ.js'; // 2026-11-06 
 import { maskDeep } from './daughters-organs.js';
 import { beliefsPanel } from './soul-report.js';
 import { consoleView as wardrobeView, consoleImagePath as wardrobeImagePath } from './wardrobe.js'; // 2026-11-05 衣柜（「家」页，只读）
+import { brainDirOf, stateDirOf as residentStateDirOf } from './residents.js'; // 2026-12-16 白珑（who='sanmei'）的 state、脑子目录
+import { SUBDIRS, residentBrainDirOf } from './brains.js';
 
 const HOUR = 3600e3;
 const DAY = 24 * HOUR;
@@ -100,19 +103,40 @@ export function lineDiff(oldText, newText, maxLines = 600) {
 
 const LV_LABEL = {
   sleepy: '困', longingOwner: '想老大', longingSister: '想姐妹', curiosity: '好奇', stress: '压力', satisfaction: '满足', alert: '警觉',
-  boredom: '无聊', security: '被在乎', createUrge: '想写东西', pride: '成就感', grievance: '委屈', guard: '拉不下脸', focus: '专注'
+  boredom: '无聊', security: '被在乎', createUrge: '想写东西', pride: '成就感', grievance: '委屈', guard: '拉不下脸', focus: '专注',
+  longingFish: '想二姐', longingSanmei: '想三妹' // 2026-12-16 想念按人拆开（真显示时按她是谁换叫法，见 hormoneLabelsOf）
 };
 const BEHAVIOR_LABEL = {
   ownerPing: '找老大', sisterPing: '找姐妹', groupChat: '水群', explore: '去逛', journal: '写碎碎念/日记', novel: '写小说',
-  post: '发说说', sticker: '发表情', peekOwner: '看老大电脑', nap: '打盹'
+  post: '发说说', sticker: '发表情', peekOwner: '看老大电脑', nap: '打盹', fishPing: '找二姐', sanmeiPing: '找三妹'
 };
 export const HORMONE_LABELS = Object.freeze({ levels: LV_LABEL, behaviors: BEHAVIOR_LABEL });
+/**
+ * 2026-12-16 想念按人拆开：她的激素页上每一格叫那一位（小鲸鱼：想姐姐 / 想三妹；姐姐：想妹妹 / 想三妹；白珑：想大姐 / 想二姐）。
+ * 返回 { levels, behaviors, what }，跟 HORMONE_LABELS 同样的键。
+ */
+export function hormoneLabelsOf(who) {
+  const n = peerNamesOf(who);
+  const levels = { ...LV_LABEL };
+  const behaviors = { ...BEHAVIOR_LABEL };
+  const what = { ...LV_WHAT };
+
+  for (const s of peerSlotsOf(who)) {
+    levels[s.longKey] = `想${n[s.slot]}`;
+    behaviors[s.ping] = `找${n[s.slot]}`;
+    what[s.longKey] = `跟${n[s.slot]}没说上话越久越涨，跟她聊了就落（别人来消息不动这一格）；高了会想去找她`;
+  }
+
+  return { levels, behaviors, what };
+}
 // 2026-11-27 老大：激素页要有每样是什么的说明。上面这些是「心里的量」（src/hormones.js 算，11-26 起水平按 lv2 加对齐数），不是真激素；
 // 真激素（催产素、皮质醇……）是身体核心算的（src/physio/params.js HORMONES，说明在那张表的 what），这里一起递给激素页。
 const LV_WHAT = {
   sleepy: '醒得越久越高，睡一觉落回去；高了想打盹、早点睡',
   longingOwner: '跟老爹没说上话越久越涨，聊了就落；委屈时也涨；高了会想去找他',
   longingSister: '跟姐妹没说上话越久越涨，聊了就落；高了会去小房子找她',
+  longingFish: '跟二姐没说上话越久越涨，跟她聊了就落；高了会想去找她',
+  longingSanmei: '跟三妹没说上话越久越涨，跟她聊了就落；高了会想去找她',
   curiosity: '碰到新鲜事一下涨，无聊久了也慢慢涨；压力压着它；高了想去逛、去看',
   stress: '被凶、事没办成、疼、累时涨，慢慢退；压着好奇和想写东西',
   satisfaction: '被夸、被撒娇、聊得舒服、喝下午茶、读完书时涨，退得慢；高了想念涨得慢些',
@@ -175,11 +199,28 @@ export function createDaughtersData({
   fishMoodPushFile = '', sisterMoodPushFile = '', // 2026-10-29 施工单 C：激素推动量文件，心情读叠好的（跟她们自己读到的一致）
   earHeardFile = '', earImageDir = '', // 2026-10-30 耳朵：听过的歌的记录和旋律图（默认在 stateDir 里）
   memoryRecycleDir = '' // 2026-10-30 老大同意：小鲸鱼轻量记忆的回收站（默认 stateDir/memory-recycle）
+  , sanmeiStateDir = '' // 2026-12-16 白珑的 state（默认 <项目>/sanmei/state，见 residents.js）
 } = {}) {
   const skew = () => { try { return Number(skewMs()) || 0; } catch { return 0; } };
-  const brainOf = (who) => brains.brainOf(who === 'fish' ? 'whale' : 'sister');
-  const stateOf = (who) => (who === 'fish' ? stateDir : sisterStateDir);
-  const label = (who) => (who === 'fish' ? '小鲸鱼' : '姐姐');
+  // 2026-12-16 白珑：她的脑子不进 brain/brains.json（住户表注明要老大定了再加），这里按住户表的目录照同样的布局拼几样要用的路径
+  const sanmeiBrain = (() => {
+    let b = null;
+
+    return () => {
+      if (b) return b;
+
+      const dir = brainDirOf(brains.PROJECT_ROOT, 'sanmei');
+      const sub = (n) => path.join(dir, n);
+
+      b = Object.freeze({ id: 'sanmei', name: '白珑', dir, works: sub(SUBDIRS.works), worksDir: sub(SUBDIRS.works), days: sub(SUBDIRS.days), recent: sub(SUBDIRS.recent), indexDir: sub(SUBDIRS.index), mood: path.join(sub(SUBDIRS.recent), '心情.json'), chatLogs: '' });
+
+      return b;
+    };
+  })();
+  const brainOf = (who) => (who === 'sanmei' ? sanmeiBrain() : brains.brainOf(who === 'fish' ? 'whale' : 'sister'));
+  const sanmeiState = () => sanmeiStateDir || residentStateDirOf(brains.PROJECT_ROOT, 'sanmei');
+  const stateOf = (who) => (who === 'fish' ? stateDir : who === 'sanmei' ? sanmeiState() : sisterStateDir);
+  const label = (who) => (who === 'fish' ? '小鲸鱼' : who === 'sanmei' ? '白珑' : '姐姐');
   const hostNow = () => now();
 
   // ── 器官（耳朵……）：每个器官一块，在这里登记；网页和路由都认这张表 ──────────
@@ -208,7 +249,22 @@ export function createDaughtersData({
   });
 
   // 2026-11-02 相册（控制台「家」页）：姐妹情深 + 两人各自的照片，只读（src/photo-album.js）
-  const album = createPhotoAlbum({ root: brains.PROJECT_ROOT, worksOf: (who) => brainOf(who).works, skewMs: skew });
+  const baseAlbum = createPhotoAlbum({ root: brains.PROJECT_ROOT, worksOf: (who) => (who === 'sanmei' ? path.join(residentBrainDirOf('sanmei'), '作品') : brainOf(who).works), skewMs: skew, includeSanmei: true }); // 12-16 白珑的照片
+  // 2026-12-16 白珑自己的那本（album=sanmei）：src/photo-album.js 认得她以后照常走它；还不认得时给一本空的「白珑还没有照片」，其余几本的张数里也补上她这一本
+  const SANMEI_ALBUM = Object.freeze({ key: 'sanmei', name: '白珑的照片', note: '白珑拍的' });
+  const withSanmeiTab = (r) => (r && Array.isArray(r.albums) && !r.albums.some((a) => a.key === 'sanmei') ? { ...r, albums: [...r.albums, { ...SANMEI_ALBUM, count: 0 }] } : r);
+  const album = Object.freeze({
+    list(key, opts) {
+      const r = baseAlbum.list(key, opts);
+
+      if (key !== 'sanmei' || r?.ok !== false) return withSanmeiTab(r);
+
+      const others = baseAlbum.list('sisters', { limit: 1 });
+
+      return withSanmeiTab({ ok: true, album: { ...SANMEI_ALBUM, count: 0 }, albums: others?.albums || [], items: [], skewMs: skew(), note: '白珑还没有照片' });
+    },
+    imagePath: (key, name) => baseAlbum.imagePath(key, name)
+  });
   // 2026-11-05 衣柜（控制台「家」页）：两人各自的，只读（src/wardrobe.js）；时间按真实北京时间
   // 2026-11-06 3D 大脑页右边的信念（src/soul-report.js，影子，只读）
   const beliefs = (who) => beliefsPanel(brainOf(who).dir, { root: brains.PROJECT_ROOT, who });
@@ -222,7 +278,7 @@ export function createDaughtersData({
     try {
       const b = brainOf(who);
       const file = who === 'fish' ? (feiyuMoodFile || b.mood) : b.mood; // 2026-11-27 两人都是自己记的心情（妹妹原来读心情插件）
-      const pushFile = who === 'fish' ? fishMoodPushFile : sisterMoodPushFile;
+      const pushFile = who === 'fish' ? fishMoodPushFile : who === 'sanmei' ? path.join(sanmeiState(), 'mood-push-sanmei.json') : sisterMoodPushFile; // 12-16 白珑的推动量在她 state 里（src/mood.js moodPushFile）
       const st = overlayMood(readMoodFile(file), pushFile ? readPush(pushFile) : null, hostNow());
       if (!st) return { ...unavailable('她还没有调过心情'), source: file };
       const t = hostNow();
@@ -270,6 +326,7 @@ export function createDaughtersData({
       const { file, rows } = hormoneRows(who, hours);
       if (rows.length === 0) return { ...unavailable('激素记录还没有（激素关着，或刚开）'), source: file, enabled };
       const last = rows[rows.length - 1];
+      const HL = hormoneLabelsOf(who); // 2026-12-16 每一格叫那一位
       const keys = Object.keys(LV_LABEL).filter((k) => rows.some((r) => Number.isFinite(r.lv?.[k])) && (['satisfaction', 'alert'].every((x) => x !== k) || new Set(rows.map((r) => r.lv?.[k])).size > 1));
       const stride = Math.max(1, Math.ceil(rows.length / 240));
       const points = [];
@@ -278,7 +335,7 @@ export function createDaughtersData({
           points.push({ t: Date.parse(r.at), asleep: !!r.asleep, lv: Object.fromEntries(keys.map((k) => [k, r.lv?.[k] ?? null])) });
         }
       });
-      const would = rows.filter((r) => (r.would || []).length > 0).slice(-60).map((r) => ({ t: Date.parse(r.at), what: r.would.map((b) => BEHAVIOR_LABEL[b] || b), felt: r.felt || '' }));
+      const would = rows.filter((r) => (r.would || []).length > 0).slice(-60).map((r) => ({ t: Date.parse(r.at), what: r.would.map((b) => HL.behaviors[b] || b), felt: r.felt || '' }));
       const sum = summarize(file, bjDay(Date.parse(last.at), skew()));
       return {
         ok: true,
@@ -287,12 +344,12 @@ export function createDaughtersData({
         updatedAt: Date.parse(last.at),
         asleep: !!last.asleep,
         felt: last.felt || '',
-        keys: keys.map((k) => ({ key: k, name: LV_LABEL[k], what: LV_WHAT[k] || '' })),
+        keys: keys.map((k) => ({ key: k, name: HL.levels[k], what: HL.what[k] || '' })),
         body: bodyHormones(who),
         now: Object.fromEntries(keys.map((k) => [k, last.lv?.[k] ?? null])),
         points,
         would,
-        wouldCount: Object.fromEntries(Object.entries(sum.would || {}).map(([b, n]) => [BEHAVIOR_LABEL[b] || b, n])),
+        wouldCount: Object.fromEntries(Object.entries(sum.would || {}).map(([b, n]) => [HL.behaviors[b] || b, n])),
         summary: sum.text || ''
       };
     } catch (e) { return unavailable('激素', e); }
@@ -437,7 +494,7 @@ export function createDaughtersData({
     try {
       const rows = who === 'fish'
         ? tailJsonl(path.join(stateDir, 'explore-impressions.jsonl'), 10, 256 * 1024)
-        : tailJsonl(path.join(brainOf('sister').days, '逛过的.jsonl'), 10, 256 * 1024);
+        : tailJsonl(path.join(brainOf(who === 'sanmei' ? 'sanmei' : 'sister').days, '逛过的.jsonl'), 10, 256 * 1024); // 12-16 白珑的 qq_explore 记在她自己脑子里
       return {
         ok: true,
         list: rows.reverse().map((r) => ({ at: r.at, kind: r.kind, title: oneLine(r.title, 80), why: oneLine(r.why, 100), impression: oneLine(r.impression, 240) }))
@@ -471,7 +528,7 @@ export function createDaughtersData({
   function outside(who) {
     return {
       ok: true, who,
-      douyin: who === 'fish' ? douyin() : sisterDouyin(),
+      douyin: who === 'fish' ? douyin() : who === 'sanmei' ? { ok: false, reason: '白珑没有抖音号' } : sisterDouyin(), // 12-16 白珑没有抖音，别读成姐姐的
       explore: explore(who),
       bili: bili(who),
       shots: shots()
@@ -492,9 +549,13 @@ export function createDaughtersData({
     const letters = Array.isArray(j.letters) ? j.letters : [];
     const counts = {};
     for (const l of letters) counts[l.status || 'new'] = (counts[l.status || 'new'] || 0) + 1;
+    // 2026-12-16 家里人共用：每封标是谁写的（key：sister 姐姐、sanmei 白珑，别的会话都是小鲸鱼；没 key 的是通知），再按人数一数
+    const writer = (l) => (l.key === 'sister' ? 'sister' : l.key === 'sanmei' ? 'sanmei' : l.key ? 'fish' : '');
+    const byWho = { fish: 0, sister: 0, sanmei: 0 };
+    for (const l of letters) if (writer(l)) byWho[writer(l)] += 1;
     return {
-      ok: true, total: letters.length, counts,
-      letters: letters.slice(-8).reverse().map((l) => ({ id: l.id, at: l.at, from: l.fromLabel || '', status: l.status || 'new', text: oneLine(l.text, 200), reply: oneLine(l.reply, 160) }))
+      ok: true, total: letters.length, counts, byWho,
+      letters: letters.slice(-8).reverse().map((l) => ({ id: l.id, at: l.at, who: writer(l), from: l.fromLabel || '', status: l.status || 'new', text: oneLine(l.text, 200), reply: oneLine(l.reply, 160) }))
     };
   }
   /** 小鲸鱼今天的花费：state/token-usage.jsonl 的逐轮行（同一回合同一步只算最后一次）× 价目表。 */

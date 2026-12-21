@@ -1,6 +1,6 @@
 // 北京真实时间（2026-11-06 老大：作息、几点、今天一律按北京真实时间）。
 // 这台机器的钟比真实时间快约 3 小时、时区是太平洋；偏差由 qq-bridge 桥接量好写在 state/clock-skew.json，
-// 写法统一在 qq-bridge/src/bj-time.js（插件是 junction 链进 DSH 的，相对路径按真实位置 E:\qq-bridge\plugins-ext\… 解析）。
+// 写法统一在 qq-bridge/src/bj-time.js（插件是 junction 链进 DSH 的，相对路径按真实位置 D:\qq-bridge\plugins-ext\… 解析）。
 // 插件里所有「几点、几号、今天、窗口」都走这里；算时长、间隔不用。
 import { bjParts, bjDay, bjFormat, realMs } from '../../../../src/bj-time.js'
 

@@ -18,10 +18,12 @@ let target = null; // 测试用：setOrganTarget({ root, who }) 把记账指到�
 export function setOrganTarget(t) { target = t && t.root && t.who ? { root: t.root, who: t.who } : null; }
 
 /** 这个进程是谁的：{ root, who }；认不出（测试、别的脚本）返回 null。 */
-export function processOwner(argv1 = process.argv[1]) {
+export function processOwner(argv1 = process.argv[1], env = process.env) {
   if (target) return target;
 
-  const who = OWNER_BY_SCRIPT[path.basename(String(argv1 || ''))];
+  const base = path.basename(String(argv1 || ''));
+  // 2026-12-16 白珑的工具进程也是 sister/qq-mcp.mjs（带 QQ_MCP_WHO=sanmei）：认成她，别记到大姐头上；她自己的 sanmei.mjs 也认她
+  const who = base === 'qq-mcp.mjs' && String(env?.QQ_MCP_WHO ?? '').trim() === 'sanmei' ? 'sanmei' : base === 'sanmei.mjs' ? 'sanmei' : OWNER_BY_SCRIPT[base];
 
   return who ? { root: PROJECT_ROOT, who } : null;
 }
@@ -83,7 +85,8 @@ export function readRows(file, { since = 0, max = 3000 } = {}) {
 
 /** 身体核心此刻的样子（physio-<who>.json 的 now 和 at）；读不到 null。 */
 export function physioNowOf(root, who) {
-  const file = who === 'sister' ? path.join(root, 'sister', 'state', 'physio-sister.json') : path.join(root, 'state', `physio-${who}.json`);
+  // 2026-12-16 白珑的身体核心在 sanmei/state/（原来按妹妹的 state/ 找，声带、眼睛那份身体一直读不到）
+  const file = who === 'sister' || who === 'sanmei' ? path.join(root, who, 'state', `physio-${who}.json`) : path.join(root, 'state', `physio-${who}.json`);
 
   try {
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));

@@ -4,5 +4,5 @@
 ' 这里用 WScript.Shell.Run 的窗口样式 0（隐藏），cmd / node 都继承隐藏控制台。
 ' 注意：父进程是 wscript.exe（GUI 子系统），不受 DSH 的 Job Object 影响，DSH 退出后 bridge 仍在。
 Set sh = CreateObject("WScript.Shell")
-sh.CurrentDirectory = "E:\qq-bridge"
-sh.Run "cmd.exe /c ""E:\qq-bridge\restart-bridge.bat""", 0, False
+sh.CurrentDirectory = "D:\qq-bridge"
+sh.Run "cmd.exe /c ""D:\qq-bridge\restart-bridge.bat""", 0, False

@@ -95,7 +95,7 @@ function collectDshToolNames() {
   const { names, packages } = collectDshToolNamesShared();
 
   if (names.size === 0) return null;
-  // 2026-10-30：DSH 0.2.1 桌面版（E:\DSH Tauri）把各 @deepseek-ai/dsh-tool-* 包打进了程序本体，
+  // 2026-10-30：DSH 0.2.1 桌面版（D:\DSH Tauri）把各 @deepseek-ai/dsh-tool-* 包打进了程序本体，
   // profile 的 node_modules 里只剩 9 个壳包（dsh-app-boot / dsh-plugin-market 等），磁盘上已经没有
   // 工具包源码可扫。此时 names 不为空（只扫到 plugin_market），旧逻辑会把守卫名单里 48 个**真实**工具名
   // 全部误判成「假名」。没扫到任何 dsh-tool-* 包 = 没有可对账的数据，应当诚实跳过，而不是报 48 个假名

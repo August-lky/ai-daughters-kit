@@ -370,6 +370,7 @@ function umbrellaSet(deg, d, color) {
   const [x, z, y] = ON_SAND(deg, d), P = [cyl(0.03, 2.2, x, y + 1.1, z, '#e8e4dc', 'umbrella', { seg: 6 }), cone(1.3, 0.55, x, y + 2.35, z, color, 'umbrella', 8)];
 
   for (const s of [-0.75, 0.75]) P.push(box(0.62, 0.04, 1.7, x + s, groundY(x + s, z + 0.8) + 0.04, z + 0.8, s < 0 ? '#d98a4a' : '#5a86b0', 'umbrella'));
+  P.push(box(0.62, 0.04, 1.7, x, groundY(x, z + 1) + 0.04, z + 1, '#ece9e2', 'umbrella')); // 12-16 当中添一张白的（三妹的），往外让 20 厘米别压着伞杆
 
   return P;
 }
@@ -419,13 +420,14 @@ export function jetskiParts(color) {
   ];
 }
 
-/** 停在水上的：两台摩托、一圈浮球围出能玩的水面。 */
+/** 停在水上的：三台摩托（12-16 添了三妹的白色那台）、一圈浮球围出能玩的水面。 */
 export const WATER_TOYS = Object.freeze((() => {
   const at = (deg, d) => shorePoint(deg, d);
   // 系在沙滩栈桥两边，浮球围出一片水面（11-10 老大：摩托离沙滩太远）
-  const skis = [[44, 0.75, '#e8833a'], [48, 0.85, '#3f7fb0']].map(([deg, yaw, c]) => { const [x, z] = at(deg, 0);
+  // 12-16 白的三妹那台系在橘的同一边、再往外 3.4 米（out），一前一后错开不碰（摩托长 2.9），挨着栈桥头
+  const skis = [[44, 0.75, '#e8833a', 0], [48, 0.85, '#3f7fb0', 0], [44, 0.75, '#e6e8ee', 3.4]].map(([deg, yaw, c, out]) => { const [x, z] = at(deg, -out);
 
-    return Object.freeze({ deg, x, z, yaw, c }); });
+    return Object.freeze({ deg, x, z, yaw, c, out }); });
   const buoys = Array.from({ length: 13 }, (_, i) => at(28 + i * 3, -12));
 
   return Object.freeze({ skis, buoys });

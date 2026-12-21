@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createBrains } from './brains.js';
+import { RESIDENTS, isResident, brainDirOf } from './residents.js';
 import { SHY_SAID_DIR, SHY_SAID_NAME, shyFeelText, shyPersona } from './meme-shy.js';
 import { tailLines } from './senses-shadow.js';
 
@@ -48,9 +49,11 @@ export function shyShadowOf(row, { who = 'fish', stress, owner = '老大' } = {}
 
 /** 一个人的影子。tick() 绝不抛，返回这一分钟要交给 lv2 的事件。 */
 export function createShyShadow({ who, root, stateDir, clock = () => Date.now(), getContext = () => ({}), onError = () => {}, maxAgeMs = 30 * MIN, saidFile } = {}) {
-  if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (!isResident(who)) throw new Error(`who 只能是 fish、sister 或 sanmei：${who}`);
 
-  const said = saidFile || path.join(createBrains(root).brainOf(who === 'fish' ? 'whale' : 'sister').dir, SHY_SAID_DIR, SHY_SAID_NAME);
+  // 2026-12-16 住户表：白珑不在 brains.json 里，脑子目录用住户表登记的 sanmei/home/脑子
+  const brainDir = RESIDENTS[who].brainId ? createBrains(root).brainOf(RESIDENTS[who].brainId).dir : brainDirOf(root, who);
+  const said = saidFile || path.join(brainDir, SHY_SAID_DIR, SHY_SAID_NAME);
   const stateFile = path.join(stateDir, `meme-shy-${who}.json`);
   const logFile = path.join(stateDir, `meme-shy-${who}.jsonl`);
   let pos = null;

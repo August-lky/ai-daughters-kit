@@ -1,7 +1,7 @@
 // 2026-11-11 老大：「按照现在的状态，跑一遍模拟测试，看看姐妹俩是否还会有潜在的问题」。
 // 拿正式目录家里此刻的状态（共享/家、睡没睡、今天的聊天记录）复制到临时目录，按一天里常见的事走一遍；
 // 每一步对三样：3D 家显示的（homeSnapshot）、两人各自「当下」里看到的（bodyFacts）、她们说出口会不会被「发前对一下」拦（claimIssues）。
-// 只读正式目录，写全在临时目录。用法：node scripts/sim-day-1111.mjs [正式目录，默认 E:/qq-bridge]
+// 只读正式目录，写全在临时目录。用法：node scripts/sim-day-1111.mjs [正式目录，默认 D:/qq-bridge]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { touch } from '../src/touch.js';
 import { bodyFacts, siblingNowLine, recentDoings } from '../src/sibling-now.js';
 import { claimIssues, goingLine, goSibNote } from '../src/claim-check.js';
 
-const LIVE = process.argv[2] || 'E:/qq-bridge';
+const LIVE = process.argv[2] || 'D:/qq-bridge';
 const MIN = 60e3;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sim-day-'));
 const problems = [];
@@ -37,7 +37,7 @@ for (const dir of [['家', '小鲸鱼', '聊天记录'], ['sister', '聊天记�
 
 const NAME = { fish: '妹妹', sister: '姐姐' };
 const OTHER = { fish: 'sister', sister: 'fish' };
-const CHAT_DOINGS = new Set(['owner', 'house', 'group', 'sisters']); // 跟 sibling-now.js 同一份：在跟谁说话的那几句只给对方看
+const CHAT_DOINGS = new Set(['owner', 'house', 'group', 'sisters', 'sanmeiTalk']); // 跟 sibling-now.js 同一份：在跟谁说话的那几句只给对方看
 let T = Date.now();
 
 // 睡没睡：两边的睡眠文件 + 在哪那份一起改（程序里两边是这么联动的）

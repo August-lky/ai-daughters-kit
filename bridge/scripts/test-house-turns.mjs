@@ -139,14 +139,15 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'house-turns-'));
 {
   const sister = fs.readFileSync(new URL('../sister/sister.mjs', import.meta.url), 'utf8');
   const bridge = fs.readFileSync(new URL('../src/bridge.js', import.meta.url), 'utf8');
-  assert.match(sister, /shouldYield\(\{ mySince: g0\.housePendingSince, other, tieYield: true \}\)/, '姐姐一样早时让');
-  assert.match(bridge, /shouldYield\(\{ mySince: st\.housePendingSince, other, tieYield: false \}\)/, '妹妹一样早时先说');
+  // 2026-12-16 三个人：两边都改成看「别人」（yieldToWhom，一样早的先后在 HOUSE_TIE_ORDER：妹妹、姐姐、白珑）
+  assert.match(sister, /yieldToWhom\(\{ me: 'sister', mySince: g0\.housePendingSince, others: otherHouseTurns\(\) \}\)/, '姐姐看妹妹和白珑');
+  assert.match(bridge, /yieldToWhom\(\{ me: 'fish', mySince: st\.housePendingSince, others: readOtherHouseTurns\(ROOT, 'fish'\) \}\)/, '妹妹看姐姐和白珑');
   assert.match(sister, /houseTurn\.noteSent\(s\.line\)/);
   assert.match(bridge, /houseTurn\.noteSent\(/);
-  assert.match(sister, /crossNote\(\{ other: readHouseTurn\(houseTurnFile\(path\.join\(HERE, '\.\.'\), 'fish'\)\)/);
-  assert.match(bridge, /crossNote\(\{ other: readHouseTurn\(houseTurnFile\(ROOT, 'sister'\)\)/);
+  assert.match(sister, /crossNote\(\{ other: readHouseTurn\(houseTurnFile\(path\.join\(HERE, '\.\.'\), crossWho\)\)/);
+  assert.match(bridge, /crossNote\(\{ other: readHouseTurn\(houseTurnFile\(ROOT, crossWho\)\)/);
   assert.match(sister, /staleQuoteTarget\(groups\.get\(gid\)/, '姐姐晚回带引用');
-  assert.match(bridge, /if \(isSending\(other\)\) \{ st\.replyCheckTimer/, '妹妹回复检查也只在姐姐往外发时等');
+  assert.match(bridge, /if \(sendingOther\(readOtherHouseTurns\(ROOT, 'fish'\)\)\) \{ st\.replyCheckTimer/, '妹妹回复检查也只在别人往外发时等');
   assert.doesNotMatch(sister, /houseIds\.has\(s\.peer\.replace\(\/\^group:\/, ''\)\)\) && interrupted\(s\)/, '小房子不再把一段话说到一半扣住');
   assert.match(sister, /houseTurn\.init\(\)/);
   assert.match(bridge, /houseTurn\.init\(\)/);

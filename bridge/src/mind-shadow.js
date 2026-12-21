@@ -28,6 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createBrains } from './brains.js';
+import { brainDirOf } from './residents.js'; // 2026-12-16 住户表（白珑的脑子目录）
 import * as bondsM from './bonds.js';
 import * as contagionM from './contagion.js';
 import * as wanderM from './wander.js';
@@ -55,7 +56,36 @@ const WHO = Object.freeze({
     brain: 'sister', name: '姐姐', selfName: '姐姐', selfAliases: ['克劳德', '姐姐', '📖'], sisterNames: ['小鲸鱼'], familyNames: { owner: '老大', sister: '小鲸鱼' },
     stateSub: 'sister/state', toolFiles: ['sister/state/sister.log'], toolFormat: 'sister', houseGroups: ['小房子'],
   },
+  // 2026-12-16 初值，往后看她自己：白珑（三妹）。脑子还没进 brains.json（brain 空着，用住户表登记的 sanmei/home/脑子）；
+  // 她的聊天记录是 sanmei/state/chat.jsonl（不是按天的 md），这里读不到，等接她的聊天记录再开；工具记录也还没有。
+  sanmei: {
+    brain: 'sanmei', name: '白珑', selfName: '白珑', selfAliases: ['白珑', '三妹', '珑珑'], sisterNames: ['大姐', '小克'], kinNames: { fish: ['二姐', '鲸鲸', '小鲸鱼'] }, prefixKeys: { sister: ['大姐'], fish: ['二姐'] }, familyKeys: ['owner', 'sister', 'fish'], familyNames: { owner: '老大', sister: '大姐', fish: '二姐' }, selfLabels: ['我'], // 12-16 老大「分开算」：大姐、二姐各一份亲近 // 2026-12-16 进了 brains.json：聊天记录读 sanmei/state/chatlog-md（她的程序整理出来的）
+    stateSub: 'sanmei/state', toolFiles: [], toolFormat: 'sister', houseGroups: ['小房子'],
+    // 12-16 她的群记录按群号起名：小房子的群号跟 sanmei/policy.mjs 的 houseIds 一样从这两份 config 的 houseGroups 读（号码不写进代码）；
+    // 认出小房子以前算的亲近（小房子当成「一个群」）载入时重算一次（rebuild）
+    houseConfigs: ['sister/config.json', 'sanmei/config.json'], rebuild: ['house-gid-1216'],
+  },
 });
+
+/** config 里的 houseGroups（数组是群号列表，对象是 群号 → 名字）→ 群号字符串。读不到给空。 */
+export function houseIdsOf(root, files = []) {
+  const out = new Set();
+
+  for (const f of files) {
+    const hg = readJson(path.join(root, f))?.houseGroups;
+
+    for (const id of Array.isArray(hg) ? hg : hg && typeof hg === 'object' ? Object.keys(hg) : []) if (String(id).trim()) out.add(String(id).trim());
+  }
+
+  return [...out];
+}
+
+/** 2026-12-16 还没进 brains.json 的人（白珑）：照脑子的固定结构，从住户表登记的目录推出这里要用的几处。 */
+function residentBrain(root, who) {
+  const dir = brainDirOf(root, who);
+
+  return { indexDir: path.join(dir, '.索引'), chatLogs: '', momentsDir: path.join(dir, '瞬间'), mood: path.join(dir, '最近', '心情.json') };
+}
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
@@ -100,15 +130,21 @@ export function convOfChatLog(file, { houseGroups = ['小房子'] } = {}) {
   if (!suffix) return { day, key: 'p:sister', type: 'private', name: '姐妹私聊', partnerKey: 'sister', house: false };
   if (suffix === '老大') return { day, key: 'p:owner', type: 'private', name: '老大私聊', partnerKey: 'owner', house: false };
   if (suffix === '姐姐') return { day, key: 'p:sister', type: 'private', name: '姐妹私聊', partnerKey: 'sister', house: false };
+  // 12-16 白珑的私聊记录按 -大姐 / -二姐 分文件（sister/qq-mcp-who.mjs sanmeiChatLabelOf），各算各的
+  if (suffix === '大姐') return { day, key: 'p:sister', type: 'private', name: '大姐私聊', partnerKey: 'sister', house: false };
+  if (suffix === '二姐') return { day, key: 'p:fish', type: 'private', name: '二姐私聊', partnerKey: 'fish', house: false };
+  // 12-16 大姐跟白珑的私聊（sister/聊天记录/<日期>-三妹.md），人键是 sanmei（bonds.js 的 KIN_NAMES）
+  if (suffix === '三妹') return { day, key: 'p:sanmei', type: 'private', name: '三妹私聊', partnerKey: 'sanmei', house: false };
   if (suffix === '说说') return { day, key: 'qzone', type: 'qzone', name: '说说', skip: true };
   if (suffix === '抖音老大') return { day, key: 'dy:owner', type: 'private', name: '老大的抖音私信', partnerKey: 'owner', house: false };
   if (suffix.startsWith('抖音')) { const c = idOf('dy', suffix.slice(2));
 
  return { day, ...c, type: 'private', partnerKey: '', house: false }; }
 
-  if (suffix.startsWith('群')) { const raw = suffix.slice(1); const c = idOf('g', raw);
+  // 12-16 白珑的群记录文件名是群号（-群<号>）：houseGroups 里带上小房子的群号（从 config 读，见 houseIdsOf），认出来叫「小房子」，键照旧是指纹
+  if (suffix.startsWith('群')) { const raw = suffix.slice(1); const c = idOf('g', raw); const house = houseGroups.map(String).includes(raw);
 
- return { day, ...c, type: 'group', house: houseGroups.includes(raw) }; }
+ return { day, ...c, ...(house ? { name: '小房子' } : {}), type: 'group', house }; }
 
   if (suffix.startsWith('私聊')) { const c = idOf('p', suffix.slice(2));
 
@@ -179,8 +215,8 @@ export function parseChatLine(line, conv, persona) {
   if (!Number.isFinite(at)) return null;
 
   const raw = m[2].trim();
-  const self = raw === persona.selfName;
-  const who = self ? { key: '', name: persona.name } : bondsM.personKeyOf(raw, { ownerNames: persona.ownerNames || ['老大', '老爹', '主人'], sisterNames: persona.sisterNames }); // 2026-11-21 她叫过他的所有叫法都是他
+  const self = raw === persona.selfName || (persona.selfLabels || []).includes(raw); // 12-16 白珑的聊天记录里她自己那行署「我」
+  const who = self ? { key: '', name: persona.name } : bondsM.personKeyOf(raw, { ownerNames: persona.ownerNames || ['老大', '老爹', '主人'], sisterNames: persona.sisterNames, prefixKeys: persona.prefixKeys, ...(persona.kinNames ? { kinNames: { ...bondsM.KIN_NAMES, ...persona.kinNames } } : {}) }); // 2026-11-21 她叫过他的所有叫法都是他
 
   return { at, conv, self, speakerKey: who.key, speakerName: who.name, text: m[3] };
 }
@@ -292,12 +328,12 @@ function fitLine(line, maxBytes) {
 export function createMindShadow(opts = {}) {
   const {who} = opts;
 
-  if (!WHO[who]) throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (!Object.hasOwn(WHO, who)) throw new Error(`who 只能是 fish 或 sister（或 sanmei）：${who}`);
 
   const P = WHO[who];
   const brains = opts.brains || createBrains(opts.root);
   const root = brains.PROJECT_ROOT;
-  const brain = brains.brainOf(P.brain);
+  const brain = P.brain ? brains.brainOf(P.brain) : residentBrain(root, who);
   const stateDir = opts.stateDir || path.join(root, P.stateSub);
   const files = {
     log: path.join(stateDir, `mind-${who}.jsonl`),
@@ -315,7 +351,7 @@ export function createMindShadow(opts = {}) {
   const onError = opts.onError || (() => {});
   const clock = opts.clock || (() => Date.now());
   const fetchGraph = opts.fetchGraph || httpGraphFetcher();
-  const houseGroups = opts.houseGroups || P.houseGroups;
+  const houseGroups = opts.houseGroups || [...P.houseGroups, ...houseIdsOf(root, P.houseConfigs || [])];
   let skewCache = { at: 0, v: 0 };
   const skew = () => {
     try {
@@ -332,7 +368,16 @@ export function createMindShadow(opts = {}) {
   // ── 读状态 ──
   const t0 = nowReal();
   const savedBonds = readJson(files.bonds);
-  let bonds = savedBonds?.state?.kind === 'bonds' ? savedBonds.state : bondsM.createState(cfg.bonds, { now: t0, persona: who, familyNames: P.familyNames });
+  let bonds = savedBonds?.state?.kind === 'bonds' ? savedBonds.state : bondsM.createState(cfg.bonds, { now: t0, persona: who, familyNames: P.familyNames, ...(P.familyKeys ? { family: P.familyKeys } : {}) });
+  // 12-16 白珑：以前两位姐姐并成一个「姐姐们」，存档里补上二姐、改回各自的叫法（家里人的名字以这里为准）
+  if (P.familyKeys) {
+    const fresh = bondsM.createState(cfg.bonds, { now: t0, persona: who, family: P.familyKeys, familyNames: P.familyNames });
+    for (const k of P.familyKeys) {
+      if (!bonds.family.includes(k)) bonds.family.push(k);
+      if (!bonds.people[k]) bonds.people[k] = fresh.people[k];
+      else if (P.familyNames?.[k]) bonds.people[k].name = P.familyNames[k];
+    }
+  }
   // 2026-11-21：他的几个叫法认成同一个人，以前分出去的并回来
   const ownerNames = ownerNamesOf(root, who);
   try { mergeOwnerAliases(bonds, ownerNames, ownerCallOf(root, who)); } catch { /* 并不了下次再并 */ }
@@ -346,6 +391,18 @@ export function createMindShadow(opts = {}) {
   const moodFile = opts.moodFile || brain.mood;
   if (selfMood && !cursors.moodAt) cursors.moodAt = t0; // 第一次：从现在起算，以前的心情不翻旧账
   const convCtx = new Map(Array.isArray(saved.convCtx) ? saved.convCtx : []);
+  // 12-16 载入迁移：认人的规矩改了（白珑认出小房子的群号）→ 亲近、群里气氛按全部聊天记录从头重算一次（跟 scripts/replay-bonds.mjs 一样从头读）；
+  // 走神、熟练不动。没存档（第一次起）不用重算。做过的记在状态文件 mig 里
+  const mig = new Set(Array.isArray(saved.mig) ? saved.mig : []);
+  for (const m of P.rebuild || []) {
+    if (mig.has(m)) continue;
+    mig.add(m);
+    if (!saved.cursors) continue;
+    bonds = bondsM.createState(cfg.bonds, { now: t0, persona: who, familyNames: P.familyNames, ...(P.familyKeys ? { family: P.familyKeys } : {}) });
+    contagion = contagionM.createState(cfg.contagion, { now: t0, persona: who });
+    cursors.chat = {};
+    convCtx.clear();
+  }
   let felt = saved.felt || { bonds: null, contagion: null, wander: null, practice: null };
   let lastSelfAt = Number(saved.lastSelfAt) || 0;
   let lastToolHost = Number(saved.lastToolHost) || 0;
@@ -485,7 +542,7 @@ export function createMindShadow(opts = {}) {
 
     writeJsonAtomic(files.bonds, { v: 1, who, kind: 'bonds', updatedAt: new Date(clock()).toISOString(), state: bonds });
     writeJsonAtomic(files.state, {
-      v: 1, who, cursors, convCtx: [...convCtx], lastSelfAt, lastToolHost, lastLineAt, contagion, wander, practice, felt,
+      v: 1, who, cursors, convCtx: [...convCtx], lastSelfAt, lastToolHost, lastLineAt, contagion, wander, practice, felt, mig: [...mig],
     });
     writeJsonAtomic(files.snapshot, lastSnapshot);
 

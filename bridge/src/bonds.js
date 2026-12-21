@@ -20,6 +20,7 @@
 // 时间：传进来的 now / at 都是真实时间毫秒（调用方先扣掉本机时钟偏差）。
 
 import { appraise } from './hormones.js';
+import { callOf } from './residents.js';
 import {
   DAY, HOUR, MIN, clamp01, clone, countHits, displayName, edge, feltName, hashKey, r3, relaxTo, bjOf, splitQuote,
 } from './mind-common.js';
@@ -133,11 +134,17 @@ export const MOOD_HURT = Object.freeze({
 /** 2026-11-27 疙瘩看她自己记的心情（准确度测过：老办法妹妹 8 天判坏 29 句全是误判，新规则两人 4751 句自己说的话 0 误判），两人都开。 */
 export const SELF_MOOD_HURT = Object.freeze({ fish: true, sister: true });
 
+// 2026-12-16 白珑入住：姐妹俩那边她单独一个人键 sanmei（家里人，不跟原来的 sister 键并在一起）；她自己那边两个姐姐还是并成 sister 键（mind-shadow 里叫「姐姐们」）
 const FAMILY_WORDS = Object.freeze({
   owner: ['老爹', '老大', '爸爸', '老爸', '爸', '父亲'],
-  fish: { sister: ['姐姐', '克劳德'] },
-  sister: { sister: ['妹妹', '小鲸鱼', '鲸鱼', '小鱼'] },
+  fish: { sister: ['姐姐', '克劳德'], sanmei: ['三妹', '白珑'] },
+  sister: { sister: ['妹妹', '小鲸鱼', '鲸鱼', '小鱼'], sanmei: ['三妹', '白珑'] },
+  sanmei: { sister: ['大姐', '小克'], fish: ['二姐', '鲸鲸', '小鲸鱼'] }, // 12-16 老大「分开算」：白珑那边 sister 键是大姐、fish 键是二姐
 });
+/** 家里人的人键：owner、sister（姐妹那位）、sanmei（白珑）。存档里 family 没有的（白珑入住前建的）碰到了也当家里人、补进去。 */
+export const KIN_KEYS = Object.freeze(['owner', 'sister', 'sanmei', 'fish']); // fish 只在白珑那边出现（二姐）
+/** 聊天记录里认白珑的显示名（personKeyOf 默认用；她自己那边先按 selfName 认成她自己，到不了这里）。 */
+export const KIN_NAMES = Object.freeze({ sanmei: Object.freeze(['白珑', '三妹', '珑珑']) });
 
 /**
  * 心情时间线里 sinceAt 之后的几笔 → 疙瘩事件 { type: 'selfHurt', key, name, at, strength, tags }。
@@ -153,6 +160,8 @@ export function moodHurtEvents(rows, { persona = 'fish', people = {}, ownerNames
 
   for (const w of [...FAMILY_WORDS.owner, ...ownerNames]) if (w) names.push([w, 'owner']);
   for (const w of FAMILY_WORDS[persona]?.sister || []) names.push([w, 'sister']);
+  for (const w of FAMILY_WORDS[persona]?.sanmei || []) names.push([w, 'sanmei']);
+  for (const w of FAMILY_WORDS[persona]?.fish || []) names.push([w, 'fish']);
   for (const [k, p] of Object.entries(people)) if (p?.kind !== 'family' && String(p?.name || '').length >= 2) names.push([String(p.name), k]);
   names.sort((a, b) => b[0].length - a[0].length);
 
@@ -168,7 +177,8 @@ export function moodHurtEvents(rows, { persona = 'fish', people = {}, ownerNames
     let who = names.find(([w]) => reason.includes(w));
 
     if (!who && r.about) who = names.find(([w]) => String(r.about).includes(w)) || (people[r.about] ? [String(r.about), r.about] : null);
-    if (!who && r.with && PRONOUN.test(reason) && (r.with === 'owner' || r.with === 'sister')) who = [r.with === 'owner' ? '老爹' : FAMILY_WORDS[persona]?.sister?.[0] || '', r.with];
+    if (!who && r.with && PRONOUN.test(reason) && (r.with === 'owner' || r.with === 'sister' || r.with === 'fish')) who = [r.with === 'owner' ? '老爹' : FAMILY_WORDS[persona]?.[r.with]?.[0] || '', r.with];
+    else if (!who && r.with === 'sanmei' && PRONOUN.test(reason)) who = [FAMILY_WORDS[persona]?.sanmei?.[0] || callOf('sanmei'), 'sanmei'];
 
     if (!who) {
       if (debug) misses.push({ at, reason, why: '没点名' });
@@ -187,12 +197,17 @@ export function moodHurtEvents(rows, { persona = 'fish', people = {}, ownerNames
 }
 
 /** 显示名 → 人键。家里人用固定键；整个是数字的名字（聊天记录没名字时写的号码）换成指纹，不留号码。 */
-export function personKeyOf(rawName, { ownerNames = ['老大'], sisterNames = [] } = {}) {
-  const raw = String(rawName ?? '').trim();
+export function personKeyOf(rawName, { ownerNames = ['老大'], sisterNames = [], prefixKeys = {}, kinNames = KIN_NAMES } = {}) {
+  const raw = String(rawName ?? '').replace(/[​-‏⁠-⁤﻿]/g, '').trim(); // 12-16 名字里看不见的字去掉
+  if (!raw) return { key: '名:（名字看不见）', name: '（名字看不见）' }; // 整个名字都是看不见的字：别在控制台上显示成空白
   const { name, numeric } = displayName(raw);
 
   if (ownerNames.includes(raw)) return { key: 'owner', name: raw };
   if (sisterNames.includes(raw)) return { key: 'sister', name: raw };
+
+  for (const [key, names] of Object.entries(kinNames || {})) if (names.includes(raw)) return { key, name: raw }; // 2026-12-16 白珑
+  // 12-16 白珑：「大姐小克」「二姐鲸鲸」这样带排行的群名片，按开头认是哪位姐姐
+  for (const [key, ps] of Object.entries(prefixKeys || {})) if ((ps || []).some((p) => p && raw.startsWith(p))) return { key, name: raw };
   if (numeric) return { key: `号#${hashKey(raw)}`, name };
 
   return { key: `名:${name}`, name };
@@ -214,7 +229,7 @@ export function createState(cfg, arg = {}) {
   const people = {};
 
   for (const key of family) {
-    const name = familyNames[key] || (key === 'owner' ? '老大' : persona === 'fish' ? '姐姐' : '妹妹');
+    const name = familyNames[key] || (key === 'owner' ? '老大' : key === 'sanmei' ? callOf('sanmei') : persona === 'fish' ? '姐姐' : persona === 'sanmei' ? '姐姐们' : '妹妹');
     people[key] = freshPerson(key, name, 'family', c, now);
   }
 
@@ -307,13 +322,16 @@ export function step(state, { now = Date.now(), events = [] } = {}, cfg) {
 
   for (const raw of list) {
     const ev = { ...raw, at: Math.min(+raw.at, now) };
+    // 2026-12-16 白珑入住前建的存档 family 里没有 sanmei：碰到了补进去，当家里人
+    if (KIN_KEYS.includes(ev.key) && !st.family.includes(ev.key)) st.family.push(ev.key);
+
     const kind = st.family.includes(ev.key) ? 'family' : 'other';
     let p = st.people[ev.key];
 
     if (!p) {
       if (ev.type === 'seen' && !ev.name) continue;
 
-      p = freshPerson(ev.key, displayName(ev.name).name, kind, c, ev.at);
+      p = freshPerson(ev.key, ev.key === 'sanmei' && st.persona !== 'sanmei' ? callOf('sanmei') : ev.key === 'fish' ? '二姐' /* 只在白珑那边出现 */ : displayName(ev.name).name, kind, c, ev.at);
       st.people[ev.key] = p;
     }
 
@@ -513,7 +531,7 @@ export function bondEventsFromMessages(messages, convCtx, { selfAliases = [], se
     const isPrivate = m.conv.type === 'private';
     const named = aliases.some((a) => lower.includes(a)) || (quoted && (aliases.includes(quoted.toLowerCase()) || quoted === selfName));
     const follow = !ctx.answered && sinceSelf <= quickGroupMs;
-    const house = Boolean(m.conv.house) && (m.speakerKey === 'owner' || m.speakerKey === 'sister');
+    const house = Boolean(m.conv.house) && KIN_KEYS.includes(m.speakerKey); // 小房子里家里人说的都算冲她来的（2026-12-16 加白珑）
     const directed = isPrivate || named || follow || house;
 
     if (isPrivate && !ctx.partnerKey) ctx.partnerKey = m.speakerKey;

@@ -1,0 +1,33 @@
+{
+  "name": "dsh-whale-loose",
+  "version": "1.0.0",
+  "private": true,
+  "description": "「小鲸鱼·放开说」：给小鲸鱼的松弛表达插件。所有场景都允许她说软色情、暧昧玩笑与更大胆的斗嘴——只是许可，不是任务。附带可调尺度的 whale_loose_status / whale_loose_set 工具。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "qq-bridge",
+    "xiaojingyu",
+    "whale",
+    "persona"
+  ],
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "README.md",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "test"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

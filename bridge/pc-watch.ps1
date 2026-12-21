@@ -14,7 +14,7 @@ public class PcWin {
 }
 "@
 
-$log = 'E:\qq-bridge\state\pc-activity.jsonl'
+$log = 'D:\qq-bridge\state\pc-activity.jsonl'
 $intervalSec = 15
 $maxLines = 2000
 

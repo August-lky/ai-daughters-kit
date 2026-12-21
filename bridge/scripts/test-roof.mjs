@@ -99,9 +99,9 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'roof-'));
     assert.ok(!bodyBlocked(r.floor, sx + dx, sz + dz, feet), `${id} ${sp?.[0] ?? '默认'}：第二个人错开后插进家具`);
   }
   const terraceChair = (who) => placeOf({ room: 'terrace', spot: '露台的椅子', who }, 0);
-  assert.deepEqual([terraceChair('sister').at[0], terraceChair('fish').at[0]], [8.4, 9.9], '露台两把椅子各坐各的');
+  assert.deepEqual([terraceChair('sister').at[0], terraceChair('fish').at[0], terraceChair('sanmei').at[2]], [8.4, 9.9, 0.55], '露台三把椅子各坐各的（三妹在圆桌北边）');
   const lounge = (who) => placeOf({ room: 'rooftop', spot: '躺椅上', who }, 0);
-  assert.deepEqual([lounge('sister').at[0], lounge('fish').at[0]], [2.3, 4.1], '屋顶两张躺椅各躺各的');
+  assert.deepEqual([lounge('sister').at[0], lounge('fish').at[0], lounge('sanmei').at[0]], [2.1, 3.9, 5.7], '屋顶三张躺椅各躺各的（12-16 整排西挪 0.2）');
   ok('屋里每个站位不插家具，两人同处错开也不插；露台屋顶的椅子各坐各的');
 }
 

@@ -15,7 +15,7 @@ const URL = `https://www.bilibili.com/toy/rhythm-vocaloid/18842483023872-v30005/
 (async () => {
   const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reflex-edge-'));
   const ctx = await chromium.launchPersistentContext(userDir, { channel: 'msedge', headless: false, viewport: { width: Number(process.env.VW || 1280), height: Number(process.env.VH || 760) }, args: ['--autoplay-policy=no-user-gesture-required'] });
-  await ctx.addInitScript({ path: process.env.SCRIPT || 'E:/qq-bridge/browser/whale-reflex.js' });
+  await ctx.addInitScript({ path: process.env.SCRIPT || 'D:/qq-bridge/browser/whale-reflex.js' });
   const page = ctx.pages()[0] || await ctx.newPage();
   await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
   // 等游戏那一层出来

@@ -6,6 +6,8 @@ import { kitchenX, wingZ } from './logic.js';
 import { floorParts, storedChairs, watchRecliners, ROOMS, roomAt, cutHeight, FLOOR_Y, furnitureOf, goodsParts } from './interior.js';
 import { buildScenery } from './build.js';
 import { partsBounds } from './chibi.js';
+import { housePoint, DESIGN } from './plan.js';
+
 
 // 裁剪盒（房子那一块）：x -5.5～12，z -9.5～5.2；y 在剖开高度以上的才剪掉（clipIntersection：几个面同时满足才剪）
 // 2026-11-08 房子放大了，裁剪盒跟着大；外壳剪到这层地面（看屋里不再被外墙挡），屋里靠图纸把靠镜头的墙做矮
@@ -34,6 +36,44 @@ export function createRooms(scene, { life = null } = {}) {
   const state = { open: null };
   let stored = null, chairsIn = false, recline = {};
   const recliners = new Map(); // 2026-11-12 值班室的躺椅：tag → 那一套（坐直 / 放倒）
+  // 12-16 白珑东窗靠南挂的切面玻璃珠：早上太阳从东窗照进来，彩虹落在北墙（整面高墙，北窗东边那段）和西边的地板上。
+  // 西墙平时只有 1.25 米高（剖开看屋里时矮着），高处不放，免得悬在半空。设计坐标 → 真实坐标走 housePoint。
+  // 每片是七道细色条：北墙上竖着贴墙朝南（+z），地板上平躺。
+  let rainbow = null, rainbowOn = false;
+  function rainbowSpots() {
+    const g = new THREE.Group();
+    g.name = 'rooms:rainbow:sanmei';
+    const COLORS = ['#ff6b6b', '#ffa94d', '#ffe066', '#8ce99a', '#74c0fc', '#748ffc', '#b197fc'];
+    const mats = COLORS.map((c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
+    const strip = new THREE.PlaneGeometry(0.026, 0.13);
+    const R = DESIGN.SANMEI_ROOM, y0 = FLOOR_Y[2];
+    // [哪儿, 设计 x, 设计 z, 离地高, 大小]
+    const spots = [['wall', 7.85, R.z0 + 0.07, 1.55, 1], ['wall', 8.2, R.z0 + 0.07, 2.05, 0.8], ['wall', 8.0, R.z0 + 0.07, 1.15, 0.9],
+      ['floor', 5.9, -9.2, 0.006, 1.2], ['floor', 6.4, -8.75, 0.006, 1], ['floor', 5.7, -8.4, 0.006, 0.8]];
+
+    for (const [where, xd, zd, h, s] of spots) {
+      const [x, z] = housePoint(xd, zd, 2);
+
+      COLORS.forEach((_, k) => {
+        const m = new THREE.Mesh(strip, mats[k]);
+        const d = (k - 3) * 0.026 * s;
+
+        m.scale.set(s, s, s);
+
+        if (where === 'wall') m.position.set(x + d, y0 + h + (k % 2) * 0.004, z);
+        else { m.position.set(x + d, y0 + h, z); m.rotation.x = -Math.PI / 2; }
+
+        g.add(m);
+      });
+    }
+
+    return g;
+  }
+  /** 小彩虹亮不亮（main.js 按太阳在不在东边、晴不晴算）。 */
+  function setRainbow(on) { rainbowOn = Boolean(on);
+
+    if (rainbow) rainbow.visible = rainbowOn; }
+
   /** 外廊的椅子搬进值班室了没有。 */
   function setChairsIn(on) { chairsIn = Boolean(on);
 
@@ -88,6 +128,8 @@ export function createRooms(scene, { life = null } = {}) {
 
       setRecline(recline);
     }
+
+    if (f === 2) { rainbow = rainbowSpots(); rainbow.visible = rainbowOn; g.add(rainbow); } // 12-16 白珑东窗的玻璃珠：晴天早上西墙上的小彩虹
 
     life?.attachFloor(f, g, all, [insidePlane]);
     g.visible = false;
@@ -191,5 +233,5 @@ export function createRooms(scene, { life = null } = {}) {
     return { pos: [-13.7, y + 19, 18.8], target: [4.7, y + 0.3, -4.4] };
   }
 
-  return { group, open, pick, pickFurniture, labels, view, clip, planes, state, light, setChairsIn, setRecline, setGoods, rebuild };
+  return { group, open, pick, pickFurniture, labels, view, clip, planes, state, light, setChairsIn, setRecline, setGoods, setRainbow, rebuild };
 }

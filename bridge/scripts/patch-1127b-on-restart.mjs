@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dishNutrients } from '../src/physio/diet.js';
 
-const ROOT = 'E:/qq-bridge';
+const ROOT = 'D:/qq-bridge';
 const done = path.join(ROOT, 'state', '.patch-1127b-done');
 
 if (fs.existsSync(done)) { console.log('patch-1127b 已经做过'); process.exit(0); }

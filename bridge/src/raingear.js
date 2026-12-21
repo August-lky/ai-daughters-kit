@@ -12,20 +12,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME_DIR_NAME, addRoomStuff, addHomeLineExtra, ownerCall, realOf } from './home.js';
 import { setHolding } from './trash.js';
+import { isMovedIn } from './residents.js';
 
 const HOUR = 3600e3;
 export const DRY_MS = 3 * HOUR;
-const WHO = Object.freeze(['fish', 'sister']);
-const SIS = Object.freeze({ fish: '妹妹', sister: '姐姐' });
+// 2026-12-16 三妹白珑入住：一人一件雨衣、一双雨靴（她的是白的），伞桶里添了她那把白伞。
+// GEAR_WHO 是挂在门厅的全部；说「钩子上有几件」时只数已经住进来的（gearWho），没入住前姐妹俩看到的跟原来一模一样。
+const GEAR_WHO = Object.freeze(['fish', 'sister', 'sanmei']);
+const gearWho = () => GEAR_WHO.filter((w) => w === 'fish' || w === 'sister' || isMovedIn(w));
+const SIS = Object.freeze({ fish: '妹妹', sister: '姐姐', sanmei: '三妹' });
+const SIS_OF_SANMEI = Object.freeze({ fish: '二姐', sister: '大姐' }); // 三妹嘴里的两个姐姐
 
 export const UMBRELLAS = Object.freeze([
   { id: 'blue', name: '蓝伞', note: '蓝色长柄伞', re: /蓝/ },
   { id: 'red', name: '红伞', note: '红色长柄伞', re: /红/ },
   { id: 'black', name: '黑色大伞', note: '黑色长柄大伞，伞面大，两个人挤得下', re: /黑|大伞/ },
   { id: 'clear', name: '透明折叠伞', note: '透明折叠伞，收起来能塞包里', re: /透明|折叠|小伞/ },
+  { id: 'white', name: '白伞', note: '白色长柄伞，伞面带一圈珍珠白的光泽（三妹搬来时添的）', re: /白(?!天|珑)/ }, // 2026-12-16
 ]);
-const COAT = Object.freeze({ sister: '黄雨衣', fish: '蓝雨衣' });
-const BOOTS = Object.freeze({ sister: '黄雨靴', fish: '蓝雨靴' });
+const COAT = Object.freeze({ sister: '黄雨衣', fish: '蓝雨衣', sanmei: '白雨衣' });
+const BOOTS = Object.freeze({ sister: '黄雨靴', fish: '蓝雨靴', sanmei: '白雨靴' });
 
 // 下雨天能出门做、会用上雨具的（其余要么在屋里，要么下雨根本去不了）。hands：两只手要干活的，默认穿雨衣。
 export const RAIN_OUTDOOR = Object.freeze({ walk: false, gulls: false, fish: true, clam: true, garden: true, beachcomb: true });
@@ -34,7 +40,7 @@ const fileOf = (root) => path.join(root, HOME_DIR_NAME, '雨具.json');
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 function fresh() {
-  return { umbrellas: UMBRELLAS.map((u) => ({ id: u.id, at: 'hall', since: 0, wetAt: 0 })), coats: { fish: { wetAt: 0 }, sister: { wetAt: 0 } }, boots: { fish: { wetAt: 0 }, sister: { wetAt: 0 } } };
+  return { umbrellas: UMBRELLAS.map((u) => ({ id: u.id, at: 'hall', since: 0, wetAt: 0 })), coats: Object.fromEntries(GEAR_WHO.map((w) => [w, { wetAt: 0 }])), boots: Object.fromEntries(GEAR_WHO.map((w) => [w, { wetAt: 0 }])) };
 }
 
 export function loadGear(root) {
@@ -58,9 +64,9 @@ function saveGear(root, g) {
 const nameOf = (id) => UMBRELLAS.find((u) => u.id === id)?.name || '伞';
 const wet = (x, rnow) => Number(x?.wetAt) > 0 && rnow - Number(x.wetAt) < DRY_MS;
 function holder(at, viewer, root) {
-  if (at === 'owner') return ownerCall(viewer === 'sister' ? 'sister' : 'fish', root);
+  if (at === 'owner') return ownerCall(viewer === 'sister' || viewer === 'sanmei' ? viewer : 'fish', root); // 2026-12-16 三妹看按她自己的叫法
 
-  return at === viewer ? '你' : SIS[at] || at;
+  return at === viewer ? '你' : (viewer === 'sanmei' && SIS_OF_SANMEI[at]) || SIS[at] || at;
 }
 
 const hhmm = (rms) => { const d = new Date(rms + 8 * HOUR);
@@ -84,6 +90,9 @@ function pick(g, from, want, prefer = ['black', 'blue', 'red', 'clear']) {
 
   return null;
 }
+
+/** 她自己去伞桶抽伞时的顺序：姐妹俩跟原来一样（白伞点名才拿），三妹先拿她的白伞。 */
+const hallPrefer = (who) => (who === 'sanmei' ? ['white', 'blue', 'red', 'clear', 'black'] : ['blue', 'red', 'clear', 'black']);
 
 /** 门厅伞桶这会儿的样子（一句）。 */
 const took = (u) => (u.since ? `（${hhmm(u.since)}拿的）` : '');
@@ -111,8 +120,8 @@ function roomStuff(root, roomId, nowMs, viewer) {
 
   const gg = g || loadGear(root);
   const lines = [bucketText(gg, rnow, viewer, root)];
-  const dripping = WHO.filter((w) => wet(gg.coats[w], rnow)).map((w) => COAT[w]);
-  const muddy = WHO.filter((w) => wet(gg.boots[w], rnow)).map((w) => BOOTS[w]);
+  const dripping = gearWho().filter((w) => wet(gg.coats[w], rnow)).map((w) => COAT[w]);
+  const muddy = gearWho().filter((w) => wet(gg.boots[w], rnow)).map((w) => BOOTS[w]);
 
   if (dripping.length > 0) lines.push(`钩子上${dripping.join('、')}还在滴水`);
   if (muddy.length > 0) lines.push(`地垫上${muddy.join('、')}湿着`);
@@ -198,7 +207,7 @@ function chooseUmbrella(g, who, action, { rain, umbrella, wind }) {
   if (want === 'coat') return { u: null, why: '' };
   if (wind >= 6) return { u: null, why: `风 ${wind} 级，伞撑不住，` };
 
-  const u = pick(g, who, umbrella) || pick(g, 'hall', umbrella, ['blue', 'red', 'clear', 'black']);
+  const u = pick(g, who, umbrella) || pick(g, 'hall', umbrella, hallPrefer(who));
 
   if (u) return { u, why: '' };
 
@@ -226,19 +235,29 @@ function ownerRain(root, umbrella, rnow, wind, rain) {
 const wetTag = (x, rnow) => (wet(x, rnow) ? '（还湿着）' : '');
 
 function gearLook(root, who, g, rnow) {
-  const coats = WHO.map((w) => COAT[w] + wetTag(g.coats[w], rnow)).join('、');
-  const boots = WHO.map((w) => BOOTS[w] + wetTag(g.boots[w], rnow)).join('、');
+  const ws = gearWho();
+  const coats = ws.map((w) => COAT[w] + wetTag(g.coats[w], rnow)).join('、');
+  const boots = ws.map((w) => BOOTS[w] + wetTag(g.boots[w], rnow)).join('、');
   const drying = g.umbrellas.filter((u) => u.at === 'hall' && wet(u, rnow)).map((u) => nameOf(u.id));
-  const whose = who === 'sister' ? '黄的你的、蓝的妹妹的' : '黄的姐姐的、蓝的你的';
+  const whose = gearWhose(who, ws);
   const dryText = drying.length > 0 ? `；${drying.join('、')}撑开晾在门廊下（算在伞桶里，用得了）` : '';
 
   return `门厅：钩子上${coats}（${whose}），墙根${boots}；${bucketText(g, rnow, who, root)}${dryText}。伞：${UMBRELLAS.map((u) => u.note).join('；')}。`;
 }
 
+/** 「黄的你的、蓝的妹妹的」：按看的人叫；三妹还没入住时跟原来一样只说两件。 */
+function gearWhose(who, ws) {
+  const COLOR = { sister: '黄', fish: '蓝', sanmei: '白' };
+  const viewer = ws.includes(who) ? who : 'fish'; // 老样子：不是姐姐就当妹妹在看
+  const call = (w) => (w === viewer ? '你' : (viewer === 'sanmei' && SIS_OF_SANMEI[w]) || SIS[w]);
+
+  return ['sister', 'fish', 'sanmei'].filter((w) => ws.includes(w)).map((w) => `${COLOR[w]}的${call(w)}的`).join('、');
+}
+
 const GEAR_DO = {
   look: (root, who, a, g, rnow) => gearLook(root, who, g, rnow),
   take(root, who, a, g, rnow) {
-    const u = pick(g, 'hall', a.umbrella, ['blue', 'red', 'clear', 'black']);
+    const u = pick(g, 'hall', a.umbrella, hallPrefer(who));
     const named = umbrellaOf(a.umbrella);
 
     if (!u) throw new Error(named ? `${nameOf(named)}不在伞桶里。` : '伞桶里没伞了。');

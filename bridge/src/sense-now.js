@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { HOUSE } from './home.js';
+import { others, pairOf, nameOf } from './residents.js';
 
 export const SENSE_NOW = Object.freeze({
   windowMs: 30 * 60e3, // 只说半小时内冒出来的
@@ -34,35 +35,41 @@ const DOOR_ROOMS = new Set(['porch', 'hall', 'living']); // 在这几间的话�
 const floorOf = (room) => HOUSE.rooms[room]?.floor;
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
-/** 她叫老爹什么（称呼-<她>.json 的 call，没定过就「老爹」）。 */
+/** 她叫老爹什么（称呼-<她>.json 的 call，没定过就「老爹」；2026-12-16 白珑没定过叫「老大」）。 */
 function ownerCall(root, who) {
   const c = readJson(path.join(root, '共享', '家', `称呼-${who}.json`))?.call;
 
-  return c && String(c).trim() ? String(c).trim() : '老爹';
+  return c && String(c).trim() ? String(c).trim() : who === 'sanmei' ? '老大' : '老爹';
 }
 
 /** 家里人走动的声音：[{ at, key, text }]。 */
 export function houseSoundEvents(root, who, { from = 0 } = {}) {
   const home = path.join(root, '共享', '家');
   const me = readJson(path.join(home, `在哪-${who}.json`))?.room || '';
-  const other = who === 'fish' ? 'sister' : 'fish';
-  const otherName = who === 'fish' ? '姐姐' : '小鲸鱼';
   const out = [];
-  let prev = '';
 
-  for (const r of tailRows(path.join(home, `动静-${other}.jsonl`), 300)) {
-    if (r.kind !== 'go' && r.kind !== 'move') continue;
+  // 2026-12-16 住户表：家里其他人走动的声音都听得到。姐妹俩原来那位照旧叫原来的叫法（妹妹听姐姐「姐姐」、姐姐听妹妹「小鲸鱼」），
+  // 别人按看的人叫（姐妹俩叫白珑三妹，白珑叫大姐、二姐）；别人的记号带上是谁，免得同一刻两个人的撞上
+  for (const other of others(who)) {
+    const pair = other === pairOf(who);
+    const otherName = pair ? (who === 'fish' ? '姐姐' : '小鲸鱼') : nameOf(other, who);
+    const tag = pair ? '' : `${other}:`;
+    let prev = '';
 
-    const to = String(r.room || r.to || '');
-    const was = prev;
-    prev = to || prev;
+    for (const r of tailRows(path.join(home, `动静-${other}.jsonl`), 300)) {
+      if (r.kind !== 'go' && r.kind !== 'move') continue;
 
-    if (!(Number(r.at) > from) || !to || !was || to === was || me === to || me === was) continue;
+      const to = String(r.room || r.to || '');
+      const was = prev;
+      prev = to || prev;
 
-    if (OUTSIDE.has(to) !== OUTSIDE.has(was)) {
-      if (!DOOR_ROOMS.has(me)) out.push({ at: Number(r.at), key: `门:${r.at}`, text: OUTSIDE.has(to) ? `楼下门响了一声，像是${otherName}出去了` : `楼下门响了，像是${otherName}回来了` });
-    } else if (floorOf(to) !== undefined && floorOf(was) !== undefined && floorOf(to) !== floorOf(was)) {
-      out.push({ at: Number(r.at), key: `脚步:${r.at}`, text: `楼梯上有脚步声往${floorOf(to) > floorOf(was) ? '上' : '下'}去，像是${otherName}` });
+      if (!(Number(r.at) > from) || !to || !was || to === was || me === to || me === was) continue;
+
+      if (OUTSIDE.has(to) !== OUTSIDE.has(was)) {
+        if (!DOOR_ROOMS.has(me)) out.push({ at: Number(r.at), key: `门:${tag}${r.at}`, text: OUTSIDE.has(to) ? `楼下门响了一声，像是${otherName}出去了` : `楼下门响了，像是${otherName}回来了` });
+      } else if (floorOf(to) !== undefined && floorOf(was) !== undefined && floorOf(to) !== floorOf(was)) {
+        out.push({ at: Number(r.at), key: `脚步:${tag}${r.at}`, text: `楼梯上有脚步声往${floorOf(to) > floorOf(was) ? '上' : '下'}去，像是${otherName}` });
+      }
     }
   }
 
@@ -136,6 +143,7 @@ export function createSenseNow(root, who, { cfg = SENSE_NOW } = {}) {
 
       for (const e of ev) {
         if (seen.has(e.key)) continue;
+
         seen.add(e.key);
         parts.push(`${hm(e.at, skewMs)} ${e.text}`);
       }

@@ -63,5 +63,11 @@ t('live：记下的那段不标影子、带 toMs；不 live 照旧是影子', ()
   assert.ok(r2.logged.every((l) => l.shadow === true), '不 live 还是影子');
 });
 
+t('余温里心已经放下的不算难受（12-11 妹妹「悬着也走得踏实」连报四次）', () => {
+  for (const felt of ['这句像替这一宿兜了底，悬着也走得踏实', '她一句话就把我悬着的心放下了，不必非得有个滚圆的太阳才算数', '难受了一阵，这会儿松了口气']) assert.equal(C.glowHurts(felt), false, felt);
+  for (const felt of ['盼她听着，心里悬着', '他什么也没做错，读到这儿最难受', '说好一块看的，她却睡着了，有点空落落的']) assert.equal(C.glowHurts(felt), true, felt);
+  assert.equal(C.glowHurts('今天挺好'), false);
+});
+
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`看护线落地：${n} 组全过`);

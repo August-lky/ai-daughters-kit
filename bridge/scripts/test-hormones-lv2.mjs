@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHormoneShadow } from '../src/hormone-shadow.js';
 import { createHormoneFeed } from '../src/hormone-feed.js';
-import { LV2, PATHWAYS, VARS, createLv2State, lv2Breakdown, lv2Levels, peakMinOf, stepLv2 } from '../src/hormones-lv2.js';
+import { LV2, PATHWAYS, VARS, createLv2State, lv2Breakdown, lv2Levels, peakMinOf, stepLv2, varsOf } from '../src/hormones-lv2.js';
 import { explainState, sleepPhrase } from '../src/hormone-causes.js';
 import { createOrgans } from '../src/daughters-organs.js';
 
@@ -85,9 +85,20 @@ const MONEY = /花费|花了|钱|费用|cost|price|money|token|元/i;
     if (createOld) {
       const dOld = tmp();
       const old = runSeq(createOld, who, dOld);
-      assert.deepEqual(on.lines, old.lines, `${who}：跟改动前的模块逐行一致`);
-      assert.equal(on.state, old.state, `${who}：老状态文件跟改动前一致`);
-      assert.equal(on.log, old.log, `${who}：老日志跟改动前一致`);
+      // 2026-12-16 想念按人拆开：新加的那格（找三妹 / 找二姐）和它自己那路随机数是新东西，比之前先拿掉；原来那几样必须逐字一致
+      const EXTRA = ['sanmeiPing', 'fishPing'];
+      const strip = (ln) => {
+        if (!ln) return ln;
+        const x = structuredClone(ln);
+        for (const k of ['p', 'why']) for (const b of EXTRA) delete x[k]?.[b];
+        if (Array.isArray(x.would)) x.would = x.would.filter((b) => !EXTRA.includes(b));
+        return x;
+      };
+      const stripState = (txt) => { const j = JSON.parse(txt); delete j.shadow?.rngX; for (const b of EXTRA) delete j.shadow?.virtual?.[b]; return JSON.stringify(j); };
+      const stripLog = (txt) => txt.split('\n').filter(Boolean).map((l) => JSON.stringify(strip(JSON.parse(l)))).join('\n');
+      assert.deepEqual(on.lines.map(strip), old.lines.map(strip), `${who}：跟改动前的模块逐行一致`);
+      assert.equal(stripState(on.state), stripState(old.state), `${who}：老状态文件跟改动前一致`);
+      assert.equal(stripLog(on.log), stripLog(old.log), `${who}：老日志跟改动前一致`);
       fs.rmSync(dOld, { recursive: true, force: true });
     }
 
@@ -282,13 +293,13 @@ const mixed = (t0, n = 80) => {
   const none = { ...structuredClone(s), causes: [] };
   const L0 = lv2Levels(none);
 
-  for (const v of VARS) assert.equal(L0[v], LV2.base[v], `${v}：把原因拿掉，就回到基线（不存别的状态）`);
+  for (const v of varsOf('fish')) assert.equal(L0[v], LV2.base[v], `${v}：把原因拿掉，就回到基线（不存别的状态）`);
 
   // 刚开始、什么都没发生：每一项都正好在基线；不认识的事件、发表情什么都不改
   const fresh = run(createLv2State({ now: T0 }), T0, [{ type: 'sticker_sent' }, { type: 'what_is_this' }, { type: 'repeated' }]);
   assert.deepEqual(fresh.records, [], '没有变化，就没有记录');
 
-  for (const v of VARS) assert.equal(lv2Levels(fresh.state)[v], LV2.base[v]);
+  for (const v of varsOf('default')) assert.equal(lv2Levels(fresh.state)[v], LV2.base[v]);
 
   // 防施压：她自己连发 5 条，什么都不涨（只记「在等回音」）
   const sent = run(createLv2State({ now: T0, persona: 'fish' }), T0 + 5 * MIN, Array.from({ length: 5 }, (_, i) => ({ type: 'sent_to_owner', at: T0 + i * MIN })));

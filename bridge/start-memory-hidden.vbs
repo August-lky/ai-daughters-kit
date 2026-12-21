@@ -7,9 +7,9 @@
 ' 2026-11-02: keep the previous run's log as service.log.prev, so a crash still leaves its last lines behind.
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
-logPath = "E:\qq-bridge\brain\service.log"
+logPath = "D:\qq-bridge\brain\service.log"
 On Error Resume Next
 If fso.FileExists(logPath) Then fso.CopyFile logPath, logPath & ".prev", True
 On Error GoTo 0
-sh.CurrentDirectory = "E:\qq-bridge\brain"
-sh.Run "cmd.exe /c set PYTHONIOENCODING=utf-8& set PYTHONUTF8=1& python service.py > E:\qq-bridge\brain\service.log 2>&1", 0, False
+sh.CurrentDirectory = "D:\qq-bridge\brain"
+sh.Run "cmd.exe /c set PYTHONIOENCODING=utf-8& set PYTHONUTF8=1& python service.py > D:\qq-bridge\brain\service.log 2>&1", 0, False

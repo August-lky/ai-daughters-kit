@@ -53,7 +53,7 @@ const QQ = '123456789';
   assert.deepEqual(s.shadow, { n: 1, oldTokens: 1000, newTokens: 300, saved: 0.7 }, '新眼睛影子省了七成');
   assert.equal(rows.find((r) => r.type === 'read' && r.read).fp, rows[0].fp, '「看」和「认字」靠指纹对上');
   assert.deepEqual(shadowDiff({ old: { tokens: 900, frames: 6 }, new: { tokens: 200, frames: 3, ms: 50 } }), { oldTokens: 900, newTokens: 200, oldFrames: 6, newFrames: 3, ms: 50 });
-  assert.ok(!JSON.stringify(shadowDiff({ error: `E:\\qq-bridge\\logs\\a.mp4 读不了 ${QQ}` })).includes('qq-bridge'), '影子出错去掉路径');
+  assert.ok(!JSON.stringify(shadowDiff({ error: `D:\\qq-bridge\\logs\\a.mp4 读不了 ${QQ}` })).includes('qq-bridge'), '影子出错去掉路径');
   ok('眼睛记账：看 / 认字两行，原因只存代码，不记原文、号码、链接；看清比例、认出字、对上梗、慢、影子省多少都算得出');
 
   // noteLook：等影子看完把差别带上；认不出是谁的进程就不记
@@ -134,7 +134,7 @@ async function hintsFor(h, bufs) { return h.hintsFor(bufs, { sessionKey: 'test' 
   assert.deepEqual([row1.source, row1.chars, row1.seconds, row1.sent, row1.verified, row1.warm, row1.waitMs, row1.ms], ['synth', 3, 1.5, true, true, false, 30_000, 32_000]);
   u = say({}); u.warm(true); u.synthesized({ how: 'cache', ms: 5 }); t += 1000; u.finish({ sent: true, verified: false, seconds: 2 });
   say({ source: 'library', text: '' }).finish({ sent: false, error: new Error('语音发送频率超限（每分钟最多 2 条），请稍后再试') });
-  say({}).finish({ sent: false, error: new Error(`音频检查失败：E:\\qq-bridge\\audio\\tts\\x.wav 打不开 ${QQ}`) });
+  say({}).finish({ sent: false, error: new Error(`音频检查失败：D:\\qq-bridge\\audio\\tts\\x.wav 打不开 ${QQ}`) });
   t += 1000;
   say({ key: 'private:555666777' }).finish({ sent: true, blocked: '' });
   const text = fs.readFileSync(larynxLogFile(root, 'fish'), 'utf8');

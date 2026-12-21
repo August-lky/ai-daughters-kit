@@ -83,8 +83,8 @@ const MIN = 60e3;
   assert.equal(stripMoodLines('嗯嗯\n心情：开心，因为x\n再见'), '嗯嗯\n再见');
   assert.equal(stripMoodLines('心情：开心').trim(), '');
   // 许可：家常话，写「可以」，不写「要」，不提钱和花费
-  assert.match(MOOD_LINE_HINT, /可以单独写一行「心情：……，因为……」/);
-  assert.match(MOOD_LINE_HINT, /这一行不会发出去/);
+  assert.match(MOOD_LINE_HINT, /mood 那一栏写「……，因为……」/); // 12-17 回话分栏
+  assert.match(MOOD_LINE_HINT, /不会发出去/);
   assert.match(MOOD_LINE_HINT, /不写也完全可以/);
   assert.ok(!/要|必须|一定|钱|花费|token|控制台/i.test(MOOD_LINE_HINT), MOOD_LINE_HINT);
   // 唤醒里真的带了（一个会话一次），收到后真的写进心情文件
@@ -96,7 +96,7 @@ const MIN = 60e3;
   assert.match(sis, /prompt: carry \+ momNote \+ (?:\w+ \+ )*ownerNote \+ heldNote \+ fishNow \+ (?:skyLine \+ )?(?:\w+ \+ )*moodLine \+/, '心情行的许可跟在心情那一句后面递给她');
   assert.match(sis, /if \(moodHintNow\) st\.moodHintFor = r\.sessionId/);
   assert.match(sis, /if \(moodSpec\) \{ try \{ if \(mood\.setFromLine\(moodSpec(?:, \{ with: [^\n]*?\})?\)\)/, '解析出来的心情行写进她的心情（2026-11-27 带上当时在跟谁说话）');
-  assert.match(sis, /stripMoodLines\(r\.text\)\.trim\(\)/, '没说出口的那一栏不把心情行算进去');
+  assert.match(sis, /stripMoodLines\(said\)\.trim\(\)/, '没说出口的那一栏不把心情行算进去（12-17 起 said 是分栏里要说的话）');
   const dir = tmp('mood-line-');
   const store = createMoodStore({ file: path.join(dir, '心情.json'), pushFile: moodPushFile(dir, 'sister') });
   const parsed = routeReply('嗯\n心情：很难过，因为妹妹不理我', 'fish');
@@ -558,7 +558,7 @@ fs.writeFileSync(path.join(outside, 'private.md'), '不该被看到');
         const text = all.content[0].text;
         assert.ok(!all.isError, text);
         for (const w of ['【看看我自己】', '身体：', '心情：', '记忆：', '脑子：', '工具：', '脑子里有这几个文件夹']) assert.ok(text.includes(w), `姐姐的 self_view 里有「${w}」`);
-        assert.ok(!/控制台|花费|token|sister[\\/]home|E:\\/i.test(text), '姐姐的 self_view 没有不该出现的字眼 / 路径');
+        assert.ok(!/控制台|花费|token|sister[\\/]home|D:\\/i.test(text), '姐姐的 self_view 没有不该出现的字眼 / 路径');
         const dir = await client.callTool({ name: 'self_view', arguments: { path: '身份' } });
         assert.ok(!dir.isError && dir.content[0].text.includes('脑子/身份'));
         const bad = await client.callTool({ name: 'self_view', arguments: { path: '../..' } });

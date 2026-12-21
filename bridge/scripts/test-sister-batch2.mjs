@@ -124,7 +124,14 @@ const ref = (n, extra = {}) => normImageRef({ url: `https://multimedia.nt.qq.com
   assert.equal(pokeDecision(ev({ group_id: 999, user_id: 777, target_id: 900 }), ids).action, 'ignore', '不在她的群');
   assert.equal(pokeDecision(ev({ group_id: 456, user_id: 900, target_id: 777 }), ids).action, 'ignore', '自己拍的不算');
   assert.equal(pokeDecision({ post_type: 'notice', notice_type: 'notify', sub_type: 'input_status' }, ids).action, 'ignore');
-  ok('拍一拍：拍她叫醒；睡着时只有老大私聊拍能叫醒；别人互相拍默认不叫醒（pokeOthers）');
+  // 2026-12-16 三妹私聊拍：跟妹妹一样认（没配三妹时照旧 ignore）
+  assert.equal(pokeDecision(ev({ user_id: 903 }), ids).action, 'ignore', '没配三妹：她私聊拍不认');
+  const s3 = pokeDecision(ev({ user_id: 903 }), { ...ids, sanmeiId: '903' });
+  assert.equal(s3.action, 'wake', '三妹私聊拍 = 拍她');
+  assert.equal(s3.where, 'sanmei');
+  assert.equal(pokeDecision(ev({ user_id: 903 }), { ...ids, sanmeiId: '903', asleep: true }).action, 'note', '睡着时三妹私聊拍跟妹妹一样先记下（醒不醒按睡眠阶段）');
+  assert.equal(pokeDecision(ev({ user_id: 901 }), { ...ids, sanmeiId: '903' }).where, 'fish', '配了三妹，妹妹照旧');
+  ok('拍一拍：拍她叫醒；睡着时只有老大私聊拍能叫醒；别人互相拍默认不叫醒（pokeOthers）；三妹私聊拍也认');
 }
 
 // ⑦ 行间隔：0.8 秒 + 每字 60 毫秒，最多 3.5 秒

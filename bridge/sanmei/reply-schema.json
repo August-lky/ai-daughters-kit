@@ -1,0 +1,155 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "replies",
+    "quote",
+    "also_send",
+    "set_nickname",
+    "set_signature",
+    "set_avatar",
+    "send_image",
+    "remember",
+    "mood",
+    "wake_in_minutes",
+    "send_voice",
+    "do",
+    "sleep"
+  ],
+  "properties": {
+    "replies": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string"
+      }
+    },
+    "quote": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "also_send": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "to",
+          "lines"
+        ],
+        "properties": {
+          "to": {
+            "type": "string",
+            "enum": [
+              "老大",
+              "大姐",
+              "二姐",
+              "小房子"
+            ]
+          },
+          "lines": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "set_nickname": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "set_signature": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "set_avatar": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "portrait",
+        "portrait2",
+        "girl",
+        "chibi",
+        "three_view",
+        null
+      ]
+    },
+    "send_image": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "portrait",
+        "portrait2",
+        "girl",
+        "chibi",
+        "three_view",
+        null
+      ]
+    },
+    "remember": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "string"
+      }
+    },
+    "mood": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "wake_in_minutes": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "send_voice": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "do": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tool",
+          "args"
+        ],
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "args": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "sleep": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

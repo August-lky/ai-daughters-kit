@@ -8,7 +8,7 @@ import { sessionFileOf, lastCompactSummary, handoffBlock } from '../sister/siste
 let passed = 0;
 const ok = (name) => { passed++; console.log(`✅ ${name}`); };
 
-assert.equal(sessionFileOf('abc', 'E:\\qq-bridge\\sister\\home', 'C:\\Users\\u'), path.join('C:\\Users\\u', '.claude', 'projects', 'E--qq-bridge-sister-home', 'abc.jsonl'));
+assert.equal(sessionFileOf('abc', 'D:\\qq-bridge\\sister\\home', 'C:\\Users\\u'), path.join('C:\\Users\\u', '.claude', 'projects', 'E--qq-bridge-sister-home', 'abc.jsonl'));
 ok('会话文件路径：工作目录的 : \\ / 换成 -');
 
 {
@@ -56,7 +56,7 @@ ok('会话文件路径：工作目录的 : \\ / 换成 -');
 
 {
   const st = JSON.parse(fs.readFileSync(new URL('../sister/state/sister-state.json', import.meta.url), 'utf8'));
-  const real = sessionFileOf(st.sessions.main, 'E:\\qq-bridge\\sister\\home');
+  const real = sessionFileOf(st.sessions.main, 'D:\\qq-bridge\\sister\\home');
   if (fs.existsSync(real)) {
     const s = lastCompactSummary(real);
     // 2026-10-31：她刚换了新会话、还没压缩过时，真实文件里本来就没有摘要——这不是错，跳过；有摘要时才检查读得出来

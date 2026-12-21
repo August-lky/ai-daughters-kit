@@ -198,7 +198,8 @@ export const PIER = (() => { const z = 30, y = 1.7; let x = -4;
 export const FISH_DECK = Object.freeze({ x: PIER.x1 - 2.6, z: PIER.z, w: 7.6, d: 10 });
 
 /** 上大屋顶的楼梯（2026-11-10 老大：两个天台都上不去）：从小露台北边沿翼房东墙往北上，女儿墙在 gapZ 这段开口。 */
-export const ROOF_STAIR = Object.freeze({ x: 7.75, w: 1, z0: -3.55, z1: -8.5, gapZ: Object.freeze([-9.6, -8.6]), landZ: -9.1, spot: Object.freeze([3.2, -8.4]) });
+// 2026-12-16 从翼房东墙边挪到白珑屋东边（她的屋接在翼房二层东头，原来那道楼梯正好在那儿）
+export const ROOF_STAIR = Object.freeze({ x: 11.75, w: 1, z0: -3.55, z1: -8.5, gapZ: Object.freeze([-9.6, -8.6]), landZ: -9.1, spot: Object.freeze([3.2, -8.4]) });
 
 /** 这一点在岛上吗（平均潮位以上）。 */
 export const onIsland = (x, z, margin = 0) => { const { r, deg } = polar(x, z);

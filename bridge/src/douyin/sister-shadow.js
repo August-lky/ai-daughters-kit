@@ -6,7 +6,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { SISTER, alive, closeWatch, edgeMemoryGB, ensureChat, guardOnce } from './sister-edge.js';
+import { SISTER, alive, closeEdge, closeWatch, edgeMemoryGB, ensureChat, guardOnce } from './sister-edge.js';
+import { inUse, lockFresh } from './edge-use.js'; // 2026-12-07 用了才开、闲了就关
 import { SISTER_CHAT_SHADOW_ON, chatShadowOnce } from './sister-chat-shadow.js';
 import { inboxOn, peekInbox } from './inbox-watch.js'; // 2026-11-11 互动消息：醒着时顺手只读看一眼有没有新的
 import { Browser } from './cdp.js';
@@ -58,13 +59,19 @@ export function sisterAsleep(root, now = Date.now()) {
 }
 
 // 11-05 晚老大：私信窗口一直挂着收消息（Edge 不在就起来、私信窗口回消息页），睡着把刷视频那页关掉；醒来不自动开刷。
-export function startSisterShadow({ root, config = {}, everyMs = 10 * 60_000, guard = guardOnce, look = lookOnce, memory = edgeMemoryGB, chat = ensureChat, close = closeWatch, asleep = () => sisterAsleep(root), chatShadow = chatShadowOnce, inbox = peekInbox } = {}) {
+// 2026-12-07 老爹改了：「刷抖音了才打开，不要一启动就开个 chat 界面的 Edge」。
+// 现在 Edge 没开就不管（不替她拉起）；开着但她闲了 15 分钟、或者睡着了，就整个关掉（她手上正拿着页面时不关）；
+// 她在用的时候照旧把私信窗口挂在消息页、收私信。要用时由看视频 / 私信工具自己叫起来（sister-edge.js wakeEdge）。
+export function startSisterShadow({ root, config = {}, everyMs = 10 * 60_000, guard = guardOnce, look = lookOnce, memory = edgeMemoryGB, chat = ensureChat, close = closeWatch, asleep = () => sisterAsleep(root), chatShadow = chatShadowOnce, inbox = peekInbox,
+  isUp = alive, shut = closeEdge, used = file => inUse(file), toolBusy = file => lockFresh(file) } = {}) {
   if (process.env.DOUYIN_SISTER_SHADOW === '0') return null;
 
   const lock = path.join(root, 'state', 'douyin-sister-shadow.lock');
   const log = path.join(root, 'logs', 'douyin-shadow-sister.jsonl');
   const port = Number(config?.douyin?.sisterPort) || SISTER.port;
   const maxGB = Number(config?.douyinWatchdog?.maxEdgeGB) || 4;
+  const useFile = path.join(root, 'state', 'video-tools', 'last-use-sister.json');
+  const toolLock = path.join(root, 'state', 'video-tools', 'douyin-sister.lock');
   const write = value => { try { fs.mkdirSync(path.dirname(log), { recursive: true }); fs.appendFileSync(log, `${JSON.stringify({ at: new Date().toISOString(), ...value })}\n`); } catch { /* 记不下就算了 */ } };
 
   let running = false;
@@ -74,6 +81,17 @@ export function startSisterShadow({ root, config = {}, everyMs = 10 * 60_000, gu
     running = true;
 
     try {
+      if (!await isUp(port)) return; // 没开着：她没在刷，不替她开
+
+      const sleepingNow = asleep();
+
+      if ((sleepingNow || !used(useFile)) && !toolBusy(toolLock)) {
+        const ok = await shut({ port });
+        write({ type: 'sister.edge_closed', why: sleepingNow ? 'asleep' : 'idle', ok });
+
+        return;
+      }
+
       const kept = await chat({ port }).then(r => ({ chatKept: true, ...(r.started ? { edgeStarted: true } : {}), ...(r.chat?.created ? { chatCreated: true } : {}), ...(r.chat?.adopted ? { chatAdopted: true } : {}), ...(r.chat?.closedExtra ? { closedExtra: r.chat.closedExtra } : {}) }), error => ({ chatKept: false, chatError: String(error?.message ?? error).slice(0, 120) }));
       const sleeping = asleep();
       const closedWatch = await close({ port, onlyBlank: !sleeping }).catch(() => false); // 睡着关刷视频窗口；醒着只关留下的空白窗口

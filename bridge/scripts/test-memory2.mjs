@@ -274,7 +274,7 @@ const sleepSeg = seg(bridgeSrc, "url.pathname === '/api/socialV2/sleep') {", "ur
   assert.throws(() => planGoTo({ key: 'private:1', target: 'group:200002', note: '长'.repeat(601), allowedKeys: allowed }), /601 字，上限 600/);
   assert.equal(planGoTo({ key: 'private:1', target: 'group:200002', note: '长'.repeat(600), allowedKeys: allowed }).note.length, 600);
   assert.throws(() => planGoTo({ key: 'private:1', target: 'group:200002', note: '顺便 token: abcdef123456 带过去', allowedKeys: allowed }), /令牌/);
-  assert.throws(() => planGoTo({ key: 'private:1', target: 'group:200002', note: '文件在 E:\\qq-bridge\\config.json', allowedKeys: allowed }), /令牌/);
+  assert.throws(() => planGoTo({ key: 'private:1', target: 'group:200002', note: '文件在 D:\\qq-bridge\\config.json', allowedKeys: allowed }), /令牌/);
   assert.equal(planGoTo({ key: 'private:1', target: 'group:200002', note: '老大 QQ 名叫 大肥鱼，群号 200002 的那个群', allowedKeys: allowed }).note.includes('200002'), true, '普通数字不拦（她可能要提到名字/群）');
   ok('qq_go_to：note 空 / 超 600 字 / 含令牌或本机路径 被拒；普通数字放行');
   const list = goToListText([{ key: 'private:100001', title: '跟老大的私聊' }, { key: 'group:200002', title: '摸鱼群', sleeping: true }], { currentKey: 'private:100001' });

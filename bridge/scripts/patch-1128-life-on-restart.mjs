@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { seedChores } from '../src/chores.js';
 
-const ROOT = 'E:/qq-bridge';
+const ROOT = 'D:/qq-bridge';
 const done = path.join(ROOT, 'state', '.patch-1128-life-done');
 
 if (fs.existsSync(done)) { console.log('patch-1128-life 已经做过'); process.exit(0); }

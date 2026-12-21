@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadClothes, saveClothes } from '../src/clothes.js';
 
-const ROOT = 'E:/qq-bridge';
+const ROOT = 'D:/qq-bridge';
 const f = path.join(ROOT, '共享', '家', '衣物.json');
 
 if (fs.existsSync(f)) { console.log('衣物.json 已经有了'); process.exit(0); }

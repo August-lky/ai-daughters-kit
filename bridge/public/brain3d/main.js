@@ -5,8 +5,8 @@ import { decodeGraph, selectWindow, topLinks, regionActivity, stats, beliefPoint
 import { REGION_IDS, REGION_SITES } from './regions.js';
 
 const $ = (s) => document.querySelector(s);
-const WHO_OF = { whale: 'fish', sister: 'sister' };          // 记忆服务叫 whale，身体那边叫 fish
-const NAME_OF = { whale: '小鲸鱼', sister: '姐姐' };
+const WHO_OF = { whale: 'fish', sister: 'sister', sanmei: 'sanmei' }; // 12-16 白珑（三妹）也进来          // 记忆服务叫 whale，身体那边叫 fish
+const NAME_OF = { whale: '小鲸鱼', sister: '姐姐', sanmei: '白珑' };
 const ACTIVITY_REFRESH_MS = 30_000;                             // 「刚想起」「脑区亮不亮」每 30 秒刷一次（图本身 45 秒缓存）
 const tokenHeaders = () => { let t = globalThis.__brain3dToken;
 
@@ -71,7 +71,7 @@ async function getGraphJson(url, seq) {
 }
 
 const qp = new URLSearchParams(location.search);
-const state = { brain: (qp.get('brain') || qp.get('who')) === 'sister' ? 'sister' : 'whale', all: false, raw: null, view: null, scene: null, timer: 0, seq: 0, beliefs: null, activeBelief: '' };
+const state = { brain: ({ sister: 'sister', sanmei: 'sanmei' })[qp.get('brain') || qp.get('who')] || 'whale', all: false, raw: null, view: null, scene: null, timer: 0, seq: 0, beliefs: null, activeBelief: '' };
 
 function renderLeft(view, act, meta) {
   const s = stats(view.nodes, view.links, meta);
@@ -141,7 +141,7 @@ async function showDetail(i) {
     el('div', {}, el('span', { class: 'chip', text: n.typeLabel || n.type }), region ? el('span', { class: 'chip', text: region.name }) : null,
       n.emotion ? el('span', { class: 'chip', text: (meta.emotions || []).find((e) => e.id === n.emotion)?.label || n.emotion }) : null,
       n.private ? el('span', { class: 'chip priv', text: n.scope === 'friend' ? '抖音朋友私下说的' : '私聊里的' }) : null,
-      n.sharedId && n.sharedBoth ? sharedChip(n) : null,
+      n.sharedId && n.sharedBoth && state.brain !== 'sanmei' ? sharedChip(n) : null, // 共用号是姐妹俩那一套，白珑没有
       Number.isFinite(n.strength) ? el('span', { class: 'chip', title: '记忆强度：会随时间淡，用上、睡眠回放会加固', text: `牢 ${Math.round(n.strength * 100)}%${n.usedCount ? ` · 用上 ${n.usedCount} 回` : ''}` }) : null),
     el('div', { class: 'muted', text: `${fmtTime(n.at)} · ${n.source || ''}` }), el('div', { class: 'txt', text: n.summary || '' }));
   clear(box).append(card); box.className = '';

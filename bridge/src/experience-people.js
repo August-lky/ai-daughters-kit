@@ -6,37 +6,39 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { maskDigits } from './experience.js';
+import { RESIDENTS } from './residents.js';
 
 const DATA = createRequire(import.meta.url)('./experience-people.json');
-const FAMILY = Object.freeze(['owner', 'fish', 'sister']);
+const FAMILY = Object.freeze(['owner', 'fish', 'sister', 'sanmei']); // 2026-12-16 白珑（sanmei）入住
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return {}; } };
 
-/** 信念那一步数次数用的别名表（{ 正名: [别名…] }）：跟这张表同一个来源。who：'whale' | 'sister'。 */
+/** 信念那一步数次数用的别名表（{ 正名: [别名…] }）：跟这张表同一个来源。who：'whale' | 'sister' | 'sanmei'（脑子名；fish 也认）。 */
 export function beliefAliases(who) {
   const owner = DATA.owner.aliases.filter((a) => a !== '老大');
-  const fish = who === 'whale';
-  const self = fish ? DATA.fish : DATA.sister;
-  const peer = fish ? DATA.sister : DATA.fish;
+  const me = who === 'whale' || who === 'fish' ? 'fish' : RESIDENTS[who] ? who : 'sister';
+  // 2026-12-16 住户表：家里其他人各一条（姐妹俩原来那位在前，白珑在后）
+  const peers = Object.keys(RESIDENTS).filter((w) => w !== me && DATA[w]).map((w) => DATA[w]);
 
-  return { 老大: owner, [peer.canon]: peer.aliases.filter((a) => a !== peer.canon), 我自己: [...self.aliases, ...DATA.selfWords.filter((w) => w === '我')] };
+  return { 老大: owner, ...Object.fromEntries(peers.map((p) => [p.canon, p.aliases.filter((a) => a !== p.canon)])), 我自己: [...DATA[me].aliases, ...DATA.selfWords.filter((w) => w === '我')] };
 }
 
 /**
- * who：'fish' | 'sister'（谁的脑子：决定「我」是谁）。config：{ ownerQQ, fishQQ, sisterQQ, knownPeople: { QQ号: 名字 } }，不给就从 root 读两份 config。
+ * who：'fish' | 'sister' | 'sanmei'（谁的脑子：决定「我」是谁）。config：{ ownerQQ, fishQQ, sisterQQ, sanmeiQQ, knownPeople: { QQ号: 名字 } }，不给就从 root 读三份 config。
  * 返回 { resolve(写法) → { id, canon, self, raw }, normalize(写法列表) → 去重后的 resolve 结果, impressionKey(id), bondKey(id) }。
  */
 export function createPeopleTable({ who, root = '', config = null }) {
   const cfg = config || (() => {
     const c = readJson(path.join(root, 'config.json'));
     const s = readJson(path.join(root, 'sister', 'config.json'));
+    const m = readJson(path.join(root, 'sanmei', 'config.json')); // 2026-12-16 白珑
 
-    return { ownerQQ: c.ownerQQ ?? s.ownerQQ, fishQQ: s.fishQQ, sisterQQ: s.selfQQ, knownPeople: c.knownPeople || {} };
+    return { ownerQQ: c.ownerQQ ?? s.ownerQQ, fishQQ: s.fishQQ, sisterQQ: s.selfQQ, sanmeiQQ: m.selfQQ, knownPeople: c.knownPeople || {} };
   })();
   const byAlias = new Map();
 
   for (const id of FAMILY) for (const a of DATA[id].aliases) byAlias.set(a.toLowerCase(), id);
 
-  const qqOf = { owner: String(cfg.ownerQQ ?? ''), fish: String(cfg.fishQQ ?? ''), sister: String(cfg.sisterQQ ?? '') };
+  const qqOf = { owner: String(cfg.ownerQQ ?? ''), fish: String(cfg.fishQQ ?? ''), sister: String(cfg.sisterQQ ?? ''), sanmei: String(cfg.sanmeiQQ ?? '') };
   const idOfQQ = new Map(Object.entries(qqOf).filter(([, q]) => q).map(([id, q]) => [q, id]));
   const known = new Map(Object.entries(cfg.knownPeople || {}).map(([q, n]) => [String(q), String(n)]));
   const knownNames = new Set(known.values());
@@ -73,7 +75,7 @@ export function createPeopleTable({ who, root = '', config = null }) {
     },
     /** 印象按 QQ 号存：这个人在印象里的键（只在内存里比，不写出来）。 */
     impressionKey: (id) => qqOf[id] || [...known].find(([, n]) => `person:${maskDigits(n)}` === id)?.[0] || '',
-    /** 亲近（src/bonds.js）的键：老大 owner，姐妹互相 sister，别人 名:<名字>。 */
-    bondKey: (id) => (id === 'owner' ? 'owner' : FAMILY.includes(id) ? (id === who ? '' : 'sister') : String(id ?? '').replace(/^(person|name):/, '名:')),
+    /** 亲近（src/bonds.js）的键：老大 owner，姐妹互相 sister，姐妹俩那边的白珑 sanmei（她那边两个姐姐并成 sister），别人 名:<名字>。 */
+    bondKey: (id) => (id === 'owner' ? 'owner' : FAMILY.includes(id) ? (id === who ? '' : id === 'sanmei' ? 'sanmei' : 'sister') : String(id ?? '').replace(/^(person|name):/, '名:')),
   };
 }

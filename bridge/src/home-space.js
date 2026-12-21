@@ -4,7 +4,7 @@
 import { ROOM_SIZE, DOORS, WINDOWS, F, FLOOR_R, PANORAMA } from '../public/home3d/plan.js';
 import { BRIDGE_HEAD, COURT, FISH_DECK, LOOKOUT, PLAZA, POND } from '../public/home3d/terrain.js';
 import { ROOMS, FIXTURES } from '../public/home3d/interior.js';
-import { OUTDOOR_PLACES, ROOM_SPOTS } from '../public/home3d/logic.js';
+import { OUTDOOR_PLACES, ROOM_SPOTS, indoorPick, outdoorPick } from '../public/home3d/logic.js';
 import { photoViewOf, PHOTO_HFOV } from '../public/home3d/photo-views.js';
 import { walkRoute, ROOM_NODES, NODES } from '../public/home3d/walk.js';
 import { SHREDDER } from '../public/home3d/park.js'; // 2026-11-28 院子里的垃圾粉碎机
@@ -18,6 +18,8 @@ const R1 = (v) => Math.round(v * 10) / 10;
 
 export const stepsOf = (m) => Math.max(1, Math.round(m / STEP_M));
 const floorOf = (room) => ROOMS[room]?.floor ?? OUT_FLOOR[room];
+/** 走路起点、终点踩在多高：灯室地板比外廊高一截（路网 la1），按楼层算会在门口多出「上几级又下几级」（12-19 修）。 */
+const footY = (room) => (room === 'lamp' ? NODES.la1.at[1] : F[floorOf(room)] ?? F[1]);
 
 /** 从这儿看那儿在哪边：东、东南…… */
 export function directionWord(dx, dz) {
@@ -26,11 +28,11 @@ export function directionWord(dx, dz) {
   return ['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(az / 45) % 8];
 }
 
-/** 她这会儿站在屋里哪儿：[x, z]。睡着在床上，接口写了在哪（spot：长桌边……）就站那儿，别的站这间屋的默认位置。 */
+/** 她这会儿站在屋里哪儿：[x, z]。睡着在床上，接口写了在哪（spot：长桌边……）就站那儿，别的站这间屋的默认位置。12-16 spot 空着时认她那句话，跟 3D 同一份（logic.js 的 indoorPick / outdoorPick）。 */
 export function spotIn(room, where = null) {
   const r = ROOMS[room];
 
-  const outdoorSeat = OUTDOOR_PLACES[where?.spot];
+  const outdoorSeat = r ? null : OUTDOOR_PLACES[outdoorPick(room, where)];
 
   if (!r && outdoorSeat?.room === room) { const mine = outdoorSeat.seats?.[where?.who]; // 11-12 一人一把的座位：坐自己那把
 
@@ -42,11 +44,11 @@ export function spotIn(room, where = null) {
 
  return id ? [NODES[id].at[0], NODES[id].at[2]] : null; } // 室外站的地方跟 3D 同一份
 
-  if ((where?.doing === 'sleep' || where?.asleep) && r.bed) return [r.bed[0], r.bed[1]];
+  const pick = indoorPick(r, where);
 
-  const hit = where?.spot && r.spots?.find(([re]) => re.test(where.spot));
+  if (pick.bed) return [r.bed[0], r.bed[1]];
 
-  const mine = hit?.[6]?.[where?.who];
+  const hit = pick.row, mine = hit?.[6]?.[where?.who];
 
   return mine ? [mine[0], mine[1]] : hit ? [hit[1], hit[2]] : [r.spot[0], r.spot[1]];
 }
@@ -101,13 +103,13 @@ export function aroundText(room, at, roomName = (r) => r) {
 export function faceIn(room, where = null) {
   const r = ROOMS[room];
 
-  const outdoorSeat = OUTDOOR_PLACES[where?.spot];
+  const outdoorSeat = r ? null : OUTDOOR_PLACES[outdoorPick(room, where)];
 
   if (!r && outdoorSeat?.room === room) return outdoorSeat.seats?.[where?.who]?.[2] ?? outdoorSeat.face;
 
   if (!r) return ROOM_SPOTS[room]?.face ?? 180;
 
-  const hit = where?.spot && r.spots?.find(([re]) => re.test(where.spot));
+  const hit = indoorPick(r, where).row;
 
   return hit?.[6]?.[where?.who]?.[2] ?? (hit ? hit[3] : r.face);
 }
@@ -121,6 +123,7 @@ const ROOM_LOOK = Object.freeze({
   reading: '奶油色的弧形墙，木地板，书架只有半人高、沿墙摆，屋子正中一根石头包着的粗暖柱，暖柱脚下一块绿色圆地毯',
   sisterRoom: '暖白色的墙，木地板',
   fishRoom: '淡色的墙，木地板',
+  sanmeiRoom: '淡藤紫的墙，浅色木地板',
   watchRoom: '奶油色的弧形墙，木地板'
 });
 const shapeOf = (room) => (ROOM_SIZE[room]?.r ? '圆形的屋子' : ROOM_SIZE[room]?.odd ? '一边贴着塔的圆墙的屋子' : ROOM_SIZE[room] ? '方正的屋子' : '');
@@ -171,12 +174,16 @@ export function photoScene(room, where = null) {
 }
 
 /** 路上的事：穿过哪些门、上下几级台阶、爬没爬梯子、多少步。route 是 walkRoute 的结果。 */
+// 2026-12-19 直通电梯：井道里那几段（两头都是 lift 点）不算台阶、不算梯子，记坐了几层、往上还是往下
+const floorAtY = (y) => [4, 3, 2, 1, 0].find((k) => y >= F[k] - 0.25) ?? 0;
 function routeFacts(route) {
   const doors = [];
-  let up = 0, down = 0, ladder = 0, flat = 0;
+  let up = 0, down = 0, ladder = 0, flat = 0, lift = 0, liftUp = 0;
 
   for (let i = 1; i < route.pts.length; i++) {
     const a = route.pts[i - 1].at, b = route.pts[i].at, dy = b[1] - a[1], run = Math.hypot(b[0] - a[0], b[2] - a[2]);
+
+    if (route.pts[i - 1].lift && route.pts[i].lift) { const n = floorAtY(b[1]) - floorAtY(a[1]); lift += Math.abs(n); liftUp += n; continue; }
 
     if (Math.abs(dy) > 1.2 && run < 0.5) ladder += Math.abs(dy); // 竖着上去的是梯子
     else if (dy > 0.02) { up += dy; flat += run; } else if (dy < -0.02) { down -= dy; flat += run; } else flat += run;
@@ -188,11 +195,13 @@ function routeFacts(route) {
  if (hit && doors.at(-1) !== hit.name) doors.push(hit.name); }
   }
 
-  return { doors, up: Math.round(up / 0.2), down: Math.round(down / 0.2), ladder: R1(ladder), steps: stepsOf(flat) };
+  return { doors, up: Math.round(up / 0.2), down: Math.round(down / 0.2), ladder: R1(ladder), steps: stepsOf(flat), lift, liftUp };
 }
 
 /** 秒数说成人话。 */
-const secondsText = (steps, stairs, ladder) => { const s = Math.round(steps * 0.55 + stairs * 0.6 + ladder * 2);
+/** 坐电梯要几秒：等门、进出 12 秒，一层 4 秒。 */
+const liftSeconds = (n) => (n > 0 ? 12 + 4 * n : 0);
+const secondsText = (steps, stairs, ladder, lift = 0) => { const s = Math.round(steps * 0.55 + stairs * 0.6 + ladder * 2 + liftSeconds(lift));
 
  return s < 20 ? '几秒钟的事' : s < 45 ? '半分钟左右' : s < 90 ? '一分来钟' : `大约 ${Math.round(s / 60)} 分钟`; };
 
@@ -202,10 +211,9 @@ export function walkSeconds(fromRoom, fromWhere, toRoom, toWhere = null) {
 
   if (!a || !b || fromRoom === toRoom) return 0;
 
-  const yOf = (r) => F[floorOf(r)] ?? F[1];
-  const f = routeFacts(walkRoute(fromRoom, [a[0], yOf(fromRoom), a[1]], toRoom, [b[0], yOf(toRoom), b[1]]));
+  const f = routeFacts(walkRoute(fromRoom, [a[0], footY(fromRoom), a[1]], toRoom, [b[0], footY(toRoom), b[1]]));
 
-  return Math.round(f.steps * 0.55 + (f.up + f.down) * 0.6 + f.ladder * 2);
+  return Math.round(f.steps * 0.55 + (f.up + f.down) * 0.6 + f.ladder * 2 + liftSeconds(f.lift));
 }
 
 /** 换屋子走过去这一路：「穿过厨房门、北门，上了 18 级台阶，一共 41 步，半分钟左右」。 */
@@ -214,19 +222,16 @@ export function walkText(fromRoom, fromWhere, toRoom, toWhere = null) {
 
   if (!a || !b || fromRoom === toRoom) return '';
 
-  const yOf = (r) => { const k = floorOf(r);
-
- return F[k] ?? F[1]; };
-
-  const route = walkRoute(fromRoom, [a[0], yOf(fromRoom), a[1]], toRoom, [b[0], yOf(toRoom), b[1]]);
+  const route = walkRoute(fromRoom, [a[0], footY(fromRoom), a[1]], toRoom, [b[0], footY(toRoom), b[1]]);
   const f = routeFacts(route), bits = [];
 
   if (f.doors.length > 0) bits.push(`穿过${f.doors.join('、')}`);
   if (f.up) bits.push(`上了 ${f.up} 级台阶`);
   if (f.down) bits.push(`下了 ${f.down} 级台阶`);
   if (f.ladder) bits.push(`爬了 ${f.ladder} 米的梯子，梯子边一路亮着小灯`);
+  if (f.lift) bits.push(`坐电梯${f.liftUp > 0 ? '上' : '下'}了 ${f.lift} 层`);
 
-  bits.push(`一共 ${f.steps} 步，${secondsText(f.steps, f.up + f.down, f.ladder)}`);
+  bits.push(`一共 ${f.steps} 步，${secondsText(f.steps, f.up + f.down, f.ladder, f.lift)}`);
 
   return `走过去：${bits.join('，')}。`;
 }
@@ -259,7 +264,21 @@ export function relationText(myRoom, myWhere, otherRoom, otherWhere, name) {
   const hear = gap === 0 ? (doors <= 1 ? '门开着，说话听得见' : doors === 2 ? '隔了两道门，喊一声听得见' : '隔得远，要喊才听得见') : gap === 1 ? '隔一层，喊一声听得见' : '隔着好几层，喊也听不见，走过去或者发消息';
   const place = gap === 0 ? (doors <= 1 ? '就隔壁' : `这一层，隔着 ${doors} 道门`) : `在${up}，隔 ${gap} 层`;
 
-  return `${name}${place}，走过去 ${f.steps} 步${stairs ? `加 ${stairs} 级台阶` : ''}${f.ladder ? '还要爬梯子' : ''}；${hear}。`;
+  return `${name}${place}，走过去 ${f.steps} 步${stairs ? `加 ${stairs} 级台阶` : ''}${f.lift ? `，坐电梯 ${f.lift} 层` : ''}${f.ladder ? '还要爬梯子' : ''}；${hear}。`;
+}
+
+/**
+ * 2026-12-19 这一趟换楼层，走楼梯的有几层、坐电梯的有几层（身体核心按这个算上下楼磕碰：坐电梯不会踩空）。
+ * 认不出的屋子返回 null（照旧当走楼梯）。
+ */
+export function floorsBy(fromRoom, toRoom) {
+  const fa = floorOf(fromRoom), fb = floorOf(toRoom), a = spotIn(fromRoom), b = spotIn(toRoom);
+
+  if (fa == null || fb == null || !a || !b || fromRoom === toRoom) return null;
+
+  const f = routeFacts(walkRoute(fromRoom, [a[0], F[fa] ?? F[1], a[1]], toRoom, [b[0], F[fb] ?? F[1], b[1]]));
+
+  return { lift: f.lift, stairs: Math.max(0, Math.abs(fb - fa) - f.lift) };
 }
 
 /** 叫醒那段用的一个词：同屋 / 隔壁 / 楼上 / 楼下。 */

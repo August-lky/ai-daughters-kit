@@ -78,7 +78,7 @@ const cfg = JSON.parse(read('sister/config.json'));
   assert.equal(cfg.houseTiming.sisterMinGapSec, 5);
   assert.equal(cfg.houseTiming.sisterOwnerYieldSec, 3);
   assert.deepEqual(cfg.lineGap, { baseMs: 400, perCharMs: 30, maxMs: 3500 });
-  assert.equal(cfg.weeklyStopAt, undefined, '11-04 老大：取消周额度 98% 就歇');
+  assert.equal(cfg.weeklyStopAt, 0.97, '12-06 老大：周用量到 97% 就暂停');
   ok('力度：小房子 / 大群 / 路过 / 陪看 low，老大私聊和写书 medium，自己醒 high；静默 3 秒（11-08 起看妹妹在不在想）、行距 400+30、让老大 3 秒、不再按周额度歇');
 }
 
@@ -212,7 +212,7 @@ const cfg = JSON.parse(read('sister/config.json'));
     // 带话：写得不对的在写队列之前就被拒（不碰活的队列）
     const queueFile = path.join(ROOT, 'sister', 'state', 'go-to-queue.json');
     const before = fs.existsSync(queueFile) ? fs.readFileSync(queueFile, 'utf8') : null;
-    const g1 = await call('qq_go_to', { target: '老大', note: '去 E:\\qq-bridge\\state\\ 看看' });
+    const g1 = await call('qq_go_to', { target: '老大', note: '去 D:\\qq-bridge\\state\\ 看看' });
     assert.equal(g1.isError, true, '路径不能带');
     const g2 = await call('qq_go_to', { target: '老大', note: '令牌是 abc' });
     assert.equal(g2.isError, true);
@@ -230,8 +230,9 @@ const cfg = JSON.parse(read('sister/config.json'));
   fs.rmSync(tmp, { recursive: true, force: true });
   // 信箱：桥接那头只认固定的 key，信上写「姐姐」
   const b = read('src/bridge.js');
-  assert.match(b, /momMailbox\.writeLetter\(\{ key: 'sister', fromLabel: '姐姐'/);
-  assert.match(read('src/mom-mailbox.js'), /const wakeNote = \(key, msg\) => \{ if \(key && key !== 'sister'\)/);
+  assert.match(b, /: \{ key: 'sister', fromLabel: '姐姐' \};\s*\n\s*try \{ sendJson\(momMailbox\.writeLetter\(\{ \.\.\.writer, text: body\.letter \}\)\)/); // 12-16 白珑也走这条：不是她就固定 sister / 姐姐
+  assert.match(read('src/mom-mailbox.js'), /const wakeNote = \(key, msg\) => \{ if \(key && !SELF_READ_KEYS\.has\(key\)\)/); // 12-16 姐姐、白珑都自己读回信
+  assert.match(read('src/mom-mailbox.js'), /SELF_READ_KEYS = Object\.freeze\(new Set\(\['sister', 'sanmei'\]\)\)/);
   ok('新工具：信箱 / 表情包三件 / 聊天记录 / 带话都已注册、跟小鲸鱼同名；聊天记录出不了文件夹；带话拒路径和密钥、被拒不写队列');
 }
 

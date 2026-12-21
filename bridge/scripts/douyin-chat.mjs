@@ -13,6 +13,15 @@ const BASE = process.env.DOUYIN_BASE || 'http://127.0.0.1:3080/api/douyin-browse
 const AUTOSTART = process.env.DOUYIN_CHAT_AUTOSTART || path.join(os.homedir(), '.dsh/profiles/tauri/node_modules/dsh-douyin-browser-local/state/chat-autostart.json');
 const TIMEOUT_MS = Number(process.env.DOUYIN_CHAT_TIMEOUT_MS) || 5 * 60_000;
 const POLL_MS = Number(process.env.DOUYIN_CHAT_POLL_MS) || 5000;
+// 2026-12-07 老爹：抖音 Edge 刷了才开。Edge 没开着就不替她开私信（私信跟着 Edge 走，她刷的时候插件自己开）。测试给 DOUYIN_EDGE_PORT=skip 跳过这一查。
+const EDGE_PORT = process.env.DOUYIN_EDGE_PORT || '9227';
+async function edgeUp() {
+  if (EDGE_PORT === 'skip') return true;
+  for (const host of ['127.0.0.1', '[::1]']) {
+    try { if ((await fetch(`http://${host}:${EDGE_PORT}/json/version`, { signal: AbortSignal.timeout(2000) })).ok) return true; } catch { /* 换个地址再问 */ }
+  }
+  return false;
+}
 const STALE_MS = 60_000; // 跟插件 chat-service.mjs 的 STALE_HEARTBEAT_MS 一致
 const RETRY_START_MS = 45_000; // 两次 /chat/start 至少隔这么久，别一直戳
 
@@ -49,6 +58,7 @@ function judge(chat) {
 
 async function ensure() {
   if (!wanted()) { console.log('私信自动回复：主人停过，不自动开'); return; }
+  if (!(await edgeUp())) { console.log('私信自动回复：抖音 Edge 没开着（她没在刷），不替她开'); return; }
   const deadline = Date.now() + TIMEOUT_MS;
   let lastStartAt = 0, lastNote = '';
   while (Date.now() < deadline) {

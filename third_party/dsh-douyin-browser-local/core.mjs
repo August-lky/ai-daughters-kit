@@ -12,7 +12,7 @@ import { VideoLimits } from './video-limits.mjs';
 import { traceTool } from './tool-timing.mjs';
 import { resolveRuntimePaths, resolveNodeExecutable } from './runtime-paths.mjs?v=10';
 import { PersonaMemory } from './persona-memory.mjs?v=10';
-import { BrowserLauncher, connectDedicatedBrowser, newWindowPage } from './browser-launcher.mjs';
+import { BrowserLauncher, connectDedicatedBrowser, newWindowPage, parkWindow } from './browser-launcher.mjs';
 // 本机补丁（2026-10-30，blackshot）：截图前先确认视频有画面，见 frame-grab.mjs。
 import { waitForFrame, judgeFrame, shotLooksBlack, imageMeanLuma, videoFrameJpeg } from './frame-grab.mjs';
 
@@ -389,8 +389,19 @@ export function readPageState() {
 // 这时才把它提到前面（bringToFront 会把整个 Edge 窗口拉到桌面最前面，主人说老跳出来，不能每次都提）。
 export async function frontIfStalled(page) {
   try {
-    const rendering = await page.evaluate(() => new Promise(resolve => { let done = false; requestAnimationFrame(() => requestAnimationFrame(() => { done = true; resolve(true); })); setTimeout(() => { if (!done) resolve(false); }, 400); }));
-    if (rendering) return;
+    const renders = () => page.evaluate(() => new Promise(resolve => { let done = false; requestAnimationFrame(() => requestAnimationFrame(() => { done = true; resolve(true); })); setTimeout(() => { if (!done) resolve(false); }, 400); }));
+    if (await renders()) return;
+    // 本机补丁（2026-12-07，ondemand）：老爹「不要让它总是显示在前台」。先把窗口还原成普通状态、放到屏幕外再看一次，
+    // 屏幕外的普通窗口照样出画面（这个 Edge 带 --disable-backgrounding-occluded-windows），用不着拉到桌面最前面；还不出画面才提到前面。
+    try {
+      const pageSession = await page.context().newCDPSession(page);
+      const { targetInfo } = await pageSession.send('Target.getTargetInfo');
+      await pageSession.detach().catch(() => {});
+      const browserSession = await page.context().browser().newBrowserCDPSession();
+      await parkWindow(browserSession, targetInfo.targetId);
+      await browserSession.detach().catch(() => {});
+      if (await renders()) return;
+    } catch { /* 查不到窗口就走原来的办法 */ }
     // 本机补丁（2026-10-26，unminimize）：窗口被最小化时页面不出画面，bringToFront 不一定能把它还原；先还原成普通窗口。
     try {
       const pageSession = await page.context().newCDPSession(page);
@@ -455,7 +466,7 @@ export class BrowserController {
       return {paused,existingPage};
     } finally { if(temporary) await connection?.close().catch(()=>{}); }
   }
-  // ⚠ 本机补丁 2026-10-31（sleep-offline，备份 core.mjs.bak-sleepoffline-1031；插件更新会覆盖，要重打，见 E:\qq-bridge\workspace\问题清单.md）：
+  // ⚠ 本机补丁 2026-10-31（sleep-offline，备份 core.mjs.bak-sleepoffline-1031；插件更新会覆盖，要重打，见 D:\qq-bridge\workspace\问题清单.md）：
   // 老大：「妹妹睡着了之后，抖音上的她好像还没睡」。她睡着时把专用的抖音页签（刷视频、私信、launcher 开的）都换成空白页，
   // 抖音上就不挂着在线了。只换页，不关页签、不关浏览器；页签名字留着（connect() 靠名字认页签），醒来后谁先用，connect() 认出空白页就自己回抖音。
   async leaveForSleep() {
@@ -1194,14 +1205,14 @@ export class BrowserController {
     if(after.loginRequired||after.verificationRequired||after.privateChatVisible||after.unsupportedPage||after.video?.id!==before.video.id) throw new Error('录音期间页面或作品身份改变，音轨已丢弃。');
     return {...result,videoId:before.video.id,beforeTime:before.video.time,afterTime:after.video.time,seconds,state:after};
   }
-  // ⚠ 本机补丁（2026-10-25，score）：读谱。录当前作品一段实际音轨（换了作品就丢弃），交给 qq-bridge 的读谱程序（E:\qq-bridge\src\score.js）。
+  // ⚠ 本机补丁（2026-10-25，score）：读谱。录当前作品一段实际音轨（换了作品就丢弃），交给 qq-bridge 的读谱程序（D:\qq-bridge\src\score.js）。
   async scoreCurrent(seconds,signal) {
     const captured=await this.captureAudio(seconds,signal);
     const directory=resolveRuntimePaths().mediaCaptureDir;mkdirSync(directory,{recursive:true});
     const target=path.join(directory,`${randomUUID()}-score.webm`);writeFileSync(target,Buffer.from(captured.data,'base64'));
     try {
       aborted(signal);
-      const {scoreFile}=await import('file:///E:/qq-bridge/src/score.js');
+      const {scoreFile}=await import('file:///D:/qq-bridge/src/score.js');
       const title=cleanText(captured.state?.video?.title||captured.state?.video?.desc||'',60);
       // ⚠ 本机补丁（2026-10-30，melody2）：旋律图跟着回传。who/source 明写（控制台「耳朵」按它分是谁听的、从哪来的）。
       // 图走插件原有的 frames 通道（dsh-plugin.mjs 的 projectFrames 存成 DSH 附件再递给模型）；caption 单独放在 imageCaption 里，图有没有送到看 imageStatus。

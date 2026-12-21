@@ -227,7 +227,7 @@ try {
       const s = fs.readFileSync(path.join(ROOT, f), 'utf8');
       assert.match(s, /WARDROBE_TOOL\.name/, `${f} 注册了衣柜`);
       assert.match(s, /placeAllows\(/, `${f} 防群友`);
-      assert.match(s, /otherWorksDir: brainOf\('(sister|whale)'\)\.works/, `${f} 拍照带上对方的衣柜`);
+      assert.match(s, /otherWorksDir: (?:IS_SISTER \? )?brainOf\('(sister|whale)'\)\.works/, `${f} 拍照带上对方的衣柜`);
     }
     assert.equal(WARDROBE_TOOL.name, 'wardrobe');
     ok('两边都接上了：衣柜工具、防群友、拍照看对方衣柜；工具集写了');

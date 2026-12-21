@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HEAD, onHead, fishParts, sisterParts, partsBounds, CHIBI } from '../public/home3d/chibi.js';
+import { HEAD, onHead, fishParts, sisterParts, sanmeiParts, partsBounds, CHIBI, CHIBI_SCALE } from '../public/home3d/chibi.js';
 import { fishKindOf } from '../public/home3d/logic.js';
 import { OWNER_DOOR, storedChairs, PANORAMA } from '../public/home3d/interior.js';
 import { ROOM_SPOTS } from '../public/home3d/logic.js';
@@ -115,6 +115,47 @@ for (const [who, make] of Object.entries(CHIBI)) {
   for (const c of by('hair').flatMap(colorsOf)) { const [r, , bl] = rgb(c); assert.ok(r > bl * 2.5, `头发是橘的 ${c}`); }
   assert.ok(by('skirtPanel').length === 4 && by('underskirt').length === 1, '白橘黑层叠裙');
   ok('姐姐：向日葵发饰、黑结金流苏、抱书、白靴、橘发、层叠裙');
+}
+
+// ── 三妹白珑（12-16）：照 sanmei/assets 的 Q 版图——银白头发、一对往后弯的龙角、尖耳朵、背后小龙翼和白龙尾、左边的结扣花、淡紫眼睛 ──
+{
+  const P = sanmeiParts();
+  const by = (t) => P.filter((p) => p.tag === t);
+  assert.deepEqual(Object.keys(CHIBI).sort(), ['fish', 'sanmei', 'sister'], '三个人都有小人');
+  assert.ok(CHIBI_SCALE.sanmei > 0 && CHIBI_SCALE.sanmei < CHIBI_SCALE.fish, '三妹最小，比妹妹矮一点');
+  const horns = by('horn').filter((p) => p.s === 'tube');
+  assert.ok(horns.length === 2 && horns.some((p) => centerOf(p)[0] > 0.1) && horns.some((p) => centerOf(p)[0] < -0.1), '一对龙角，左右各一');
+  for (const h of horns) { const top = h.pts.reduce((a, q) => (q[1] > a[1] ? q : a)); assert.ok(top[1] > HEAD.c[1] + HEAD.r[1] && h.pts.at(-1)[2] < h.pts[0][2] - 0.15, '角从头顶长出来、往后弯'); }
+  const ears = by('ear');
+  assert.ok(ears.length === 2 && ears.every((p) => Math.abs(p.at[0]) > HEAD.r[0] * 0.95 && p.s === 'cone'), '两只尖耳朵在头两边');
+  assert.ok(by('tail').filter((p) => p.s === 'tube').every((p) => centerOf(p)[2] < -0.1) && by('tail').length >= 4, '龙尾在背后，背上有小鳍');
+  assert.ok(by('tail').some((p) => p.s === 'tube' && p.pts.some((q) => q[1] < 0.1)), '尾巴拖到地上');
+  const wings = by('wing');
+  assert.ok(wings.length >= 8 && wings.every((p) => centerOf(p)[2] < -0.15) && wings.some((p) => centerOf(p)[0] > 0.2) && wings.some((p) => centerOf(p)[0] < -0.2), '一对小龙翼在背后两边');
+  assert.ok(by('knot').length >= 5 && by('knot').every((p) => centerOf(p)[0] > 0.1 && centerOf(p)[1] > 0.6), '结扣花在她左边（+x）头上');
+  for (const c of by('hair').flatMap(colorsOf)) { const [r, g, bl] = rgb(c); assert.ok(Math.min(r, g, bl) > 190 && bl >= r, `头发是银白（带一点淡紫）${c}`); }
+  const iris = by('eye').filter((p) => typeof p.c === 'object').map((p) => rgb(p.c.bot));
+  assert.ok(iris.length === 2 && iris.every(([r, g, bl]) => bl > g && r > g), '淡紫的眼睛');
+  assert.ok(by('robe').length >= 3 && by('dress').length >= 2 && by('beads').length >= 2 && by('shoe').length >= 6, '白长裙、外袍、珠链、高跟鞋');
+  for (const c of [...by('dress'), ...by('robe')].flatMap(colorsOf)) { const [r, g, bl] = rgb(c); assert.ok(r > 180 && g > 170 && bl > 210, `衣服是白和淡紫 ${c}`); }
+  ok('三妹：龙角、尖耳朵、龙翼、龙尾、结扣花、银白发、淡紫眼睛、白裙外袍');
+}
+
+// ── 三妹接进 3D 的家：住户名单、名牌、没有立牌就直接用小人、快照里有她才露面 ──
+{
+  const src = (f) => fs.readFileSync(path.join(ROOT, 'public', 'home3d', f), 'utf8');
+  const people = src('people.js');
+  assert.match(people, /RESIDENTS = Object\.freeze\(\['fish', 'sister', 'sanmei'\]\)/);
+  assert.match(people, /sanmei: '白珑'/, '名牌写白珑');
+  assert.match(people, /HAS_STANDEE = new Set\(\['fish', 'sister', 'sanmei', 'owner'\]\)/, '三妹 12-16 有了 Q 版三视图，也用立牌');
+  for (const v of ['front', 'side', 'back']) assert.ok(fs.existsSync(new URL(`../public/home3d/standee/sanmei-${v}.png`, import.meta.url)), `三妹立牌 ${v} 在`);
+  assert.match(people, /OPTIONAL\.has\(who\) && !w\[who\]\) \{ hide\(who\)/, '快照里没有她就收着');
+  assert.match(people, /function poseChibi/, '小人也能躺下、半躺');
+  assert.match(src('main.js'), /out\.add\('sanmeiRoom'\)/, '走廊里有人，三妹的屋也算亮灯');
+  assert.match(src('panels.js'), /sanmei: 'sanmeiRoom'/, '抱回她自己屋里睡');
+  assert.match(src('ui.js'), /\[\.\.\.RESIDENTS, 'owner'\]/, '名牌三个人加老爹');
+  for (const f of ['main.js', 'ui.js', 'panels.js', 'life3d.js']) assert.doesNotMatch(src(f), /for \(const \w+ of \['fish', 'sister'\]\)/, `${f} 还有只认两个人的循环`); // people.js 里只剩停车那一处（车只有两辆）
+  ok('三妹接进 3D 的家：住户名单、名牌、小人后备、快照里有她才露面');
 }
 
 // ── partsBounds：给几个零件算外框 ──
@@ -441,7 +482,7 @@ for (const [who, make] of Object.entries(CHIBI)) {
     assert.ok(all.some((p) => p.tag === tag), `能点的 ${tag} 真摆在屋里`);
     assert.ok(['kitchen', 'library', 'wardrobe', 'watchlog', 'person', 'tea', 'bathroom', 'fishlog'].includes(f.panel) && f.title, `${tag} 有面板、有标题`);
     for (const id of f.places || []) assert.ok((f.panel === 'bathroom' ? bathPlaces : PLACE_IDS).includes(id), `${tag} 对的地方 ${id} 在数据里`);
-    if (f.who) assert.ok(['fish', 'sister'].includes(f.who));
+    if (f.who) assert.ok(['fish', 'sister', 'sanmei'].includes(f.who));
   }
   const covered = new Set(Object.values(FURNITURE).flatMap((f) => f.places || []));
   for (const id of bathPlaces) assert.ok(covered.has(id), `洗漱放东西的地方 ${id} 都有家具能点开看`);
@@ -452,7 +493,7 @@ for (const [who, make] of Object.entries(CHIBI)) {
   const area = (x) => (x.max[0] - x.min[0]) * (x.max[2] - x.min[2]);
   assert.ok(f2.filter((x) => x.tag === 'bookshelf').length >= 6 && f2.filter((x) => x.tag === 'bookshelf').every((x) => area(x) < 4.5), '书架一件一个框');
   const arc = f1.find((x) => x.tag === 'arcTable');
-  assert.ok(arc.min[2] > 0.3 && area(arc) < 5, '矮桌的框在火塘南边，不罩住火塘');
+  assert.ok(arc.max[0] < -1.3 && area(arc) < 5, '矮桌的框在火塘西边（12-16 挪的，门口空出来），不罩住火塘');
   for (const x of [...f1, ...f2]) assert.ok(x.max.every((v, k) => v >= x.min[k]) && area(x) < 12, `${x.tag} 的框合理`);
   // 页面：「老爹在家」按钮挨着切换屋子那一排；悬浮栏不跳页（不改 location、不开新窗口），老爹做的事走 home-act 带 confirm
   const html = fs.readFileSync(path.join(ROOT, 'public', 'home3d.html'), 'utf8');
@@ -554,7 +595,10 @@ for (const [who, make] of Object.entries(CHIBI)) {
   // 2026-11-10 灯室地面在矮墙上沿，比外廊高 0.8：最后出门到外廊那一步是下来的，其余一路往上
   for (let i = 1; i < climb.pts.length; i++) assert.ok(climb.pts[i].at[1] >= climb.pts[i - 1].at[1] - (i >= climb.pts.length - 2 ? 0.85 : 1e-6), '从看鱼间到外廊一路往上走');
   const [cx, cz] = STAIR.c;
-  assert.ok(climb.pts.filter((p) => Math.hypot(p.at[0] - cx, p.at[2] - cz) < STAIR.r).length > 30, '楼层之间踩着旋梯走');
+  // 2026-12-19 装了直通电梯：看鱼间上外廊坐电梯；隔一层（客厅到读书层）还是踩着旋梯走
+  assert.ok(climb.pts.filter((p) => p.lift).length >= 2, '看鱼间到外廊坐电梯');
+  const oneUp = walkRoute('living', spotOf('living'), 'reading', spotOf('reading'));
+  assert.ok(!oneUp.pts.some((p) => p.lift) && oneUp.pts.filter((p) => Math.hypot(p.at[0] - cx, p.at[2] - cz) < STAIR.r).length > 10, '隔一层踩着旋梯走');
   assert.ok(climb.pts.at(-1).out && !climb.pts[0].out, '外廊在外面看得见，看鱼间看不见');
   const bed = walkRoute('fishRoom', spotOf('fishRoom'), 'sisterRoom', spotOf('sisterRoom'));
   assert.ok(bed.pts.some((p) => p.at[0] === 0 && p.at[2] === -11.405), '两间卧室之间走那道不关的门');
@@ -679,6 +723,7 @@ for (const [who, make] of Object.entries(CHIBI)) {
   put('家/小鲸鱼/形象图/sheet.png', Buffer.from([137, 80, 78, 71]));
   put('家/小鲸鱼/形象图/Q版三视图.png', Buffer.from([137, 80, 78, 71, 1]));
   put('sister/home/人设/设定图全图.jpg', Buffer.from([255, 216, 255]));
+  put('sanmei/assets/small-chibi.jpg', Buffer.from([255, 216, 255, 1]));
   put('共享/家/天气.json', JSON.stringify({ code: 45, text: '雾', cloudPct: 90 }));
   const TOKEN = 'test-token-home3d';
   const dc = createDaughtersConsole({ data: {}, live: {}, fish: { home: () => ({ ok: true, now: 1, where: {} }) }, publicDir: path.join(work, 'public'), isAuthed: (rq, url) => String(url.searchParams.get('token') ?? rq.headers['x-console-token'] ?? '') === TOKEN });
@@ -703,7 +748,8 @@ for (const [who, make] of Object.entries(CHIBI)) {
     const img = await get('/api/daughters/persona-image?who=fish&kind=sheet');
     assert.equal(img.status, 200); assert.equal(img.type, 'image/png'); assert.deepEqual([...img.buf], [137, 80, 78, 71]);
     assert.equal((await get('/api/daughters/persona-image?who=sister')).type, 'image/jpeg', '默认完整设定图');
-    for (const q of ['who=owner', 'who=fish&kind=../../x', 'who=sister&kind=q', 'who=__proto__', 'who=fish&kind=constructor']) assert.equal((await get(`/api/daughters/persona-image?${q}`)).status, 404, `${q} 不给`);
+    { const s3 = await get('/api/daughters/persona-image?who=sanmei&kind=q'); assert.equal(s3.status, 200); assert.equal(s3.type, 'image/jpeg', '三妹的 Q 版图'); }
+    for (const q of ['who=owner', 'who=sanmei&kind=../x', 'who=fish&kind=../../x', 'who=sister&kind=q', 'who=__proto__', 'who=fish&kind=constructor']) assert.equal((await get(`/api/daughters/persona-image?${q}`)).status, 404, `${q} 不给`);
     const home = JSON.parse((await get('/api/daughters/home')).buf.toString());
     assert.equal(home.weather.code, 45, '快照多带原始天气');
   } finally { server.close(); fs.rmSync(work, { recursive: true, force: true }); }

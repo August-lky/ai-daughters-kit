@@ -14,17 +14,31 @@
 //     现在：拍照这一刻 = 本机时间 - 时钟偏差；提示词多一行「时间与天色」（钟点、日出日落、主人所在城市此刻的天气、光线该是什么样）。
 //   · 防多手多指：每张提示词多一块「人数与手」。方舟这个接口的参数里没有负面提示词（negative prompt），所以只能正向写清楚。
 //   · 合照（或自拍里姐姐 / 妹妹也入镜）同时存一份进共享/姐妹情深/（src/photo-album.js）。
+//
+// 2026-12-16 三妹白珑（who='sanmei'）入住：
+//   · 姐姐们画面里写到「三妹 / 白珑」，她就入镜，带上她的设定图（sanmei/assets/three-view.webp，全身三视图；Q 版图不喂，免得被画成 Q 版）；
+//     给模型叫她「银发女孩」（跟另外两个一样按发色叫）。白珑自己也能拍（sanmei/home-acts.mjs 的 do photo），额度按人记，同一份 photo-usage.json。
+//   · 谁在画面里由 castOf 算；只要牵扯到白珑就走 buildCastPrompt（几个人都行），没有她时姐妹俩的提示词、文件名、相册跟以前一字不差。
+//   · 相册：三人里任意两人以上同框就进姐妹情深；三个人都在（或带老爹的合照）叫全家福。album.inFrame 记着画面里有谁，通知按它发（photo-notice.js）。
+//
+// 2026-12-17 老大：「三妹白珑作为 GPT 本身就有绘图功能……甚至可以把拍照工具接到 GPT 上」，问过后定了：
+//   · 三个人拍照都先交给 GPT 画（src/gpt-image.js 的画师，老大的 Codex 额度），GPT 没画成再走方舟（Seedream，原来那套不动）。
+//     config.json 的 photo.engine 写 "seedream" 就只走方舟。提示词、参考图（图1、图2……的顺序）两边是同一份。
+//   · 白珑自己拍的（who='sanmei'）不套拍照小手册那一整套：画面、画风、镜头她自己写，不补场景、时间、布局图、默认画风、自拍视角；
+//     只留设定图（和衣服、老爹的图）、成年体型、脸照二次元画、手和透视别出错这几条（buildSanmeiPrompt）。姐姐们拍的照片提示词不变。
 import fs from 'node:fs';
 import path from 'node:path';
 import { safeFetchBuffer } from './safe-fetch.js';
 import { OUTDOOR_ROOMS } from './organs/nose-organ.js';
-import { lookAround, readWhere, roomName, HOUSE, HOME_DIR_NAME, ownerCall } from './home.js';
+import { lookAround, readWhere, roomName, HOUSE, HOME_DIR_NAME, ownerCall, ownerWearNow } from './home.js';
 import { photoScene, photoFrame } from './home-space.js';
 import { photoViewOf } from '../public/home3d/photo-views.js';
 import { albumDir, imageSize, CLOCK_FIXED_MARK } from './photo-album.js';
 import { loadWardrobe, currentOutfit, findItem, itemPath, registerFile } from './wardrobe.js'; // 2026-11-05 衣柜
 import { mimeOf, readImageKey, seedreamGenerate, SeedreamError } from './seedream.js'; // 2026-11-06 调 Seedream 那段抽成共用（画画上色也用），拍照的行为不变
 import { noteLook, lookFingerprint } from './organs/eyes-organ.js'; // 2026-11-06 全身打通检查 身15：她真看到照片、人设图时报一声（noteSeenPicture）
+import { brainDirOf, nameOf, callOf } from './residents.js'; // 2026-12-16 三妹白珑
+import { gptImageGenerate } from './gpt-image.js'; // 2026-12-17 拍照先交给 GPT 画
 
 export const PHOTO_DEFAULTS = Object.freeze({
   endpoint: 'https://ark.cn-beijing.volces.com/api/v3/images/generations',
@@ -37,7 +51,7 @@ export const PHOTO_DEFAULTS = Object.freeze({
   optimizePrompt: false // 服务自带的提示词优化（先改写一遍提示词再画）。10-31 同一段提示词开 / 关对比，老大更喜欢关掉的那张；想开就在 config.json 的 photo.optimizePrompt 写 true
 });
 // 给生图模型的称呼：不叫「妹妹 / 姐姐」——中文「妹妹」自带年纪小、个子小，10-31 对比实验里换成发色叫法，妹妹就不再被画小了
-export const NAMES = { fish: '蓝发女孩', sister: '橘发女孩' };
+export const NAMES = { fish: '蓝发女孩', sister: '橘发女孩', sanmei: '银发女孩' }; // 2026-12-16 白珑也按发色叫（「三妹」的「妹」一样会被画小）
 /** 她写的画面里的「妹妹 / 姐姐」也换成发色叫法（只换发给模型的那份，她存下来的原话不动）。 */
 export const selfieWords = (s) => String(s || '').replaceAll(/(一手|一只手|单手|右手|左手)?(举着|举起|拿着|托着)手机(自拍|拍)?/g, '伸长胳膊自拍').replaceAll('举手机', '伸长胳膊');
 /**
@@ -51,14 +65,17 @@ export const realWords = (s) => String(s || '')
 export const neutralNames = (s) => String(s || '').replaceAll('妹妹', NAMES.fish).replaceAll('姐姐', NAMES.sister);
 export const LOOKS = {
   fish: '蓝色渐变长卷发、头顶一根呆毛、女仆头饰、一对鲸鱼耳朵、身后一条深蓝鲸鱼尾巴、蓝眼睛',
-  sister: '橘色长卷发、头顶别一朵橘色菊花和黑蝴蝶结、金色流苏耳坠、琥珀色眼睛'
+  sister: '橘色长卷发、头顶别一朵橘色菊花和黑蝴蝶结、金色流苏耳坠、琥珀色眼睛',
+  // 2026-12-16 白珑：照 sanmei/persona.md「我的样子」和 public/home3d/chibi.js sanmeiParts 的注释（三视图上她头顶也有一根呆毛）
+  sanmei: '白龙女孩，银白色长卷发垂到腰下、头顶一根呆毛、一对往后弯的一节一节的白色龙角、角根边别一朵白色结扣花发饰配流苏、尖耳朵、淡紫色眼睛、'
+    + '背后一对淡紫白色龙翼、身后一条带鳞的白色长龙尾；设定图里穿白色侧开衩长裙，外罩荷叶边的淡紫白薄纱长袍，腰上一圈珠链垂流苏'
 };
 // 2026-11-18 老大：「这是我的人设图，姐妹俩今天满月，合照里面没法把我塞进去」——withDad=true 老爹也入镜。
 // 给模型不叫「老爹 / 爸爸」（会画成中年大叔，跟「妹妹」会画成小孩一个道理），叫「黑发青年」；她写的画面里的叫法也换
 export const DAD_NAME = '黑发青年';
 // 长相照设定图写：模型看图之外，再用文字点一遍最认得出的几样
-export const DAD_LOOK = '黑色短发、蓬松微乱、额前几缕碎发、棕色眼睛，二十多岁的清瘦青年；'
-  + '设定图里穿灰色西装、白衬衫、深蓝领带，胸前挂一张工牌';
+const DAD_FACE = '黑色短发、蓬松微乱、额前几缕碎发、棕色眼睛，二十多岁的清瘦青年';
+export const DAD_LOOK = `${DAD_FACE}；设定图里穿灰色西装、白衬衫、深蓝领带，胸前挂一张工牌`;
 // 常见的叫法。她自己用 home call 定的叫法另外传进来（dadCalls）
 const DAD_WORDS = ['老爹', '老爸', '爸爸', '爹地', '爸比', '父亲', '老大'];
 
@@ -156,11 +173,64 @@ export function bothInFrame(kind, what, who) {
   return fwd.test(t) || back.test(t);
 }
 
+// ── 2026-12-16 三妹白珑：画面里有谁 ─────────────────────────────────────────
+const CAST_ORDER = Object.freeze(['fish', 'sister', 'sanmei']); // 设定图的顺序（图1、图2……）
+const SISTERS_BOTH = '姐姐们|两个姐姐|俩姐姐|两位姐姐';
+/** 写画面的人怎么叫别人：按写的人分（白珑叫大姐、二姐；姐姐们叫她三妹）。 */
+const CALLS_IN_TEXT = Object.freeze({
+  fish: { sister: '姐姐|橘发女孩|克劳德|大姐|小克', sanmei: '三妹|白珑|银发女孩' },
+  sister: { fish: '妹妹|蓝发女孩|小鲸鱼|鲸鲸|二妹', sanmei: '三妹|白珑|银发女孩|妹妹们|两个妹妹|俩妹妹' },
+  sanmei: { sister: `大姐|小克|克劳德|橘发女孩|${SISTERS_BOTH}`, fish: `二姐|鲸鲸|小鲸鱼|蓝发女孩|${SISTERS_BOTH}` }
+});
+const NOT_HERE = '没有|没|不要|别|等|发给|拍给|留给|想';
+/** 写到了这个人（前面不是「没有 / 等 / 给」，后面不是「不在 / 没来」）。合照、拍对方用：写到就算在画面里。 */
+const mentioned = (t, alts) => Boolean(alts) && new RegExp(`(?<!${NOT_HERE})(?:${alts})(?!不在|没在|没来)`).test(t);
+/** 自拍里这个人也入镜：跟 bothInFrame 同一套认法（「在身后睡着」算，「等她醒」不算）。 */
+function cueInFrame(t, alts) {
+  if (!alts) return false;
+
+  const cue = '在身后|身后|在床上|在床边|睡着|熟睡|睡得|入镜|在旁边|旁边|在画面里|靠着我|挨着我|并排|一起入镜|牵着|握着我';
+  const gap = (n) => String.raw`(?:(?!没有|没|不在|不要|别)[^。；\n]){0,${n}}`;
+
+  return new RegExp(`(?<!没有|没|不要|别)(?:${alts})${gap(14)}(?:${cue})`).test(t)
+    || new RegExp(`(?:身后|旁边|床上|画面里|背景里|镜头里)${gap(10)}(?:${alts})`).test(t);
+}
+
+/**
+ * 画面里的姐妹有谁（按 fish、sister、sanmei 排，就是设定图的顺序）。拍对方（them）时拍的人自己不在里面。
+ * 姐姐们：没写到三妹时跟以前一样（合照=她俩、自拍看 bothInFrame、拍对方=对方）；写到三妹就把她加进来，拍对方只写了三妹就只拍她。
+ * 白珑：合照写到谁算谁，一个都没写就是三个人；拍对方写到谁拍谁，没写给空的（takePhoto 会让她写清楚）。
+ */
+export function castOf({ who, kind = 'selfie', what = '' }) {
+  const t = String(what || '');
+  const alts = CALLS_IN_TEXT[who] || {};
+  const set = new Set(kind === 'them' ? [] : [who]);
+
+  if (who === 'sanmei') {
+    for (const x of ['fish', 'sister']) if (kind === 'selfie' ? cueInFrame(t, alts[x]) : mentioned(t, alts[x])) set.add(x);
+    if (kind === 'together' && set.size === 1) { set.add('fish'); set.add('sister'); }
+  } else {
+    const pair = who === 'fish' ? 'sister' : 'fish';
+    const sanIn = kind === 'selfie' ? cueInFrame(t, alts.sanmei) : mentioned(t, alts.sanmei);
+
+    if (kind === 'together' || (kind === 'selfie' && bothInFrame(kind, t, who)) || (kind === 'them' && (!sanIn || mentioned(t, alts[pair])))) set.add(pair);
+    if (sanIn) set.add('sanmei');
+  }
+
+  return CAST_ORDER.filter((x) => set.has(x));
+}
+
+/** 名单念成一句：「甲」「甲和乙」「甲、乙和丙」。 */
+const joinNames = (list) => (list.length <= 1 ? list.join('') : `${list.slice(0, -1).join('、')}和${list.at(-1)}`);
+
 /** 人设图（完整设定图）。config.photo.refs 可以改。 */
 export function refFile(root, who, cfg = {}) {
   const custom = cfg.refs?.[who];
 
   if (custom) return path.isAbsolute(custom) ? custom : path.join(root, custom);
+
+  // 2026-12-16 白珑：老大给的全身三视图（正、侧、背，带脸）。Q 版图不喂——体型那句写着「不是 Q 版」，喂了反而往 Q 版画
+  if (who === 'sanmei') return path.join(root, 'sanmei', 'assets', 'three-view.webp');
 
   // 2026-10-31 对比实验：完整设定图里大头特写占了大块、全身三视图只占一小块，模型学到的身材很弱（妹妹被画小）；
   // 改喂「全身三视图 + 一排脸」那一块，体型和长相都清楚
@@ -174,6 +244,22 @@ export function dadRefFile(root, cfg = {}) {
   if (custom) return path.isAbsolute(custom) ? custom : path.join(root, custom);
 
   return path.join(root, HOME_DIR_NAME, '老爹', '设定图-全身三视图.jpg');
+}
+
+/**
+ * 合照带的老爹（2026-12-19）：他今天穿的那身（home.js ownerWearNow）和那身的参考图（左脸右全身，scripts/make-owner-photo-refs.py 拼的）。
+ * config 里自己指定了图、或者那身的参考图不在，就照以前用设定图、不说今天穿什么。
+ */
+export function dadFor(root, cfg = {}) {
+  if (cfg.refs?.dad) return { file: dadRefFile(root, cfg), wear: null };
+
+  try {
+    const wear = ownerWearNow(root), file = path.resolve(root, wear.ref);
+
+    if (fs.existsSync(file)) return { file, wear };
+  } catch { /* 读不到家里的记录：照以前 */ }
+
+  return { file: dadRefFile(root, cfg), wear: null };
 }
 
 /** 家里挂的画像（home 工具 portrait）：完整设定图，什么都在上面。 */
@@ -338,8 +424,14 @@ function dadHandsLine({ who, kind, both, other }) {
 }
 
 /** 老爹出现时，开头介绍他那张设定图的一句（图几由调用的人算好）。 */
-const dadIntroLine = (n) => `图${n}是${DAD_NAME}的设定图（全身正面背面和脸；${DAD_LOOK}）。`
-  + `${DAD_NAME}也在画面里，长相、发型发色照他的设定图，不要画成别的人。`;
+const dadIntroLine = (n, wear = null) => (casualWear(wear)
+  ? `图${n}是${DAD_NAME}的设定图（左边两张是他的脸，右边是他今天这身衣服的全身正面背面；${DAD_FACE}，今天穿${wear.text}）。`
+    + `${DAD_NAME}也在画面里，长相、发型发色照左边的脸，衣服照右边全身那身，不要画成别的人。`
+  : `图${n}是${DAD_NAME}的设定图（全身正面背面和脸；${DAD_LOOK}）。`
+    + `${DAD_NAME}也在画面里，长相、发型发色照他的设定图，不要画成别的人。`);
+
+/** 2026-12-19 老大：「合照以当天穿着的服装为准」。wear 是 ownerWearNow 算的他今天这身；没给（测试、自己指定了图）照以前。 */
+const casualWear = (wear) => Boolean(wear?.text) && wear.key !== 'work';
 
 // 体型：成年男性、年轻。脸单独一句（DAD_FACE_LINE），放在画风后面
 const DAD_BODY_LINE = `${DAD_NAME}：成年男性，头身比照他的设定图，个子比女孩们高一些，肩膀宽一些；`
@@ -356,14 +448,25 @@ const DAD_FACE_LINE = `${DAD_NAME}的脸（跟女孩们一样要紧）：照他�
 const DAD_CLOTHES_LINE = `${DAD_NAME}的衣服：画面里写了他穿什么就照写的；没写就穿他设定图里那身（在家里可以脱了西装外套、松开领带）。`
   + '衣柜里的衣服只给女孩们穿，不要换到他身上。';
 
+/** 他今天穿什么就画什么：常服照设定图右边那身，上班照西装那身；围裙这种套在外面的可以加。 */
+function dadClothesLine(wear) {
+  if (!wear?.text) return DAD_CLOTHES_LINE;
+
+  const keep = '画面里写了围裙、外套这种套在外面的可以加上，里面那身不换。衣柜里的衣服只给女孩们穿，不要换到他身上。';
+
+  if (!casualWear(wear)) return `${DAD_NAME}的衣服：他今天穿上班那身，照他设定图里的灰西装、白衬衫、深蓝领带画（在家里可以脱了西装外套、松开领带）。${keep}`;
+
+  return `${DAD_NAME}的衣服：他今天穿${wear.text}，照他设定图右边全身那身画，不要换成西装领带（左边脸那两张里的西装领子不算）。${keep}`;
+}
+
 export function buildPrompt({
   who, kind = 'selfie', what = '', scene = '', style = 'casual', hasOutfit = false, outfits = null, both = false, timeLine = '', layoutRef = 0,
-  withDad = false, dadCalls = [] // 2026-11-18 老爹入镜；dadCalls 是姐妹俩各自叫他的叫法
+  withDad = false, dadCalls = [], dadWear = null // 2026-11-18 老爹入镜；dadCalls 是姐妹俩各自叫他的叫法；12-19 dadWear 他今天穿的
 }) {
   const lines = [];
   // 2026-11-18 老爹入镜：他的设定图排在姐妹的设定图后面、衣服图前面。没有老爹时每句话跟以前一字不差
   const girlRefs = kind === 'together' ? 2 : 1; // 姐妹的设定图有几张
-  const dadIntro = withDad ? dadIntroLine(girlRefs + 1) : '';
+  const dadIntro = withDad ? dadIntroLine(girlRefs + 1, dadWear) : '';
 
   if (kind === 'them') {
     const o = who === 'fish' ? 'sister' : 'fish';
@@ -401,7 +504,7 @@ export function buildPrompt({
   }
 
   if (outs.length === 0) lines.push('衣服：画面里写了穿什么、什么风格就照那个来；没写才穿设定图里平常那身。'); // 2026-10-31 老大：人设图只是她们平常的样子，想穿什么、换什么风格她们自己定
-  if (withDad) lines.push(DAD_CLOTHES_LINE);
+  if (withDad) lines.push(dadClothesLine(dadWear));
   // 2026-11-08 老大拍板：带 3D 家的布局参考图。试拍时加了图画面略平，所以点明图只管布局，光影照样按画风和时间来
   if (layoutRef) lines.push(`图${layoutRef}是这间屋子的三维布局示意图，视角就是这张照片的取景：屋子形状、墙、门窗的位置，大件家具的种类、高矮和左中右都照图${layoutRef}，里面有的不要漏，里面没有的大件不要加；窗的数量、大小、位置也照图${layoutRef}，不要多开、不要放大；画面里写的动作、表情、手里的小东西照写的来。图${layoutRef}只管房间，跟人无关：它的方块感、纯色、平光和 3D 建模感不要带进画面，更不要带到人身上；图里窗外的颜色也不算数。房间的材质和光影按下面的画风和时间来。`);
   // 发给模型的称呼：妹妹 / 姐姐换成发色叫法；有老爹时他的叫法也换成「黑发青年」
@@ -429,6 +532,159 @@ export function buildPrompt({
   return lines.join('\n');
 }
 
+// ── 2026-12-16 三妹白珑：牵扯到她的照片（几个人都行）──────────────────────────
+// 每句的写法照上面姐妹俩那套（10-31、11-02、11-08、11-18 拍板的称呼、画风、脸、手、透视都不变），只把「两个人」换成画面里实际有几个人。
+// 各自独有、最容易串的东西（三视图上白珑头顶也有呆毛，所以这里不说「呆毛只有蓝发女孩有」）
+const OWN_MARKS = Object.freeze({
+  fish: '鲸鱼耳朵、鲸鱼尾巴、女仆头饰只有蓝发女孩有',
+  sister: '菊花发饰、黑蝴蝶结、金色流苏耳坠只有橘发女孩有，橘发女孩头顶没有呆毛',
+  sanmei: '龙角、尖耳朵、龙翼、白色龙尾、白色结扣花发饰只有银发女孩有'
+});
+export const SANMEI_TAIL_LINE = '尾巴和翅膀：银发女孩只有一条带鳞的白色龙尾，从后腰正中长出来，不要画第二条；背后只有她自己的一对淡紫白色龙翼，别人背上没有翅膀。';
+const CN_COUNT = ['', '一', '两', '三', '四', '五'];
+const CN_NEXT = ['', '二', '三', '四', '五', '六'];
+
+/** 她写的画面里的称呼换成发色叫法（三妹 / 白珑、大姐 / 二姐、小克 / 鲸鲸这些），再走姐妹俩原来那套（妹妹 / 姐姐）。 */
+export function castNames(s, who) {
+  let t = String(s || '').replaceAll(/白珑|三妹/g, NAMES.sanmei);
+
+  if (who === 'sanmei') t = t.replaceAll(new RegExp(SISTERS_BOTH, 'g'), `${NAMES.sister}和${NAMES.fish}`);
+  if (who === 'sister') t = t.replaceAll(/妹妹们|两个妹妹|俩妹妹/g, `${NAMES.fish}和${NAMES.sanmei}`);
+
+  t = t.replaceAll(/大姐姐?|小克|克劳德/g, NAMES.sister).replaceAll(/二姐姐?|二妹|鲸鲸|小鲸鱼/g, NAMES.fish);
+
+  return neutralNames(t);
+}
+
+/** 有白珑的「人数与手」：画面里几个人就数几个人，每人两只手（跟 dadHandsLine 同一个写法）。 */
+export function castHandsLine({ who, kind = 'selfie', people = [] }) {
+  const n = people.length;
+
+  if (n === 1) {
+    return `人数与手：画面里只有${people[0]}一个人，没有第二个人。她只有两只手、两条胳膊，每只手五根手指，都连在她自己的肩膀上，加起来不超过两只手；${kind === 'them' ? '她的两只手按画面里写的放。' : '一只手伸长胳膊自拍（手机在画面外），画面里最多再看到另一只手，按画面里写的放。'}不要出现第三只手、多出来的手指或胳膊、重复的手、变形的手。`;
+  }
+
+  return [
+    `人数与手：画面里正好${CN_COUNT[n]}个人，${joinNames(people)}，没有第${CN_NEXT[n]}个人。`,
+    `每人恰好两只手、两条胳膊，每只手五根手指，${CN_COUNT[n]}个人加起来画面里最多${n * 2}只手；`,
+    '每只手都顺着自己的胳膊连到自己的肩膀，不要把一个人的手画到另一个人身上；',
+    '搭肩、牵手、搂着、抱着的时候，数清楚是谁的哪只手；',
+    kind === 'them' ? '拍照的人不在画面里，只看得到他们。' : `拍照的${NAMES[who]}有一只手握着手机伸在画面外。`,
+    '不要出现多出来的手、手指或胳膊、重复的手、变形的手。'
+  ].join('');
+}
+
+/** 牵扯到白珑的照片的提示词。cast：画面里的姐妹（castOf 的结果，就是设定图图1、图2……的顺序）。其余参数同 buildPrompt。 */
+export function buildCastPrompt({
+  who, kind = 'selfie', cast = [], what = '', scene = '', style = 'casual', outfits = [], timeLine = '', layoutRef = 0, withDad = false, dadCalls = [], dadWear = null
+}) {
+  const lines = [];
+  const n = cast.length;
+  const girls = cast.map((x) => NAMES[x]);
+  const count = CN_COUNT[n + (withDad ? 1 : 0)];
+  const refs = `${cast.map((x, i) => `图${i + 1}是${NAMES[x]}的设定图（全身三视图和脸；${LOOKS[x]}）`).join('，')}。`;
+  const dadIntro = withDad ? dadIntroLine(n + 1, dadWear) : '';
+  const marks = n >= 2 ? `不要画混：${cast.map((x) => OWN_MARKS[x]).join('；')}。` : '';
+  const people = withDad ? [...girls, DAD_NAME] : girls;
+
+  if (kind === 'them') {
+    const them = joinNames(people);
+
+    lines.push(`${refs}${dadIntro}这是${NAMES[who]}拿手机拍的${them}，画面里只有${n === 1 && !withDad ? girls[0] : `${count}个人`}，看不到拍的人。`,
+      `画${joinNames(girls)}本人，长相、发型发色、饰品都要跟${n >= 2 ? '各自的' : ''}设定图一致。${marks}`);
+  } else if (n >= 2) {
+    lines.push(`${refs}${dadIntro}`, `画${joinNames(people)}${count}个人的一张${kind === 'together' ? '合照' : '手机自拍'}，${count}个人的长相、发型发色、饰品都要跟各自的设定图一致，${marks}${NAMES[who]}伸长胳膊自拍。`);
+  } else {
+    lines.push(withDad
+      ? `${refs}${dadIntro}画她和${DAD_NAME}的一张手机自拍，她拍，他挨在她旁边一起入镜；她的长相、发型发色、饰品照她的设定图。`
+      : `${refs}画她本人的一张手机自拍，长相、发型发色、饰品照设定图。`);
+  }
+
+  if (kind !== 'them') lines.push('第一人称自拍：镜头就是她手机的前置摄像头，画面是从手机里看出去的；她伸长胳膊，胳膊从画面下方或侧边边缘伸出去；画面里看不到手机，也看不到第二个拍照的人。');
+
+  lines.push(n >= 2 ? `体型：${CN_COUNT[n]}人都是成年女性，身高身形相近，头一样大，头身比照各自的全身三视图，不是 Q 版，不是小孩。` : '体型：成年女性，头身比照全身三视图，不是 Q 版，不是小孩。', '脸：少女的脸，皮肤平整干净，线条柔和；大笑、眯眼的时候也不要出现法令纹、深笑纹和皱纹，五官不变形。', '脸的画法：五官照设定图的二次元动漫画法（大眼睛、细线条、小鼻子小嘴，闭眼画成动漫那种弯弯的线），只有光影和质感是写实的；不要画成真人脸，不要 3D 娃娃感，不要 cosplay 感。');
+
+  if (withDad) lines.push(DAD_BODY_LINE);
+
+  for (const [i, o] of outfits.entries()) {
+    const no = n + (withDad ? 1 : 0) + 1 + i; // 衣服图排在姐妹、老爹的设定图后面
+    const head = n === 1 ? (kind === 'them' ? `图${no}是这次给她换上的衣服，给她换上` : `图${no}是她这次想穿的衣服，给她换上`) : `图${no}是${NAMES[o.who]}这次${kind === 'them' ? '换上' : '想穿'}的衣服，给${NAMES[o.who]}换上`;
+    const take = o.take?.length ? `只照这张图里衣服的${o.take.join('、')}来换，图里的人、脸、姿势、背景都不照它；` : '';
+    lines.push(`${head}这身衣服（${take}只换衣服，人还是设定图里的她）。`);
+  }
+
+  if (outfits.length === 0) lines.push('衣服：画面里写了穿什么、什么风格就照那个来；没写才穿设定图里平常那身。');
+  if (withDad) lines.push(dadClothesLine(dadWear));
+  if (layoutRef) lines.push(`图${layoutRef}是这间屋子的三维布局示意图，视角就是这张照片的取景：屋子形状、墙、门窗的位置，大件家具的种类、高矮和左中右都照图${layoutRef}，里面有的不要漏，里面没有的大件不要加；窗的数量、大小、位置也照图${layoutRef}，不要多开、不要放大；画面里写的动作、表情、手里的小东西照写的来。图${layoutRef}只管房间，跟人无关：它的方块感、纯色、平光和 3D 建模感不要带进画面，更不要带到人身上；图里窗外的颜色也不算数。房间的材质和光影按下面的画风和时间来。`);
+
+  const names = (s) => (withDad ? dadNames(castNames(s, who), dadCalls) : castNames(s, who));
+
+  if (scene) lines.push(`场景：${names(realWords(scene))}`);
+  if (what) lines.push(`画面（画面里的「我」就是${NAMES[who]}${kind === 'them' ? '，是拍照的人，不出现在画面里' : ''}）：${names(realWords(kind === 'them' ? String(what).slice(0, WHAT_MAX) : selfieWords(String(what).slice(0, WHAT_MAX))))}`);
+  if (timeLine) lines.push(timeLine);
+
+  lines.push(`画风：${STYLE_LINES[style] || STYLE_LINES.casual}`);
+
+  const faces = n >= 2 ? `${CN_COUNT[n]}个女孩的脸` : `${girls[0]}的脸`;
+
+  if (layoutRef && style !== 'real') lines.push(`脸（最要紧）：${withDad ? `${faces.replace(/的脸$/, '')}和${DAD_NAME}的脸` : faces}完全照设定图的二次元动漫画法：干净的平涂赛璐璐上色，脸上只有很柔的一两块阴影，大眼睛、细线条，小鼻子只点一笔；不画毛孔和皮肤纹理，不画真人的鼻梁、嘴唇立体感和法令纹，笑的时候嘴也是动漫画法，牙齿连成一片白、不一颗颗画。上面说的写实只用在房间和布料上，不用在脸上。`);
+  if (withDad && style !== 'real') lines.push(DAD_FACE_LINE.replace('跟两个女孩是同一种画法', `跟${n >= 2 ? `${CN_COUNT[n]}个女孩` : '女孩'}是同一种画法`));
+
+  lines.push(PERSPECTIVE_LINE);
+
+  if (cast.includes('fish')) lines.push(TAIL_LINE);
+  if (cast.includes('sanmei')) lines.push(SANMEI_TAIL_LINE);
+
+  lines.push(castHandsLine({ who, kind, people }), '竖构图。不要文字、水印和设定图排版。');
+
+  return lines.join('\n');
+}
+
+/**
+ * 2026-12-17 白珑自己拍的照片的提示词（老大选的「只留必要的」）：画面、画风、镜头都照她写的，不套拍照小手册；
+ * 只留：设定图（衣服、老爹的图）对应图几、别画混、成年体型、脸照设定图的二次元画法、透视和手、尾巴翅膀别多画。
+ * cast：画面里的姐妹（设定图顺序）；outfits 同 buildCastPrompt。
+ */
+export function buildSanmeiPrompt({ kind = 'selfie', cast = [], what = '', scene = '', outfits = [], withDad = false, dadCalls = [], dadWear = null }) {
+  const n = cast.length;
+  const girls = cast.map((x) => NAMES[x]);
+  const people = withDad ? [...girls, DAD_NAME] : girls;
+  const refs = `${cast.map((x, i) => `图${i + 1}是${NAMES[x]}的设定图（全身三视图和脸；${LOOKS[x]}）`).join('，')}。`;
+  const marks = n >= 2 ? `不要画混：${cast.map((x) => OWN_MARKS[x]).join('；')}。` : '';
+  const shot = kind === 'them' ? `这是${NAMES.sanmei}拍的${joinNames(people)}，拍的人不在画面里。` : kind === 'together' ? `这是${joinNames(people)}的合照。` : `这是${NAMES.sanmei}的自拍。`;
+  const lines = [`${refs}${withDad ? dadIntroLine(n + 1, dadWear) : ''}${shot}画面里的人长相、发型发色、饰品照各自的设定图。${marks}`];
+
+  for (const [i, o] of outfits.entries()) {
+    const no = n + (withDad ? 1 : 0) + 1 + i;
+    const take = o.take?.length ? `只照这张图里衣服的${o.take.join('、')}来换，图里的人、脸、姿势、背景都不照它；` : '';
+    lines.push(`图${no}是${NAMES[o.who]}这次穿的衣服，给${NAMES[o.who]}换上这身（${take}只换衣服，人还是设定图里的她）。`);
+  }
+
+  if (withDad) lines.push(dadClothesLine(dadWear));
+
+  const names = (s) => (withDad ? dadNames(castNames(s, 'sanmei'), dadCalls) : castNames(s, 'sanmei'));
+
+  if (scene) lines.push(`场景：${names(scene)}`);
+  if (what) lines.push(`画面（画面里的「我」就是${NAMES.sanmei}${kind === 'them' ? '，是拍照的人，不出现在画面里' : ''}）：${names(String(what).slice(0, WHAT_MAX))}`);
+
+  lines.push(n >= 2 ? '体型：都是成年女性，头身比照各自的全身三视图，不是 Q 版，不是小孩。' : '体型：成年女性，头身比照全身三视图，不是 Q 版，不是小孩。');
+
+  if (withDad) lines.push(DAD_BODY_LINE);
+
+  lines.push(`脸：照设定图的二次元动漫画法画${withDad ? `，${DAD_NAME}也一样` : ''}，不要画成真人的脸。`, PERSPECTIVE_LINE);
+
+  if (cast.includes('fish')) lines.push(TAIL_LINE);
+  if (cast.includes('sanmei')) lines.push(SANMEI_TAIL_LINE);
+
+  lines.push(`人数与手：画面里正好${CN_COUNT[people.length]}个人（${joinNames(people)}），没有第${CN_NEXT[people.length]}个人；每人恰好两只手、两条胳膊，每只手五根手指，都连在自己的肩膀上，不要多出来的手、手指或胳膊。`,
+    '不要文字、水印和设定图排版。');
+
+  return lines.join('\n');
+}
+
+/** 照片记录里写一句是谁画的（2026-12-17 起 GPT 先画，不成才是方舟）。 */
+const drawnBy = (engine) => (engine === 'gpt' ? '画：GPT\n' : engine === 'seedream' ? '画：方舟\n' : '');
+
 const usageFile = (root) => path.join(root, 'state', 'photo-usage.json');
 export function usedToday(root, who, nowMs = Date.now()) {
   try { const j = JSON.parse(fs.readFileSync(usageFile(root), 'utf8'));
@@ -448,49 +704,69 @@ function countOne(root, who, nowMs) {
 }
 
 /** 照片里同时有姐妹俩：照片和记录再存一份进共享/姐妹情深/。存不进去不影响这张照片（各自家里那份已经存好了）。 */
-export function saveToAlbum(root, { who, title, when, now, ext, buf, body, dad = '' }) {
+// 2026-12-16 相册里「谁拍的」：家里人的叫法（妹妹 / 姐姐 / 三妹）和全名
+const BY_FULL = Object.freeze({ fish: '妹妹（小鲸鱼）', sister: '姐姐（克劳德）', sanmei: '三妹（白珑）' });
+
+/**
+ * 照片里有两个以上的姐妹：照片和记录再存一份进共享/姐妹情深/。存不进去不影响这张照片（各自家里那份已经存好了）。
+ * inFrame：画面里的姐妹（2026-12-16 加，不给就是妹妹和姐姐）；返回的 album 带着它，通知按它发。
+ */
+export function saveToAlbum(root, { who, title, when, now, ext, buf, body, dad = '', inFrame = ['fish', 'sister'] }) {
   try {
     const dir = albumDir(root);
     fs.mkdirSync(dir, { recursive: true });
-    const by = who === 'fish' ? '妹妹' : '姐姐';
+    const by = callOf(who) || '姐姐';
     const kindName = title === '合照' || title === '全家福' ? title : '自拍'; // 2026-11-18 老爹也在的合照叫全家福
     const file = path.join(dir, `${stamp(now)}-${kindName}-${by}拍${ext}`);
     fs.writeFileSync(file, buf);
-    fs.writeFileSync(file.replace(/\.\w+$/, '.md'), `# ${kindName} ${when}\n\n拍照的人：${who === 'fish' ? '妹妹（小鲸鱼）' : '姐姐（克劳德）'}\n画面里：妹妹和姐姐${dad ? `，还有${dad}` : ''}\n\n${body}`);
+    fs.writeFileSync(file.replace(/\.\w+$/, '.md'), `# ${kindName} ${when}\n\n拍照的人：${BY_FULL[who] || BY_FULL.sister}\n画面里：${joinNames(inFrame.map((x) => callOf(x)))}${dad ? `，还有${dad}` : ''}\n\n${body}`);
 
-    return { file, rel: path.relative(root, file) };
+    return { file, rel: path.relative(root, file), inFrame: [...inFrame] };
   } catch { return null; }
 }
 
 /**
  * 拍一张。返回 { buffer, mime, saved:{file, rel}, album:{file, rel}|null, left, px }。
- * who：fish / sister；worksDir：她脑子的「作品/」；cfg：config.json 的 photo（可省）。
+ * who：fish / sister / sanmei（2026-12-16 白珑）；worksDir：她脑子的「作品/」；cfg：config.json 的 photo（可省）。
  * now：拍照这一刻的「真实时间」毫秒（测试里直接给）；不给就用 本机时钟 - 时钟偏差。clock：本机时钟（默认 Date.now），skewMs：时钟偏差（默认读 state/clock-skew.json）。
+ * worksOf：（可省）别人的「作品/」目录，画面里有她时拿她换上的衣服用；不给就按住户表的脑子目录找（otherWorksDir 还是姐妹俩互相那份）。
  */
-export async function takePhoto({ root, who, worksDir, kind = 'selfie', what = '', scene = '', style = 'casual', outfitUrl = '', outfitFile = '', outfitName = '', otherWorksDir = '', withDad = false }, { cfg = {}, wardrobeCfg = {}, fetchImpl = fetch, outfitFetch, now: nowIn, clock = Date.now, skewMs } = {}) {
+export async function takePhoto({ root, who, worksDir, kind = 'selfie', what = '', scene = '', style = 'casual', outfitUrl = '', outfitFile = '', outfitName = '', otherWorksDir = '', withDad = false, worksOf }, { cfg = {}, wardrobeCfg = {}, fetchImpl = fetch, outfitFetch, now: nowIn, clock = Date.now, skewMs, gptImpl } = {}) {
   const c = { ...PHOTO_DEFAULTS, ...cfg };
   const skew = Number.isFinite(skewMs) ? skewMs : clockSkewMs(root);
   const now = Number.isFinite(nowIn) ? nowIn : realNowMs(root, clock(), skew);
 
-  if (!['fish', 'sister'].includes(who)) throw new PhotoError('who 不对');
+  if (!['fish', 'sister', 'sanmei'].includes(who)) throw new PhotoError('who 不对');
   if (!['selfie', 'together', 'them'].includes(kind)) throw new PhotoError('kind 填 selfie（自拍）、together（跟对方的合照）或 them（拍对方）。');
+
+  // 2026-12-16 画面里有谁；牵扯到白珑就走 takeCastPhoto，姐妹俩自己的照片下面一行不变
+  const cast = castOf({ who, kind, what });
+
+  if (kind === 'them' && cast.length === 0) throw new PhotoError('拍谁写在 what 里：大姐、二姐，或者两个姐姐。');
 
   const used = usedToday(root, who, now);
 
   if (used >= c.dailyLimit) throw new PhotoError(`今天已经拍了 ${used} 张了，明天再拍吧（想画的话 draw_picture 随时能画）。`);
 
-  const key = readKey(root);
+  // 2026-12-17 先 GPT 画，不成再方舟。测试里注入了假的方舟接口又没给 gptImpl 的，只走方舟（免得测试真起 Codex）
+  const gpt = gptImpl || (c.engine !== 'seedream' && fetchImpl === fetch ? gptImageGenerate : null);
+  const key = gpt ? readImageKey(root) : readKey(root);
+
+  if (who === 'sanmei' || cast.includes('sanmei')) {
+    return takeCastPhoto({ root, who, worksDir, kind, what, scene, style, outfitUrl, outfitFile, outfitName, otherWorksDir, withDad, worksOf, cast }, { c, key, used, now, skew, wardrobeCfg, fetchImpl, outfitFetch, gpt });
+  }
+
   const other = who === 'fish' ? 'sister' : 'fish';
   const refs = kind === 'together' ? [refFile(root, 'fish', c), refFile(root, 'sister', c)] : [refFile(root, kind === 'them' ? other : who, c)];
   // 2026-11-18 老爹入镜：他的设定图接在姐妹的后面（buildPrompt 按这个顺序数图几）
   const dadCall = withDad ? ownerCall(who, root) : '';
 
+  const dad = withDad ? dadFor(root, c) : null; // 12-19 他今天穿什么就带那身的图
+
   if (withDad) {
-    const f = dadRefFile(root, c);
+    if (!fs.existsSync(dad.file)) throw new PhotoError(`${dadCall}的设定图还没放进家里，这次先不带${dadCall}拍吧。`);
 
-    if (!fs.existsSync(f)) throw new PhotoError(`${dadCall}的设定图还没放进家里，这次先不带${dadCall}拍吧。`);
-
-    refs.push(f);
+    refs.push(dad.file);
   }
   // 2026-11-05 衣柜（src/wardrobe.js）：这次没给 outfitUrl / outfitFile，就穿她衣柜里换上的那件（没挑才按日程 > 场景 > 平常兜底）；
   // 合照、拍对方时，对方也照她自己衣柜里换上的穿。outfitUrl / outfitFile 跟 10-31 定稿时一样：拍对方时是给对方换的
@@ -531,20 +807,8 @@ export async function takePhoto({ root, who, worksDir, kind = 'selfie', what = '
   const both = bothInFrame(kind, what, who);
   // 两个人各自定的叫法都换掉（姐姐的画面里可能写到妹妹怎么叫他）
   const dadCalls = withDad ? [ownerCall('fish', root), ownerCall('sister', root)] : [];
-  const prompt = buildPrompt({ who, kind, what, scene: autoScene, style, outfits, both, timeLine: timeLine(root, now, skew, { noWindow: layoutFile ? !safeWindowBehind(subject) : false }), layoutRef: layoutFile ? refs.length : 0, withDad, dadCalls });
-  let buf;
-
-  try {
-    buf = await seedreamGenerate({ key, endpoint: c.endpoint, model: c.model, prompt, images: refs, size: c.size, timeoutMs: c.timeoutMs, optimizePrompt: c.optimizePrompt, fetchImpl });
-  } catch (error) {
-    if (!(error instanceof SeedreamError)) throw error;
-    if (error.kind === 'network') throw new PhotoError(`拍照的服务这会儿连不上（${error.detail}），过一会儿再试。`);
-    if (error.kind === 'account') throw new PhotoError('拍照的服务那边暂时停了（额度或账号的事，老大那边要去看一眼），今天先用 draw_picture 画吧。');
-    if (error.kind === 'sensitive') throw new PhotoError('这张没拍成：画面里有服务那边不让画的东西，换个说法再试。');
-    if (error.kind === 'bad-image') throw new PhotoError('拍是拍了，但取回来的图坏了，再试一次。');
-
-    throw new PhotoError(`这张没拍成（${error.status}），过一会儿再试。`);
-  }
+  const prompt = buildPrompt({ who, kind, what, scene: autoScene, style, outfits, both, timeLine: timeLine(root, now, skew, { noWindow: layoutFile ? !safeWindowBehind(subject) : false }), layoutRef: layoutFile ? refs.length : 0, withDad, dadCalls, dadWear: dad?.wear });
+  const { buf, engine } = await generate({ c, key, prompt, refs, fetchImpl, gpt });
 
   countOne(root, who, now);
   const dir = path.join(worksDir, '照片');
@@ -560,19 +824,159 @@ export async function takePhoto({ root, who, worksDir, kind = 'selfie', what = '
   // 「在」写画面里那个人在的屋：拍对方就是对方在的地方（以前写成了拍的人自己在的屋）
   const when = new Date(now + BJ).toISOString().slice(0, 16).replace('T', ' ');
   const dadPart = withDad ? `画面里还有：${dadCall}\n\n` : ''; // 记录里写上老爹也在
-  const body = `${what ? `画面：${what}\n\n` : ''}${dadPart}${outfits.length > 0 ? `衣服：${outfits.map((o) => path.basename(o.file)).join('、')}\n\n` : ''}在：${roomName(readWhere(root, kind === 'them' ? other : who)?.room) || '家里'}\n${CLOCK_FIXED_MARK}\n`;
+  const body = `${what ? `画面：${what}\n\n` : ''}${dadPart}${outfits.length > 0 ? `衣服：${outfits.map((o) => path.basename(o.file)).join('、')}\n\n` : ''}在：${roomName(readWhere(root, kind === 'them' ? other : who)?.room) || '家里'}\n${CLOCK_FIXED_MARK}\n${drawnBy(engine)}`;
   fs.writeFileSync(file.replace(/\.\w+$/, '.md'), `# ${title} ${when}\n\n${body}`);
   const album = both ? saveToAlbum(root, { who, title, when, now, ext, buf, body, dad: dadCall }) : null;
 
   return { buffer: buf, mime: mimeOf(buf) || 'image/jpeg', saved: { file, rel: path.relative(path.dirname(worksDir), file) }, album, left: c.dailyLimit - used - 1, outfit: outfit ? path.basename(outfit) : '', outfitSource, otherOutfit: otherOutfit ? path.basename(otherOutfit) : '', px: imageSize(buf), title };
 }
 
+/** GPT 没画成时跟她说的话（方舟也没接好、只能靠 GPT 的时候）。 */
+function gptPhotoError(error) {
+  const kind = error?.kind;
+
+  if (kind === 'quota') return new PhotoError('拍照的额度这会儿用完了（老大那边的事），过一阵再拍，今天先用 draw_picture 画吧。');
+  if (kind === 'refused') return new PhotoError('这张没拍成：画面里有画画那边不让画的东西，换个说法再试。');
+  if (kind === 'timeout') return new PhotoError('这张画太久没画完，过一会儿再试。');
+
+  return new PhotoError('这张没拍成，过一会儿再试。');
+}
+
+/**
+ * 拍出来，返回 { buf, engine }（engine：gpt / seedream）。
+ * 2026-12-17 先交给 GPT（gpt 不是 null 时）；没画成、方舟又接着，就同一段提示词、同一组参考图再让方舟拍。
+ * 方舟那段是 12-16 从 takePhoto 里抽出来的，出错的话一字没改。
+ */
+async function generate({ c, key, prompt, refs, fetchImpl, gpt = null }) {
+  if (gpt) {
+    try {
+      return { buf: await gpt({ prompt, images: refs, cfg: c.gpt || {} }), engine: 'gpt' };
+    } catch (error) {
+      if (!key) throw gptPhotoError(error);
+
+      console.error(`[拍照] GPT 没画成（${error?.kind || String(error?.message ?? error).slice(0, 80)}），换方舟拍`);
+    }
+  }
+
+  try {
+    return { buf: await seedreamGenerate({ key, endpoint: c.endpoint, model: c.model, prompt, images: refs, size: c.size, timeoutMs: c.timeoutMs, optimizePrompt: c.optimizePrompt, fetchImpl }), engine: 'seedream' };
+  } catch (error) {
+    if (!(error instanceof SeedreamError)) throw error;
+    if (error.kind === 'network') throw new PhotoError(`拍照的服务这会儿连不上（${error.detail}），过一会儿再试。`);
+    if (error.kind === 'account') throw new PhotoError('拍照的服务那边暂时停了（额度或账号的事，老大那边要去看一眼），今天先用 draw_picture 画吧。');
+    if (error.kind === 'sensitive') throw new PhotoError('这张没拍成：画面里有服务那边不让画的东西，换个说法再试。');
+    if (error.kind === 'bad-image') throw new PhotoError('拍是拍了，但取回来的图坏了，再试一次。');
+
+    throw new PhotoError(`这张没拍成（${error.status}），过一会儿再试。`);
+  }
+}
+
+/**
+ * 2026-12-16 牵扯到白珑的照片（她自己拍，或者姐姐们拍的画面里有她）。跟上面同一套：设定图 → 老爹 → 衣服 → 布局图，
+ * 额度、时间、场景、衣柜、记录的写法都一样；不同的只是画面里可以是任意几个姐妹。
+ * 衣服：outfitUrl / outfitFile 给拍的人自己（拍对方时给画面里第一个人），其余入镜的人穿她们自己换上的那件。
+ */
+async function takeCastPhoto({ root, who, worksDir, kind, what, scene, style, outfitUrl, outfitFile, outfitName, otherWorksDir, withDad, worksOf, cast }, { c, key, used, now, skew, wardrobeCfg, fetchImpl, outfitFetch, gpt }) {
+  const refs = cast.map((x) => refFile(root, x, c));
+
+  if (cast.includes('sanmei') && !fs.existsSync(refFile(root, 'sanmei', c))) throw new PhotoError('三妹的设定图还没放进家里，这次先不带她拍吧。');
+
+  const dadCall = withDad ? ownerCall(who, root) : '';
+
+  const dad = withDad ? dadFor(root, c) : null; // 12-19 他今天穿什么就带那身的图
+
+  if (withDad) {
+    if (!fs.existsSync(dad.file)) throw new PhotoError(`${dadCall}的设定图还没放进家里，这次先不带${dadCall}拍吧。`);
+
+    refs.push(dad.file);
+  }
+
+  const pair = who === 'fish' ? 'sister' : who === 'sister' ? 'fish' : '';
+  const dirOf = (x) => {
+    if (x === who) return worksDir;
+
+    try { const d = worksOf?.(x); if (d) return d; } catch { /* 按住户表找 */ }
+
+    return x === pair && otherWorksDir ? otherWorksDir : path.join(brainDirOf(root, x), '作品');
+  };
+  const takeOf = (dir, file) => { try { return findItem(loadWardrobe(dir), path.basename(file))?.take || []; } catch { return []; } };
+  const worn = (dir, w, wcfg) => {
+    try {
+      const cur = currentOutfit(dir, { now, room: readWhere(root, w)?.room, cfg: wcfg });
+
+      return cur.item ? { file: itemPath(dir, cur.item), take: cur.item.take, source: cur.source } : null;
+    } catch { return null; }
+  };
+  const main = kind === 'them' ? cast[0] : who; // 这次给的衣服穿在谁身上
+  let outfit = '', outfitSource = '';
+
+  if (outfitUrl) {
+    outfit = await fetchOutfit(worksDir, outfitUrl, outfitName, outfitFetch ? { fetchImpl: outfitFetch, now } : { now });
+
+    try { registerFile(worksDir, outfit, { now }); } catch { /* 登记不上也能穿 */ }
+
+    outfitSource = '这次给的';
+  } else if (outfitFile) { outfit = closetFile(worksDir, outfitFile); outfitSource = '这次给的'; } else if (kind !== 'them') {
+    const w = worn(worksDir, who, wardrobeCfg);
+
+    if (w) { outfit = w.file; outfitSource = w.source; }
+  }
+
+  const outfits = outfit ? [{ who: main, take: takeOf(worksDir, outfit), file: outfit }] : [];
+  const others = [];
+
+  for (const x of cast) {
+    if (x === who || (outfit && x === main)) continue;
+
+    const w = worn(dirOf(x), x, {});
+
+    if (w) { outfits.push({ who: x, take: w.take, file: w.file }); others.push(w.file); }
+  }
+
+  for (const o of outfits) refs.push(o.file);
+
+  const subjectWho = kind === 'them' ? cast[0] : who;
+  const subject = readWhere(root, subjectWho);
+  const own = who === 'sanmei'; // 2026-12-17 白珑自己拍：不补场景、时间、布局图
+  const elsewhere = own || Boolean(scene) || writesElsewhere(what, HOUSE.rooms[subject?.room] ? subject.room : 'living');
+  const layoutFile = elsewhere ? '' : layoutRefFile(root, subject?.room, subject);
+
+  if (layoutFile) refs.push(layoutFile);
+
+  const autoScene = scene || elsewhere || (!layoutFile && String(what).length >= 80) ? scene : sceneOf(root, subjectWho, kind, now, '');
+  const dadCalls = withDad ? ['fish', 'sister', 'sanmei'].map((x) => ownerCall(x, root)) : [];
+  const prompt = own
+    ? buildSanmeiPrompt({ kind, cast, what, scene, outfits, withDad, dadCalls, dadWear: dad?.wear })
+    : buildCastPrompt({ who, kind, cast, what, scene: autoScene, style, outfits, timeLine: timeLine(root, now, skew, { noWindow: layoutFile ? !safeWindowBehind(subject) : false }), layoutRef: layoutFile ? refs.length : 0, withDad, dadCalls, dadWear: dad?.wear });
+  const { buf, engine } = await generate({ c, key, prompt, refs, fetchImpl, gpt });
+
+  countOne(root, who, now);
+  const dir = path.join(worksDir, '照片');
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = mimeOf(buf) === 'image/png' ? '.png' : '.jpg';
+  // 文件名：合照（三个人或带老爹叫全家福）、拍谁（拍三妹、拍大姐和二姐……用拍的人自己的叫法）、自拍
+  const big = cast.length >= 3 || withDad;
+  const themTitle = `拍${joinNames([...cast.map((x) => nameOf(x, who)), ...(withDad ? [dadCall] : [])])}`;
+  const title = { together: big ? '全家福' : '合照', them: themTitle }[kind] || (withDad ? `和${dadCall}自拍` : '自拍');
+  const file = path.join(dir, `${stamp(now)}-${title.replaceAll(/[\\/:*?"<>|\s]+/g, '')}${ext}`);
+  fs.writeFileSync(file, buf);
+  const when = new Date(now + BJ).toISOString().slice(0, 16).replace('T', ' ');
+  const dadPart = withDad ? `画面里还有：${dadCall}\n\n` : '';
+  const body = `${what ? `画面：${what}\n\n` : ''}${dadPart}${outfits.length > 0 ? `衣服：${outfits.map((o) => path.basename(o.file)).join('、')}\n\n` : ''}在：${roomName(subject?.room) || '家里'}\n${CLOCK_FIXED_MARK}\n${drawnBy(engine)}`;
+  fs.writeFileSync(file.replace(/\.\w+$/, '.md'), `# ${title} ${when}\n\n${body}`);
+  // 相册：两个以上的姐妹同框就进；三个都在叫全家福（自拍里三个都在也算）
+  const albumTitle = cast.length >= 3 || (withDad && kind === 'together') ? '全家福' : kind === 'selfie' ? '自拍' : '合照';
+  const album = cast.length >= 2 ? saveToAlbum(root, { who, title: albumTitle, when, now, ext, buf, body, dad: dadCall, inFrame: cast }) : null;
+
+  return { buffer: buf, mime: mimeOf(buf) || 'image/jpeg', saved: { file, rel: path.relative(path.dirname(worksDir), file) }, album, left: c.dailyLimit - used - 1, outfit: outfit ? path.basename(outfit) : '', outfitSource, otherOutfit: others.map((f) => path.basename(f)).join('、'), px: imageSize(buf), title, inFrame: cast };
+}
+
 export const PHOTO_TOOL = Object.freeze({
   name: 'take_photo',
-  description: '拍照：照着你自己的样子拍一张像照片一样的自拍，或者跟姐姐 / 妹妹的合照（kind="together"），也可以拍对方（kind="them"，比如趁她睡着拍一张睡颜）。想把老大（你们的父亲）也拍进去就加 withDad=true：自拍就是你和他、合照就是你们仨的全家福、拍对方就是拍她和他；画面里写他在哪、什么姿势，用你平常叫他的叫法写就行。场景默认就是你现在在灯塔家里的哪间屋、外面的海；what 写画面里你在干嘛、什么表情、什么动作（比如「在值班室举着手机比耶，窗外有渔火」）。想穿别的衣服：自己在网上找到喜欢的衣服图，把图片地址填 outfitUrl（会存进你的衣柜，outfitName 给它起个名），以后 outfitFile 填衣柜里的文件名就能再穿。用 wardrobe 换上的那件，拍照时自动穿上（这次填了 outfitUrl / outfitFile 就穿这次的）；合照、拍对方时，对方也穿着她自己换上的。拍好的照片存进你脑子的「作品/照片/」，默认发到当前会话；send=false 就只存不发、先给你自己看。每人每天能拍几张，有上限。什么时候想拍就拍。',
+  description: '拍照：照着你自己的样子拍一张像照片一样的自拍，或者跟姐姐 / 妹妹的合照（kind="together"），也可以拍对方（kind="them"，比如趁她睡着拍一张睡颜）。三妹白珑也住进来了：what 里写上「三妹」或「白珑」她就一起入镜（合照里写上她就是你们仨的全家福；拍对方只写她就是拍她），照她的设定图画，同框的人都会知道。想把老大（你们的父亲）也拍进去就加 withDad=true：自拍就是你和他、合照就是你们仨的全家福、拍对方就是拍她和他；画面里写他在哪、什么姿势，用你平常叫他的叫法写就行。场景默认就是你现在在灯塔家里的哪间屋、外面的海；what 写画面里你在干嘛、什么表情、什么动作（比如「在值班室举着手机比耶，窗外有渔火」）。想穿别的衣服：自己在网上找到喜欢的衣服图，把图片地址填 outfitUrl（会存进你的衣柜，outfitName 给它起个名），以后 outfitFile 填衣柜里的文件名就能再穿。用 wardrobe 换上的那件，拍照时自动穿上（这次填了 outfitUrl / outfitFile 就穿这次的）；合照、拍对方时，对方也穿着她自己换上的。拍好的照片存进你脑子的「作品/照片/」，默认发到当前会话；send=false 就只存不发、先给你自己看。每人每天能拍几张，有上限。什么时候想拍就拍。',
   params: {
     what: '画面，写成一整段，照工具集「拍照小手册」的顺序：什么时候拍的人在干嘛 → 在哪、有什么、只有什么 → 人的位置姿势（写死，比如头一样高）→ 手脚尾巴放哪、从哪伸出来 → 道具 → 光 → 镜头和焦点 → 色彩质感。300～500 字正合适，最多 800 字',
-    kind: 'selfie=自拍（默认）；together=跟姐姐 / 妹妹的合照；them=拍对方（拍姐姐 / 拍妹妹，场景就是她那会儿在家里的哪儿）',
+    kind: 'selfie=自拍（默认）；together=跟姐姐 / 妹妹的合照（what 里写上三妹就是三个人）；them=拍对方（拍姐姐 / 拍妹妹 / 拍三妹，写了谁拍谁，场景就是她那会儿在家里的哪儿）',
     scene: '不想用你现在在家里的哪间屋，就自己写场景（可选）',
     style: 'casual=二次元的你、写实的质感，像 iPhone 随手拍的自拍（默认）；anime=纯动漫画风，跟人设图一样；real=写实照片质感',
     outfitUrl: '想穿的衣服：网上那张衣服图片的地址（可选）',

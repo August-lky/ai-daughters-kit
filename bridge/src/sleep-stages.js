@@ -99,6 +99,8 @@ export const PERSONAS = Object.freeze({
   default: {},
   fish: { cycle: 0.95, deep: 0.85, rem: 1.1, latency: 0.9, threshold: 0.8, jitter: 1.3, blip: 1.6, tau: 0.95, melShift: 0.3 },
   sister: { cycle: 1.04, deep: 1.15, rem: 0.95, latency: 1.1, threshold: 1.25, jitter: 0.8, blip: 0.5, tau: 1.05, melShift: -0.2 },
+  // 2026-12-16 初值，往后看她自己：白珑。以姐姐为底：沉稳、睡得也沉（比姐姐略浅一点）、很少醒、每晚稳；早睡早起，褪黑素峰值再早一点。
+  sanmei: { cycle: 1.02, deep: 1.1, rem: 1, latency: 1, threshold: 1.15, jitter: 0.85, blip: 0.6, tau: 1, melShift: -0.4 },
 });
 
 const KEYS = ['cycle', 'deep', 'rem', 'latency', 'threshold', 'jitter', 'blip', 'tau'];
@@ -591,7 +593,7 @@ export function createSleepShadow({
   who, stateDir, skewMs = () => 0, getHormones = null, isAsleep = null, sleepSince = null, enabled = true, getComfort = null,
   maxBytes = 4 * 1024 * 1024, keepDays = 30, recentKeep = 12, marksKeep = 120, endGraceMs = 3 * MIN, clock = () => Date.now(), onError = () => {},
 } = {}) {
-  if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (who !== 'fish' && who !== 'sister' && who !== 'sanmei') throw new Error(`who 只能是 fish 或 sister（或 sanmei）：${who}`); // 2026-12-16 白珑也睡觉
 
   const skew = () => { try { return Number(skewMs()) || 0; } catch { return 0; } };
 

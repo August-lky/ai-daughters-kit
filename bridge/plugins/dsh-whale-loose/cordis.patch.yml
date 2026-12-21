@@ -1,0 +1,19 @@
+# ============================================================================
+# dsh-whale-loose —— 小鲸鱼·放开说
+# ============================================================================
+# 配置型 bundle：只往当前 profile 插入一个 MCP server 行。
+# 工具的规则正文另写在 qq-bridge 的 qq-chat / qq-chat-v2 preset 里
+# （dsh/agent-presets/*/agent.cordis.yml），白名单在
+# plugins/qq-agent-presets/qq-tool-restrict.mjs 放行 mcp__whale-loose__。
+# ============================================================================
+
+- insert:
+    - id: mcp-whale-loose
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: whale-loose
+        transport: stdio
+        command: 'C:\Program Files\nodejs\node.exe'
+        args:
+          - 'D:\qq-bridge\src\mcp-whale-loose.js'
+        toolCallTimeoutMs: 15000

@@ -97,6 +97,17 @@ const noMood = async () => ({ v: 72, top: '开心' });
   const none = await T.tasteKitchen(root, 'fish', { action: 'eat', name: '火龙果' }, '长桌上没有「火龙果」，厨房里也没找到。', { now: t0, mood: noMood, search });
   assert.equal(none, null, '没吃成就不尝');
   assert.equal(await T.tasteKitchen(root, 'owner', { action: 'eat', name: '糖醋排骨' }, '你坐下来', { now: t0 }), null, '老大不长舌头');
+  // 2026-12-11 姐姐信里：drink 喝茶喝汤也要尝到味道；白水不说（另一个目录，不搅下面的计数）
+  const droot = path.join(tmp, 'home-drink');
+  fs.mkdirSync(path.join(droot, '共享', '家'), { recursive: true });
+  const sip = await T.tasteKitchen(droot, 'sister', { action: 'drink', name: '祁门红茶' }, '喝了一杯祁门红茶。', { now: t0, mood: noMood, search });
+  assert.equal(sip.kind, 'drink');
+  assert.match(T.tastedLine(sip), /^\s*嘴里尝到：.*涩/, '喝茶尝得出涩');
+  assert.equal(await T.tasteKitchen(droot, 'sister', { action: 'drink', name: '温水' }, '从直饮水机接了一杯温水，喝了。', { now: t0, mood: noMood, search }), null, '白水不说味道');
+  assert.equal(await T.tasteKitchen(droot, 'sister', { action: 'drink' }, '从直饮水机接了一杯温水，喝了。', { now: t0, mood: noMood, search }), null, '不写就是温水');
+  await T.tasteKitchen(droot, 'fish', { action: 'cook', dish: '姜茶', uses: [{ name: '姜', qty: 10, unit: '克' }, { name: '红糖', qty: 15, unit: '克' }], how: '姜切片煮' }, '你走到灶台边……', { now: t0, mood: noMood, search });
+  const ginger = await T.tasteKitchen(droot, 'sister', { action: 'drink', name: '姜茶' }, '喝了一杯姜茶。', { now: t0 + 5 * 60e3, mood: noMood, search });
+  assert.ok(ginger.taste.spicy > 0 || ginger.taste.sweet > 0, '做过的姜茶按用料尝（辣、甜）');
 
   const tea = await T.tasteKitchen(root, 'sister', { action: 'tea', tea: '伯爵茶', treats: ['下层：黄瓜三明治', '上层：桂花糕'] }, '你在圆客厅……', { now: t0, mood: noMood, search });
   assert.equal(tea.sips.length, 4, '茶、两样点心、吃过点心再喝一口茶');

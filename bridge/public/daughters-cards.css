@@ -2,12 +2,12 @@
 :root{
   --bg:#f5f6f2; --card:#ffffff; --ink:#26312c; --muted:#6b776f; --line:#dde2da; --accent:#2a9d8f; --accent2:#c0562b;
   --chip:#eef2ec; --ok:#2f9e5b; --bad:#c0392b; --warn:#b7791f; --think:#7b61c9; --shadow:0 1px 3px rgba(30,50,40,.08);
-  --add:#e3f4e6; --del:#fbe4e1; --fish:#2a7fb8; --sis:#b0643a;
+  --add:#e3f4e6; --del:#fbe4e1; --fish:#2a7fb8; --sis:#b0643a; --san:#3f8f4f;
 }
 :root[data-theme="dark"]{
   --bg:#0f1514; --card:#162120; --ink:#dce6e0; --muted:#8a9a92; --line:#2b3935; --accent:#4cc3b3; --accent2:#ef8a5b;
   --chip:#1d2927; --ok:#58c98a; --bad:#ef6f61; --warn:#e5b25d; --think:#a591e8; --shadow:none;
-  --add:#17341f; --del:#3d1d1a; --fish:#6fb6e8; --sis:#e0956a;
+  --add:#17341f; --del:#3d1d1a; --fish:#6fb6e8; --sis:#e0956a; --san:#7fd18f;
 }
 *{box-sizing:border-box}
 html,body{margin:0}
@@ -36,10 +36,16 @@ main{padding:12px 14px 60px;max-width:1700px;margin:0 auto}
 body.mode-fish .row,body.mode-sister .row{grid-template-columns:1fr;max-width:900px;margin-left:auto;margin-right:auto}
 body.mode-fish .cell[data-who="sister"],body.mode-sister .cell[data-who="fish"]{display:none}
 @media (max-width:1000px){.row{grid-template-columns:1fr}}
+/* 2026-12-15 三妹（sanmei）：并排时一行三栏（mkRow 给 .row 加 cols-3）；窄一点两栏，再窄一栏；只看一位时照旧一栏（上面 mode-* 的规则更具体，压得住） */
+body.mode-sanmei .row{grid-template-columns:1fr;max-width:900px;margin-left:auto;margin-right:auto}
+body.mode-fish .cell[data-who="sanmei"],body.mode-sister .cell[data-who="sanmei"],body.mode-sanmei .cell[data-who="fish"],body.mode-sanmei .cell[data-who="sister"]{display:none}
+.row.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:1300px){.row.cols-3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1000px){.row.cols-3{grid-template-columns:1fr}}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);min-width:0}
 .chead{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:8px 12px;border-bottom:1px solid var(--line)}
 .chead h2{font-size:15px;margin:0}
-.chead .who-fish{color:var(--fish)} .chead .who-sister{color:var(--sis)}
+.chead .who-fish{color:var(--fish)} .chead .who-sister{color:var(--sis)} .chead .who-sanmei{color:var(--san)}
 .chead .meta{margin-left:auto;font-size:12px;color:var(--muted)}
 .cbody{padding:10px 12px}
 .dim{color:var(--muted)}

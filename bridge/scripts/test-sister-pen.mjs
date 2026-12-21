@@ -67,7 +67,7 @@ const NEXT_DAY = NOW + 86400e3;
 {
   assert.deepEqual(toolHormoneEvents('mcp__sister-qq__rambling_append', { text: '嗯' }), [{ type: 'created', kind: 'tidbit' }]);
   assert.deepEqual(toolHormoneEvents('mcp__sister-qq__qq_growth_note', { sentence: '嗯嗯嗯嗯' }), [{ type: 'created', kind: 'diary' }]);
-  assert.deepEqual(toolHormoneEvents('Write', { file_path: 'E:/qq-bridge/sister/home/脑子/日子/碎碎念/碎碎念.md' }), [{ type: 'created', kind: 'tidbit' }]);
+  assert.deepEqual(toolHormoneEvents('Write', { file_path: 'D:/qq-bridge/sister/home/脑子/日子/碎碎念/碎碎念.md' }), [{ type: 'created', kind: 'tidbit' }]);
   ok('激素：姐姐用工具写、手写碎碎念都记成 created tidbit');
 }
 

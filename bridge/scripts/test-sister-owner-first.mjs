@@ -263,7 +263,7 @@ function build(cfg = {}) {
   assert.ok(!/let chain = Promise\.resolve\(\);/.test(src), '旧的纯 Promise 链没了');
   const mcp = fs.readFileSync(new URL('../sister/qq-mcp.mjs', import.meta.url), 'utf8');
   assert.match(mcp, /import \{ takeMidNote \} from '\.\.\/src\/midnote\.js';/);
-  assert.match(mcp, /const MID_NOTE_FILE = path\.join\(HERE, 'state', 'mid-note\.json'\);/);
+  assert.match(mcp, /const MID_NOTE_FILE = path\.join\((?:HERE, 'state'|STATE_DIR), 'mid-note\.json'\);/);
   assert.match(mcp, /const ok = \(text\) => \(\{ content: \[\{ type: 'text', text: `\$\{text\}\$\{takeMidNote\(MID_NOTE_FILE\)\}` \}\] \}\);/, '工具返回会带上递话');
   assert.ok(src.includes("const MID_NOTE_FILE = path.join(STATE_DIR, 'mid-note.json');"), '两边指同一个文件（sister/state/mid-note.json）');
   const cfg = JSON.parse(fs.readFileSync(new URL('../sister/config.json', import.meta.url), 'utf8'));

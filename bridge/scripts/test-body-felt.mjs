@@ -262,3 +262,12 @@ t('身体层接上：用脑累、不得劲、累心、发懵进【身上】；�
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(`全部通过 ${n} 组`);
+
+t('12-19 一个钟头以上的伤不说刚才，说钟点', async () => {
+  const { hurtLine } = await import('../src/body-felt.js');
+  const now = Date.now();
+  assert.match(hurtLine({ at: now - 20 * 60e3, text: '下楼梯踩空了一级' }, now), /^刚才下楼梯/);
+  const old = hurtLine({ at: now - 20 * 3600e3, text: '下楼梯踩空了一级' }, now);
+  assert.match(old, /^早先（(今天|昨天) \d\d:\d\d）下楼梯踩空了一级，是那一回的事$/);
+  assert.doesNotMatch(old, /刚才/);
+});

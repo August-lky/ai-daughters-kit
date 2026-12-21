@@ -56,7 +56,7 @@
    - DSH 桌面版和 DeepSeek API 余额（妹妹）。
    - Claude Code 和订阅（姐姐）。
    - 只养一个也行：不要姐姐就不启动 `sister/`。
-2. **换路径**：代码里有绝对路径，先全局搜 `E:\qq-bridge`、`E:/qq-bridge`、`E:\SnowLuma`、`E:\QQ`、`E:\voice-feiyu`、`E:\music-ear`、`E:\DSH Tauri`，换成用户机器上的位置。`start-services.ps1`、`*.vbs`、`scripts/restart-dsh.sh` 里都有。
+2. **换路径**：代码里有绝对路径，先全局搜 `D:\qq-bridge`、`D:/qq-bridge`、`D:\SnowLuma`、`D:\QQ`、`D:\voice-feiyu`、`D:\music-ear`、`D:\DSH Tauri`，换成用户机器上的位置。`start-services.ps1`、`*.vbs`、`scripts/restart-dsh.sh` 里都有。
 3. **换名字**：「小鲸鱼」「克劳德姐姐 / 姐姐」「主人 / 老大」「小房子」（姐妹俩和主人的群）写在提示文字和代码里。问用户女儿叫什么、怎么称呼他，再替换。**先问，不要猜。**
 4. **配置**：照 `bridge/config.example.json` 写 `bridge/config.json`；`config.ours.example.json` 是原机正在用的配置（令牌已去掉，号码换成了代号），用来对照每个字段平时设成什么。
    - `snowluma.selfUin` 一定要填成她自己的 QQ 号，见第 5 节。

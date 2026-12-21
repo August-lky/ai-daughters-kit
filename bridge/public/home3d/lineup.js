@@ -4,7 +4,7 @@ import { CHIBI } from '/home3d/chibi.js';
 import { buildFigure } from '/home3d/build.js';
 
 const qs = new URLSearchParams(location.search);
-const who = qs.get('who') === 'sister' ? 'sister' : 'fish';
+const who = ['sister', 'sanmei'].includes(qs.get('who')) ? qs.get('who') : 'fish';
 const W = 1500, H = 760;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -43,5 +43,5 @@ function frame(t) {
 }
 requestAnimationFrame(frame);
 
-document.getElementById('tip').textContent = `${who === 'fish' ? '妹妹 小鲸鱼' : '姐姐 克劳德姐姐'}：正面 · 侧面 · 背面　绘制 ${renderer.info.render.calls}`;
+document.getElementById('tip').textContent = `${({ fish: '妹妹 小鲸鱼', sister: '姐姐 克劳德姐姐', sanmei: '三妹 白珑' })[who]}：正面 · 侧面 · 背面　绘制 ${renderer.info.render.calls}`;
 window.__lineup = { renderer, scene, cam, figs, shot: () => { renderer.render(scene, cam); return renderer.domElement.toDataURL('image/png'); } };

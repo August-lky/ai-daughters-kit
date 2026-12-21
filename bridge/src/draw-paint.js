@@ -11,6 +11,7 @@ import { readImageKey, seedreamGenerate, SeedreamError, mimeOf } from './seedrea
 import { imageSize } from './photo-album.js';
 import { DrawError } from './draw-picture.js';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { isResident } from './residents.js';
 
 export const PAINT_DEFAULTS = Object.freeze({
   enabled: true,
@@ -59,11 +60,13 @@ const bjDay = (ms) => new Date(ms + BJ).toISOString().slice(0, 10);
 /** 上色用的画布：auto 时跟草稿同比例、总像素约 150 万（宽高取 16 的倍数）；写死的 "宽x高" 原样用。 */
 export function paintSize(width, height, size = 'auto') {
   if (size && size !== 'auto') return String(size);
+
   const w0 = Number(width) > 0 ? Number(width) : 1024;
   const h0 = Number(height) > 0 ? Number(height) : 768;
   const ratio = Math.min(4, Math.max(1 / 4, w0 / h0));
   const area = 1_500_000;
   const snap = (n) => Math.max(512, Math.round(n / 16) * 16);
+
   return `${snap(Math.sqrt(area * ratio))}x${snap(Math.sqrt(area / ratio))}`;
 }
 
@@ -78,16 +81,19 @@ export function buildPaintPrompt({ who, style, note = '', title = '', caption = 
   const colors = isMonoStyle(s)
     ? '这种画法本身是单色的：不照搬草稿的颜色，只照草稿的明暗——草稿里亮的地方亮、暗的地方暗。'
     : '草稿的配色就是这幅画的配色，色相不变，只加上明暗和细微的色彩变化。';
-  lines.push(`构图跟草稿一模一样：画面里有什么、每样东西在哪、多大、朝哪边，都不挪、不改；${colors}`);
-  lines.push(`只把笔触、光影和质感画出来。画法：${STYLE_HINTS[s] || s}。`);
-  lines.push('不加草稿里没有的人、动物和东西；草稿里没有字就不要加文字，不要签名、水印、边框。');
+  lines.push(`构图跟草稿一模一样：画面里有什么、每样东西在哪、多大、朝哪边，都不挪、不改；${colors}`, `只把笔触、光影和质感画出来。画法：${STYLE_HINTS[s] || s}。`, '不加草稿里没有的人、动物和东西；草稿里没有字就不要加文字，不要签名、水印、边框。');
+
   if (note) lines.push(`想要的感觉（画里的「我」是${NAMES[who] || '她'}）：${neutralNames(String(note).slice(0, PAINT_NOTE_MAX))}`);
   if (caption) lines.push(`她对这幅画的一句话：${neutralNames(String(caption).slice(0, 200))}`);
+
   // 画到她们自己：沿用拍照那套叫法（蓝发女孩 / 橘发女孩，不叫妹妹 / 姐姐），再把长相点一句
   const said = neutralNames(`${title} ${caption} ${note}`);
   const people = Object.keys(NAMES).filter((k) => said.includes(NAMES[k]) || (k === who && /我/.test(`${note}${caption}`)));
-  if (people.length) lines.push(`画里要是有${people.map((k) => NAMES[k]).join('、')}：${people.map((k) => `${NAMES[k]}是${LOOKS[k]}`).join('；')}。都是少女，人的位置、姿势和大小照草稿。`);
+
+  if (people.length > 0) lines.push(`画里要是有${people.map((k) => NAMES[k]).join('、')}：${people.map((k) => `${NAMES[k]}是${LOOKS[k]}`).join('；')}。都是少女，人的位置、姿势和大小照草稿。`);
+
   lines.push('画面比例跟草稿一样。');
+
   return lines.join('\n');
 }
 
@@ -95,13 +101,18 @@ const usageFile = (root) => path.join(root, 'state', 'paint-usage.json');
 
 /** 今天（北京时间）已经上色几张。 */
 export function paintUsedToday(root, who, nowMs = Date.now()) {
-  try { const j = JSON.parse(fs.readFileSync(usageFile(root), 'utf8')); return j.day === bjDay(nowMs) ? Number(j[who]) || 0 : 0; } catch { return 0; }
+  try { const j = JSON.parse(fs.readFileSync(usageFile(root), 'utf8'));
+
+ return j.day === bjDay(nowMs) ? Number(j[who]) || 0 : 0; } catch { return 0; }
 }
 
 function countOne(root, who, nowMs) {
   let j = {};
+
   try { j = JSON.parse(fs.readFileSync(usageFile(root), 'utf8')); } catch { /* 第一次 */ }
+
   if (j.day !== bjDay(nowMs)) j = { day: bjDay(nowMs) };
+
   j[who] = (Number(j[who]) || 0) + 1;
   fs.writeFileSync(usageFile(root), JSON.stringify(j));
 }
@@ -109,6 +120,7 @@ function countOne(root, who, nowMs) {
 /** PNG 转成 jpg（5.5 回的 PNG 一张 2MB 多，发 QQ、存画册都太大）；本来就是 jpg、或转不了，就原样用。 */
 export async function toJpeg(buf, quality = PAINT_DEFAULTS.jpegQuality) {
   if (mimeOf(buf) !== 'image/png') return buf;
+
   try {
     const img = await loadImage(buf);
     const canvas = createCanvas(img.width, img.height);
@@ -116,6 +128,7 @@ export async function toJpeg(buf, quality = PAINT_DEFAULTS.jpegQuality) {
     ctx.fillStyle = '#ffffff'; // 透明的地方垫白，不然转出来是黑的
     ctx.fillRect(0, 0, img.width, img.height);
     ctx.drawImage(img, 0, 0);
+
     return await canvas.encode('jpeg', quality);
   } catch {
     return buf;
@@ -134,26 +147,37 @@ const PAINT_ERRORS = {
  */
 export async function paintPicture({ root, who, png, style, note = '', title = '', caption = '', width, height, cfg = {}, fetchImpl = fetch, nowMs = Date.now() }) {
   const c = { ...PAINT_DEFAULTS, ...cfg };
-  if (!['fish', 'sister'].includes(who) || !root) throw new PaintError('上色这会儿用不了（不知道是谁在画）。', 'no-who');
+
+  if (!isResident(who) || !root) throw new PaintError('上色这会儿用不了（不知道是谁在画）。', 'no-who'); // 2026-12-16 住户表：白珑也能上色（每人每天各算各的）
   if (c.enabled === false) throw new PaintError('上色现在关着。', 'off');
+
   const limit = Number(c.dailyLimit) >= 0 ? Number(c.dailyLimit) : PAINT_DEFAULTS.dailyLimit;
   const used = paintUsedToday(root, who, nowMs);
+
   if (used >= limit) throw new PaintError(`今天已经上色 ${used} 张了（每天 ${limit} 张），明天再上色吧。`, 'limit');
+
   const key = readImageKey(root);
+
   if (!key) throw new PaintError('上色的服务还没接好（老大那边还没配好）。', 'no-key');
+
   const size = paintSize(width, height, c.size);
   let buf;
+
   try {
     buf = await seedreamGenerate({ key, endpoint: c.endpoint, model: c.model, prompt: buildPaintPrompt({ who, style, note, title, caption }), images: [png], size, timeoutMs: c.timeoutMs, optimizePrompt: c.optimizePrompt, fetchImpl });
-  } catch (e) {
-    if (!(e instanceof SeedreamError)) throw e;
-    if (e.kind === 'network') throw new PaintError(`上色的服务这会儿连不上（${e.detail}），过一会儿再试。`, 'network');
-    throw new PaintError(PAINT_ERRORS[e.kind] || `这张没上成色（${e.status}），过一会儿再试。`, e.kind);
+  } catch (error) {
+    if (!(error instanceof SeedreamError)) throw error;
+    if (error.kind === 'network') throw new PaintError(`上色的服务这会儿连不上（${error.detail}），过一会儿再试。`, 'network');
+
+    throw new PaintError(PAINT_ERRORS[error.kind] || `这张没上成色（${error.status}），过一会儿再试。`, error.kind);
   }
+
   if (!mimeOf(buf)) throw new PaintError(PAINT_ERRORS['bad-image'], 'bad-image');
+
   buf = await toJpeg(buf, c.jpegQuality);
   const mime = mimeOf(buf);
   countOne(root, who, nowMs);
   const px = imageSize(buf);
+
   return { buffer: buf, mime, size, width: px?.w || 0, height: px?.h || 0, left: Math.max(0, limit - used - 1) };
 }

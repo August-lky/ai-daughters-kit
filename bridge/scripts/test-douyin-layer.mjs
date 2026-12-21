@@ -10,7 +10,8 @@ import { DouyinPage, PageError } from '../src/douyin/page.js';
 import { People } from '../src/douyin/people.js';
 import { parsePublish, parseComments, parseFeed, parseVideo, person } from '../src/douyin/parse.js';
 import { runShadow, newVideoIds } from '../src/douyin/shadow.js';
-import { ensureEdge, ensureWindows, ensureChat, closeWatch, guardOnce, alive } from '../src/douyin/sister-edge.js';
+import { ensureEdge, ensureWindows, ensureChat, closeWatch, guardOnce, alive, wakeEdge } from '../src/douyin/sister-edge.js';
+import { markUse } from '../src/douyin/edge-use.js';
 import { Browser } from '../src/douyin/cdp.js';
 import { lookOnce, startSisterShadow, takeLock } from '../src/douyin/sister-shadow.js';
 import net from 'node:net';
@@ -165,6 +166,8 @@ try {
   const again = await ensureWindows({ port: freePort, names, origin: fake.origin, openWatch: true });
   const win = async id => (await b.send('Browser.getWindowForTarget', { targetId: id })).windowId;
   check('要刷时（openWatch）：刷视频、私信各一个独立窗口', first.watch.targetId !== first.chat.targetId && first.chat.targetId === chatOnly.chat.targetId && await win(first.watch.targetId) !== await win(first.chat.targetId));
+  const boundsOf = async id => (await b.send('Browser.getWindowForTarget', { targetId: id })).bounds;
+  check('新开的窗口放在屏幕外（不上前台、不最小化）', (await boundsOf(first.watch.targetId)).left === -32000 && (await boundsOf(first.watch.targetId)).windowState === 'normal', JSON.stringify(await boundsOf(first.watch.targetId)));
   check('刷视频窗口去推荐流', (await urlsOf())[first.watch.targetId]?.endsWith('/?recommend=1'), JSON.stringify(Object.values(await urlsOf())));
   check('再叫一次不会多开', again.watch.targetId === first.watch.targetId && again.chat.targetId === first.chat.targetId && !again.watch.created);
   check('睡着把刷视频窗口关掉（不留空白），私信页不动', await closeWatch({ port: freePort, name: names.watch, origin: fake.origin }) && await (async () => { await new Promise(r => setTimeout(r, 800)); const h = await urlsOf(); return !h[first.watch.targetId] && h[first.chat.targetId]?.endsWith('/chat') && !Object.values(h).includes('about:blank'); })(), JSON.stringify(Object.values(await urlsOf())));
@@ -186,21 +189,39 @@ try {
   check('姐姐影子：窗口没开就说没开', !(await lookOnce({ port: 1 })).open);
   const root = path.join(dir, 'root'); fs.mkdirSync(root);
   await ensureWindows({ port: freePort, names, origin: fake.origin, openWatch: true });
-  const shadow = startSisterShadow({ root, config: { douyin: { sisterPort: freePort } }, memory: async () => 1.1, asleep: () => true,
-    chat: o => ensureChat({ ...o, profile, extraArgs, names, origin: fake.origin }), close: o => closeWatch({ ...o, name: names.watch, origin: fake.origin }) });
+  // 2026-12-07 老爹：刷抖音了才开、闲了就关（不再一直挂私信窗口）
+  const shadowWith = (o) => startSisterShadow({ root, config: { douyin: { sisterPort: freePort } }, memory: async () => 1.1,
+    chat: x => ensureChat({ ...x, profile, extraArgs, names, origin: fake.origin }), close: x => closeWatch({ ...x, name: names.watch, origin: fake.origin }), ...o });
+  const logLines = () => fs.readFileSync(path.join(root, 'logs', 'douyin-shadow-sister.jsonl'), 'utf8').trim().split(NL).map(line => JSON.parse(line));
+  markUse(path.join(root, 'state', 'video-tools', 'last-use-sister.json'), 'test');
+  let shadow = shadowWith({ asleep: () => false });
   await shadow.tick(); shadow.stop();
-  const lines = fs.readFileSync(path.join(root, 'logs', 'douyin-shadow-sister.jsonl'), 'utf8').trim().split(NL).map(line => JSON.parse(line));
-  check('姐姐影子：睡着把刷视频窗口关掉、私信挂着', lines[0]?.type === 'sister.chat' && lines[0].chatKept && lines[0].asleep && lines[0].watchClosed && !lines[0].edgeStarted, JSON.stringify(lines));
-  check('姐姐影子：记一笔，没到门槛不动', lines.length === 2 && lines[1].type === 'sister.look' && lines[1].open && lines[1].pages === 1 && lines[1].gb === 1.1 && lines[1].recycled === undefined, JSON.stringify(lines));
+  let lines = logLines();
+  check('姐姐影子：在用（刚刷过）就照旧挂私信窗口', lines[0]?.type === 'sister.chat' && lines[0].chatKept && !lines[0].asleep && !lines[0].edgeStarted, JSON.stringify(lines));
+  check('姐姐影子：记一笔，没到门槛不动', lines.length === 2 && lines[1].type === 'sister.look' && lines[1].open && lines[1].gb === 1.1 && lines[1].recycled === undefined, JSON.stringify(lines));
   check('姐姐影子：锁只给一份', takeLock(path.join(root, 'l.lock'), process.pid) && !takeLock(path.join(root, 'l.lock'), edge.pid));
-  const c = await Browser.connect(freePort); await c.send('Browser.close').catch(() => {}); c.close();
-  for (let i = 0; i < 15 && await alive(freePort); i++) await new Promise(r => setTimeout(r, 1000));
+  shadow = shadowWith({ asleep: () => false, used: () => false });
+  await shadow.tick(); shadow.stop();
+  lines = logLines();
+  check('姐姐影子：闲了 15 分钟就把 Edge 整个关掉', lines.at(-1)?.type === 'sister.edge_closed' && lines.at(-1).why === 'idle' && lines.at(-1).ok && !await alive(freePort), JSON.stringify(lines.at(-1)));
+  const before = lines.length;
+  shadow = shadowWith({ asleep: () => false });
+  await shadow.tick(); shadow.stop();
+  check('姐姐影子：Edge 没开就不管，不替她拉起来', logLines().length === before && !await alive(freePort));
   await new Promise(r => setTimeout(r, 3000));
   const kept = await ensureChat({ profile, port: freePort, extraArgs, names, origin: fake.origin });
   const d = await Browser.connect(freePort);
   const pagesNow = await d.pages();
   check('Edge 没了：起回来，第一个窗口就当私信窗口挂在消息页，不开刷视频窗口', kept.started && pagesNow.length === 1 && pagesNow[0].url.endsWith('/chat') && pagesNow[0].targetId === kept.chat.targetId, JSON.stringify(pagesNow.map(t => t.url)));
   await d.send('Browser.close').catch(() => {}); d.close();
+  for (let i = 0; i < 15 && await alive(freePort); i++) await new Promise(r => setTimeout(r, 1000));
+  await new Promise(r => setTimeout(r, 3000));
+  const woke = await wakeEdge({ profile, port: freePort, extraArgs, keepChat: o => ensureChat({ ...o, names, origin: fake.origin }), windows: o => ensureWindows({ ...o, names, origin: fake.origin }) });
+  const f = await Browser.connect(freePort);
+  const wokePages = await f.pages();
+  check('要用时叫起来：私信、刷视频两个窗口都挂上', woke.started && wokePages.length === 2 && wokePages.some(t => t.url.endsWith('/chat')) && wokePages.some(t => t.url.endsWith('/?recommend=1')), JSON.stringify(wokePages.map(t => t.url)));
+  check('开着再叫不会再起一个', !(await wakeEdge({ profile, port: freePort, extraArgs })).started);
+  await f.send('Browser.close').catch(() => {}); f.close();
 } catch (error) { fail++; console.log('  ✗ 出错：', error.stack); }
 
 console.log('陌生人 2 次');

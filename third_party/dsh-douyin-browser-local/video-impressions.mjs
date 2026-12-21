@@ -39,8 +39,8 @@ function readJsonl(file) {
 }
 function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } }
 
-// 本机时钟比真实时间快（见 E:\qq-bridge\state\clock-skew.json），显示给她的时间要换回北京时间。
-function skewMs() { return Number(readJson('E:\\qq-bridge\\state\\clock-skew.json')?.skewMs) || 0; }
+// 本机时钟比真实时间快（见 D:\qq-bridge\state\clock-skew.json），显示给她的时间要换回北京时间。
+function skewMs() { return Number(readJson('D:\\qq-bridge\\state\\clock-skew.json')?.skewMs) || 0; }
 function bj(ms, skew) {
   return new Date(ms - skew).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }

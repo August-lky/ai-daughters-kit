@@ -10,7 +10,7 @@
 //   · 明确停止（douyin_watch_stop / 设置页停止 / 「用户停止自主观看」）→ 不再自动续，直到下次明确开始
 //   · failed / needs_user（出错、要人处理）→ 不续，交给 bridge 的抖音监视去告诉主人
 //   · 今天的总请求上限到了 → 不续，明天她自己开始后再续
-//   · 她在睡觉（E:\qq-bridge\state\sleep-state.json）→ 不开；每 3 分钟看一眼，醒了才接上。
+//   · 她在睡觉（D:\qq-bridge\state\sleep-state.json）→ 不开；每 3 分钟看一眼，醒了才接上。
 //     主人：「她在睡觉的时候就不会看抖音啦，她醒了才接上抖音」——所以只看她睡没睡，不看钟点。
 //   · 正在刷的时候她睡着了 → 当前这轮也停下（不算"明确停止"，醒了照样接上）
 //
@@ -23,7 +23,7 @@ export const WATCH_ROUND_REQUESTS = 60;
 export const ASLEEP_STOP_MESSAGE = '她睡着了，先停下，醒了再接着刷。';
 const REST_MIN_MS = 10 * 60_000, REST_MAX_MS = 20 * 60_000, RECHECK_MS = 10 * 60_000, BUSY_RECHECK_MS = 5 * 60_000;
 const ASLEEP_RECHECK_MS = 3 * 60_000, SLEEP_WATCH_MS = 60_000;
-const BRIDGE_STATE_DIR = 'E:\\qq-bridge\\state';
+const BRIDGE_STATE_DIR = 'D:\\qq-bridge\\state';
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 
 export class AutoContinue {
@@ -82,7 +82,7 @@ export class AutoContinue {
     this.sleepWatch = setInterval(() => { this.checkAsleep().catch(() => {}); }, SLEEP_WATCH_MS);
     this.sleepWatch.unref?.();
   }
-  // ⚠ 本机补丁 2026-10-31（备份 auto-continue.mjs.bak-autoplay-1031；插件更新会覆盖，要重打，见 E:\qq-bridge\workspace\问题清单.md）：
+  // ⚠ 本机补丁 2026-10-31（备份 auto-continue.mjs.bak-autoplay-1031；插件更新会覆盖，要重打，见 D:\qq-bridge\workspace\问题清单.md）：
   // 她睡着时，专用页上的视频要停着，别让抖音合集 / 连播自己往下放（页面上视频号一直在变，姐姐的陪看会误以为她在刷）。
   // 一轮自主观看结束时 autonomous-watch.mjs 的 finally 本来就会 pauseForLimits()，这里补的是「她睡着了但这会儿没有一轮在跑」
   // 的情况（刚睡着、一轮早就结束但没停住、手动在聊天里开的页）：每次睡眠只停一次，复用同一个 pauseForLimits（和 douyin_pause 一样只暂停 <video>，不点不滚不换页）。

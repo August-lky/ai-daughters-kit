@@ -232,7 +232,7 @@ let T = Date.parse('2026-10-29T06:00:00Z');
   assert.match(mcp, /import \{ createSisterExplore, EXPLORE_ACTIVITIES \} from '\.\/explore-tool\.mjs';/);
   assert.match(mcp, /impressionsFile: path\.join\(SISTER_BRAIN\.days, '逛过的\.jsonl'\), withDouyin: false/, '记录在她自己的脑子里（路径来自 brains.js），不读抖音');
   assert.match(mcp, /recordsFile: path\.join\(SISTER_BRAIN\.days, '逛过的\.jsonl'\)/);
-  assert.match(mcp, /registerNovelTools\(server, \{ author: '姐姐', partner: '小鲸鱼' \}\)/);
+  assert.match(mcp, /registerNovelTools\(server, (?:IS_SISTER \? )?\{ author: '姐姐', partner: '小鲸鱼' \}/);
   assert.match(mcp, /'qq_explore_recall'/);
   const tool = fs.readFileSync(path.join(ROOT, 'sister', 'explore-tool.mjs'), 'utf8');
   assert.ok(!/chat\/completions|DEEPSEEK|api\.deepseek|apiKey|\.env/.test(tool), '姐姐这边不另外起模型调用');

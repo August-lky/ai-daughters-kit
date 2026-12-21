@@ -2,6 +2,9 @@
 // 平时说话她直接写字（sister.mjs 替她发）；这里是写字做不到的那些：引用回复、@人、拍一拍、发大肥鱼表情包、
 // 翻聊天记录、看群成员、按需看图和看合并转发、说说点赞评论、撤回自己的话、改签名。
 // 每次 claude -p 起一个进程，走她自己那个号的 OneBot HTTP 接口（地址和令牌读 SnowLuma 配置，不另存）。
+// 2026-12-16 老大：三妹白珑也「全部都接上」——同一份代码按 QQ_MCP_WHO 起：不设 = sister（行为照旧）；sanmei = 白珑
+// （sanmei/sanmei.mjs 常驻起一份，她回话里写 do，程序替她调）。下面「我」写成 WHO，她的配置 / 脑子 / 聊天记录见 qq-mcp-who.mjs；
+// 只有大姐才有的（抖音、qq_go_to）白珑那份不注册；给妈妈写信、按意思翻本子 memory_recall、只体检的 clinic 12-16 晚也给她了（见各自那段）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,10 +56,10 @@ import { trashAction } from '../src/trash.js'; // 2026-11-28 垃圾：扎袋放�
 import { cleanRoom } from '../src/chores.js'; // 2026-11-28 打扫
 import { robotAction } from '../src/robots.js'; // 2026-11-28 扫地机器人
 import { bodyStatus } from '../src/body-status.js'; // 2026-11-28 自己的身体近况（她们必须知情）
-import { HOME_TOOL, useRealClock, lookAround, goTo, stopText, writeWatchLog, readWatchLog, homeMoment, ownerCall, ownerCallAction } from '../src/home.js'; // 2026-10-31 灯塔的家；11-05 call 她自己定管父亲叫什么
+import { HOME_TOOL, useRealClock, lookAround, stopText, writeWatchLog, readWatchLog, homeMoment, ownerCall, ownerCallAction } from '../src/home.js'; // 2026-10-31 灯塔的家；11-05 call 她自己定管父亲叫什么
 import { writeToolsetFor } from '../src/toolset-copy.js'; // 2026-11-05 改了叫法，她那份工具集跟着重抄
 import { KITCHEN_TOOL, kitchenAction, kitchenNutritionAction } from '../src/kitchen.js';
-import { BATHROOM_TOOL, bathroomAction } from '../src/bathroom.js';
+import { BATHROOM_TOOL, bathroomAction, goMaybeToilet } from '../src/bathroom.js';
 import { ACTIVITY_TOOL, activityAction } from '../src/activity.js';
 import { SELF_BOOK_TOOL, selfBookAction } from '../src/self-book.js';
 import { MEME_WIKI_TOOL, memeWikiLookup } from '../src/meme-wiki.js'; // 2026-11-09 梗百科（妹妹的在 DSH 插件里，同名同参数）
@@ -66,11 +69,11 @@ import { tasteKitchen, tastedLine } from '../src/tongue.js'; // 2026-11-05 舌�
 import { CHESS_TOOL, CHESS_ACTIONS, CHESS_KINDS, PLAYERS as CHESS_PLAYERS, chessAction } from '../src/chess-game.js'; // 2026-11-05 国际象棋 + 中国象棋（kind）
 import { boardPngFor } from '../src/chess-render.js';
 import { startSisterShadow } from '../src/douyin/sister-shadow.js'; // 2026-11-05 抖音重做：姐姐的抖音窗口先影子（只看护、只记，不替她刷）
-import { CLINIC_TOOL } from '../src/clinic.js'; // 2026-11-05 自己给自己看病
+import { CLINIC_TOOL, FEEL_UNWELL_TOOL_SANMEI } from '../src/clinic.js'; // 2026-11-05 自己给自己看病；12-16 白珑不舒服找大姐
 import { registerVideoTools, readRootConfig } from '../src/video-tools.js'; // 2026-11-06 新刷视频工具（开关关着，11-14 校准后下放）
 import { recordChessRoom } from '../src/chess-route.js'; // 2026-11-05 记她在哪个会话下的这盘（妹妹那边由桥接从事件流里记）
 import { takePhoto, PHOTO_TOOL, portraitFile, realNowMs } from '../src/photo.js'; // 2026-10-31 拍照
-import { touch, TOUCH_TOOL } from '../src/touch.js'; // 2026-10-31 姐妹俩的触碰
+import { touch, TOUCH_TOOL, TOUCH_TOOL_KINDS } from '../src/touch.js'; // 2026-10-31 姐妹俩的触碰
 import { goSibNote } from '../src/claim-check.js'; // 2026-11-11 挪过去时看一眼妹妹（跟妹妹那边同步）
 import { createSelfNow, SELF_NOW_TOOL } from '../src/self-now.js'; // 2026-10-31 此刻的我
 import { createSoulCore, SOUL_TOOL } from '../src/soul-core.js'; // 2026-10-31 灵魂内核
@@ -82,10 +85,24 @@ import { peekBeforeSend, peekHint } from '../src/peek-before-send.js'; // 2026-1
 import { bjParts as bjNowParts } from '../src/bj-time.js'; // 2026-11-06 北京真实时间统一写法
 import { createQqFiles, inboxDirOf, fileSegLabel, READ_FILE_TOOL, GROUP_FILES_TOOL, readFileReport, groupFilesReport } from '../src/qq-files.js'; // 2026-10-31 老大：群里发的文件要能下载、能读（跟小鲸鱼同名同参数）
 import { hearQqRecord, knownVoiceLine } from '../src/ear.js'; // 2026-11-13 翻消息时语音带上转好的字和语气
+import { whoFromEnv, sanmeiConfig, residentBrain, contextRatio, createJsonlChatLog } from './qq-mcp-who.mjs'; // 2026-12-16 按谁起（白珑）
+import { nameOf } from '../src/residents.js';
+import { setOrganTarget } from '../src/organs/organ-log.js';
+import { readHouseWords, writeHouseWords, houseWakeFile, houseWakeFact } from '../src/house-wake.js'; // 2026-12-17 小房子唤醒词（大姐、白珑；二姐用 qq_set_wake_config）
+import { createHomeFiles, registerHomeFiles } from '../src/home-files.js'; // 2026-12-16 白珑没有自带的 Read / Write，用这套只认她自己 home 的
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 useRealClock(path.join(HERE, '..')); // 2026-11-03 家里看钟点按真实时间（本机钟快约 3 小时）
-const cfg = JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8'));
+// 2026-12-16 这个工具进程是谁的（QQ_MCP_WHO，不设 = sister）。ME_DIR：她自己的文件夹（sister/ 或 sanmei/），config.json、state/、聊天记录/ 都在里面
+const WHO = whoFromEnv();
+const IS_SISTER = WHO === 'sister';
+const ME_DIR = IS_SISTER ? HERE : path.join(HERE, '..', WHO);
+const STATE_DIR = path.join(ME_DIR, 'state');
+const SELF_NAME = IS_SISTER ? '姐姐' : '三妹'; // 署名：聊天记录、成长札记、合写本子、表情本
+if (!IS_SISTER) setOrganTarget({ root: path.join(HERE, '..'), who: WHO }); // 眼睛、声带的记账按脚本名认会认成姐姐，指给她
+/** 给她看的说明里「小鲸鱼」那一位：白珑叫二姐。 */
+const N = (s) => (IS_SISTER ? s : String(s).replaceAll('「小鲸鱼」「老大」', '「老大」「大姐」「二姐」「小房子」').replaceAll('小鲸鱼', '二姐'));
+const cfg = IS_SISTER ? JSON.parse(fs.readFileSync(path.join(HERE, 'config.json'), 'utf8')) : sanmeiConfig(path.join(HERE, '..'));
 /** 看病开没开（桥接的 config.json：clinic.enabled，默认关）。 */
 function rootCfgClinicOn() { try { return JSON.parse(fs.readFileSync(path.join(HERE, '..', 'config.json'), 'utf8').replace(/^﻿/, '')).clinic?.enabled === true; } catch { return false; } }
 const onebot = JSON.parse(fs.readFileSync(path.join(cfg.snowlumaConfigDir, `onebot_${cfg.selfQQ}.json`), 'utf8'));
@@ -94,9 +111,9 @@ const API = `http://${httpCfg.host || '127.0.0.1'}:${httpCfg.port}`;
 const TOKEN = httpCfg.accessToken || '';
 const FISH_CATALOG = path.join(HERE, '..', 'assets', 'fish-stickers', 'catalog.json');
 const FISH_CACHE = path.join(HERE, '..', 'state', 'fish-sticker-cache');
-const CHATLOG_DIR = path.join(HERE, '聊天记录');
+const CHATLOG_DIR = path.join(ME_DIR, '聊天记录');
 const MAX_IMG = 4.5 * 1024 * 1024;
-const fishId = String(cfg.fishQQ), ownerId = String(cfg.ownerQQ);
+const fishId = String(cfg.fishQQ), ownerId = String(cfg.ownerQQ), sisterId = String(cfg.sisterQQ || ''); // sisterId 只有白珑那份有
 
 async function call(action, params = {}) {
   const body = JSON.stringify(params);
@@ -117,13 +134,16 @@ async function resolveKey(where) {
   const w = String(where || '').trim();
   if (/^(private|group):\d+$/.test(w)) return w;
   if (w === '小鲸鱼' || w === '妹妹') return `private:${fishId}`;
+  if (!IS_SISTER && (w === '二姐' || w === '鲸鲸')) return `private:${fishId}`;
+  if (!IS_SISTER && ['大姐', '小克', '姐姐', '克劳德'].includes(w)) return `private:${sisterId}`;
+  if (!IS_SISTER && w === '小房子' && cfg.houseGroups?.length) return `group:${cfg.houseGroups[0]}`;
   if (w === '老大') return `private:${ownerId}`;
   const alias = Object.entries(cfg.groupAliases || {}).find(([, n]) => n === w);
   if (alias) return `group:${alias[0]}`;
   groupCache ||= await call('get_group_list').catch(() => []);
   const g = (groupCache || []).find((x) => x.group_name === w || String(x.group_id) === w);
   if (g) return `group:${g.group_id}`;
-  throw new Error(`不知道「${w}」是哪：写「小鲸鱼」「老大」、群名，或 group:群号`);
+  throw new Error(N(`不知道「${w}」是哪：写「小鲸鱼」「老大」、群名，或 group:群号`));
 }
 // 2026-11-05 插话发前看一眼（src/peek-before-send.js，跟妹妹同一套；sister.mjs 投递那段管她直接写的行）：往群里发之前，
 // 这一回合开始（current-peer.json 的 at）之后群里又来了别人的话、且明显有关 → 这次先不发，把那几条给她。每个群每回合只压一次，再发就放行。
@@ -131,13 +151,13 @@ const peekedTurn = new Map();
 async function peekGroup(key, draft, { voice = false } = {}) {
   if (!key.startsWith('group:') || cfg.peekBeforeSend?.enabled === false) return '';
   let since = 0;
-  try { since = Number(JSON.parse(fs.readFileSync(path.join(HERE, 'state', 'current-peer.json'), 'utf8')).at) || 0; } catch { return ''; }
+  try { since = Number(JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'current-peer.json'), 'utf8')).at) || 0; } catch { return ''; }
   if (!since || Date.now() - since > 30 * 60e3 || peekedTurn.get(key) === since) return '';
   try {
     const d = await call('get_group_msg_history', { group_id: Number(key.slice(6)), count: 20 });
     const fresh = (d?.messages || []).filter((m) => Number(m.time) * 1000 > since && String(m.sender?.user_id ?? '') !== String(cfg.selfQQ));
     await hearVoices(fresh, { listen: false }); // 发前这一眼要快：只拿耳朵已经听过的，不现听
-    const toMe = (m) => (Array.isArray(m.message) && m.message.some((s) => s?.type === 'at' && String(s.data?.qq) === String(cfg.selfQQ))) || /克劳德|小克|姐姐|claude/i.test(msgText(m.message, m.raw_message));
+    const toMe = (m) => (Array.isArray(m.message) && m.message.some((s) => s?.type === 'at' && String(s.data?.qq) === String(cfg.selfQQ))) || (IS_SISTER ? /克劳德|小克|姐姐|claude/i : /白珑|三妹|小龙|GPT/i).test(msgText(m.message, m.raw_message));
     const r = peekBeforeSend(fresh.map((m) => ({ text: msgText(m.message, m.raw_message), toMe: toMe(m), m })), draft);
     if (!r) return '';
     peekedTurn.set(key, since);
@@ -159,7 +179,7 @@ function chatLog(key, line) {
     fs.mkdirSync(CHATLOG_DIR, { recursive: true });
     const f = path.join(CHATLOG_DIR, `${d}${suffix}.md`);
     const t = p.hm;
-    fs.appendFileSync(f, `- ${t} **姐姐**：${line}\n`);
+    fs.appendFileSync(f, `- ${t} **${SELF_NAME}**：${line}\n`);
   } catch { /* 记不下就算了 */ }
 }
 
@@ -173,11 +193,11 @@ async function hearVoices(msgs, { listen = true, max = 3 } = {}) {
   const recs = (msgs || []).flatMap((m) => (Array.isArray(m?.message) ? m.message : [])).filter((s) => s?.type === 'record' && s.data && !s.data.__heard);
   let left = max;
   for (const s of recs.reverse()) {
-    const known = knownVoiceLine(s.data, { who: 'sister' });
+    const known = knownVoiceLine(s.data, { who: WHO });
     if (known) { s.data.__heard = known; continue; }
     if (!listen || left <= 0) continue;
     left -= 1;
-    try { s.data.__heard = await hearQqRecord(s.data, { timeoutMs: 25e3, who: 'sister' }); } catch { /* 听不了就还是「[语音]」 */ }
+    try { s.data.__heard = await hearQqRecord(s.data, { timeoutMs: 25e3, who: WHO }); } catch { /* 听不了就还是「[语音]」 */ }
   }
 }
 
@@ -209,22 +229,24 @@ function msgText(segs, raw = '', mid = null) {
 // 表情本（脑子/最近/见过的表情.json）：次数由 sister.mjs 收消息时记，这里只查和记印象；名字兜底用她的收藏表情库
 let stickerBookInst = null;
 function stickerBook() {
-  stickerBookInst ||= createStickerMemory({ file: stickerBookFile(brainOf('sister')), library: stickerLibraryReader(path.join(HERE, 'state', 'stickers.json')), flushMs: 0 });
+  stickerBookInst ||= createStickerMemory({ file: stickerBookFile(SISTER_BRAIN), library: stickerLibraryReader(path.join(STATE_DIR, 'stickers.json')), flushMs: 0 });
   return stickerBookInst;
 }
 const whoOf = (sender) => {
   const uid = String(sender?.user_id ?? '');
-  return uid === String(cfg.selfQQ) ? '你' : uid === fishId ? '小鲸鱼' : uid === ownerId ? '老大' : (sender?.card || sender?.nickname || uid || '某人');
+  return uid === String(cfg.selfQQ) ? '你' : uid === fishId ? (IS_SISTER ? '小鲸鱼' : '二姐') : uid === ownerId ? '老大' : !IS_SISTER && uid === sisterId ? '大姐' : (sender?.card || sender?.nickname || uid || '某人');
 };
 // 2026-10-30 老大（收尾）：回合中途的一句话——老大来私聊找她，而她正在别的回合里（程序把话写在 state/mid-note.json）。
 // 她这一回合里调任何一个工具，返回后面都会顺带附上这句（取走就删，只递一次）；没有话的时候就是一次改名失败的 rename，几乎没开销。
-const MID_NOTE_FILE = path.join(HERE, 'state', 'mid-note.json');
+const MID_NOTE_FILE = path.join(STATE_DIR, 'mid-note.json');
+// 12-16 白珑这份进程的号码记下来：她的命令行跟大姐那份一模一样，大姐给她看病（重开QQ工具进程）靠这个认（src/clinic.js toolPidFile）
+if (!IS_SISTER) { try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(path.join(STATE_DIR, 'qq-mcp.pid'), String(process.pid)); } catch { /* 记不下只是看病认不出 */ } }
 const ok = (text) => ({ content: [{ type: 'text', text: `${text}${takeMidNote(MID_NOTE_FILE)}` }] });
 const fail = (e) => ({ content: [{ type: 'text', text: `没成：${e?.message ?? e}${takeMidNote(MID_NOTE_FILE)}` }], isError: true });
 const sniff = (b) => (b[0] === 0x89 && b[1] === 0x50 ? 'image/png' : b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : b.subarray(0, 3).toString('ascii') === 'GIF' ? 'image/gif' : b.subarray(8, 12).toString('ascii') === 'WEBP' ? 'image/webp' : '');
 
-const server = new McpServer({ name: 'sister-qq', version: '1.0.0' });
-const WHERE = z.string().describe('发到哪：「小鲸鱼」「老大」、群名（比如「群D」），或 group:群号 / private:QQ号');
+const server = new McpServer({ name: IS_SISTER ? 'sister-qq' : `${WHO}-qq`, version: '1.0.0' });
+const WHERE = z.string().describe(N('发到哪：「小鲸鱼」「老大」、群名（比如「群D」），或 group:群号 / private:QQ号'));
 
 server.tool('qq_send', '发一条消息，能引用某条、能 @ 人（平时直接写字就行，要引用或 @ 才用这个）。', {
   where: WHERE,
@@ -245,6 +267,20 @@ server.tool('qq_send', '发一条消息，能引用某条、能 @ 人（平时�
     return ok(`发出去了（消息号 #${r?.message_id ?? '?'}）`);
   } catch (e) { return fail(e); }
 });
+
+// 2026-12-17 老大：「给她们都加上唤醒词设置。以后让她们想要叫谁就先 @ 谁」——小房子里姐妹说话不再每句都叫醒你，喊到唤醒词才叫。唤醒词你自己定。
+server.tool('house_wake', '小房子的唤醒词：姐妹说话喊到这些词（或者 @ 你、回复你）才叫醒你；老爹说话照叫；谁都没叫你的话过 15 分钟会叫你一次看一眼。action="look" 看现在的，"set" 换成 words 里的（整份换，至少留一个）。想叫谁就在话里写「@名字」，发出去就是真的 @。', {
+  action: z.enum(['look', 'set']).describe('look 看现在的 / set 换一份'),
+  words: z.array(z.string()).max(12).optional().describe('set 时的唤醒词，比如 ["克劳德","小克","大姐"]')
+}, async ({ action, words }) => {
+  try {
+    const file = houseWakeFile(STATE_DIR), who = IS_SISTER ? 'sister' : 'sanmei';
+    if (action === 'set') { const r = writeHouseWords(file, words); return r.ok ? ok(r.text) : fail(new Error(r.text)); }
+    return ok(houseWakeFact(readHouseWords(file, who)));
+  } catch (e) { return fail(e); }
+});
+
+// 2026-12-17 晚加过大姐的回话工具 reply，12-18 拿掉：中文走工具参数一样出错字，要说的话回到正文的 <回话> 块（见 sister.mjs replyBlocks）
 
 server.tool('qq_poke', '拍一拍某人（群里要给 QQ 号；私聊不用）。', {
   where: WHERE, userId: z.string().optional().describe('拍谁（QQ 号）；私聊可以不填')
@@ -289,8 +325,8 @@ server.tool('qq_send_fish_sticker', '发一张大肥鱼表情包（名字用 qq_
 });
 
 // 说话（2026-10-25 主人：给姐姐也配个声音）。语音服务空闲时不占显卡，隔久了第一句要多等半分钟装模型。
-const VOICE = { url: 'http://127.0.0.1:9881', voice: 'sister', perHour: 6, ...(cfg.voice || {}) };
-const VOICE_LOG = path.join(HERE, 'state', 'voice-sends.json');
+const VOICE = { url: 'http://127.0.0.1:9881', voice: IS_SISTER ? 'sister' : (cfg.voice?.name || WHO), perHour: 6, ...(cfg.voice || {}) }; // 白珑的声音名在 sanmei config 的 voice.name（跟 sanmei.mjs 一样）
+const VOICE_LOG = path.join(STATE_DIR, 'voice-sends.json');
 server.tool('qq_send_voice', '用你自己的声音说一句话，发成 QQ 语音。想让对方听到你的语气时（哄人、道晚安、逗她一下）就用；长的、要解释的打字更清楚。一次一句，50 字以内念得最好；一小时最多 ' + VOICE.perHour + ' 条。隔久了第一句要等半分钟左右。', {
   where: WHERE,
   text: z.string().max(200).describe('要说的话（口语；表情符号和括号会被念坏）')
@@ -308,7 +344,7 @@ server.tool('qq_send_voice', '用你自己的声音说一句话，发成 QQ 语�
     throat.warm(await voiceServiceUp(VOICE.url));
     let wav;
     const t1 = Date.now();
-    try { wav = await speakVia({ text: String(text).trim(), voice: VOICE.voice, url: VOICE.url }); } catch (e) { throw new Error(`嗓子没出声（${e?.message ?? e}），打字吧`); }
+    try { wav = await speakVia({ text: String(text).trim(), voice: VOICE.voice, url: VOICE.url, timeoutMs: VOICE.timeoutMs ?? 360000 }); } catch (e) { throw new Error(`嗓子没出声（${e?.message ?? e}），打字吧`); }
     throat.synthesized({ how: 'synth', file: wav, ms: Date.now() - t1 });
     const res = await sendAction(key, [{ type: 'record', data: { file: wav } }]);
     fs.writeFileSync(VOICE_LOG, JSON.stringify([...sent, Date.now()]));
@@ -322,7 +358,8 @@ server.tool('qq_send_voice', '用你自己的声音说一句话，发成 QQ 语�
 //   file：你自己文件夹（home）里的图，比如「人设/Q版.png」；只认 home 里面的，出不去。
 //   messageId：把某条消息里的图再发一遍（转给别人看）。
 // 2026-10-29 大脑方案：她的工作目录 sister/home 不变；印象在脑子的 人/印象.json（路径统一从 brains.js 取）
-const SISTER_BRAIN = brainOf('sister');
+// 2026-12-16 名字没改：这是「这个工具进程主人的脑子」，白珑那份按住户表拼（sanmei/home/脑子/，不在 brains.json 里）
+const SISTER_BRAIN = IS_SISTER ? brainOf('sister') : residentBrain(path.join(HERE, '..'), WHO);
 const HOME_DIR = SISTER_BRAIN.home;
 const SEND_IMG_MAX = 10 * 1024 * 1024;
 const imageSegs = (m) => (m.message || []).filter((x) => x?.type === 'image' || x?.type === 'mface');
@@ -402,14 +439,14 @@ server.tool(DRAW_TOOL.name, `${DRAW_TOOL.description}发到哪用 where（不填
     pick: z.enum(['painted', 'draft']).optional().describe(DRAW_TOOL.paintFields.pick)
   }).optional().describe(DRAW_TOOL.parameters.paint),
   file: z.string().max(120).optional().describe(DRAW_TOOL.parameters.file),
-  where: z.string().optional().describe('发到哪：「小鲸鱼」「老大」、群名，或 group:群号 / private:QQ号。不填就是你现在正在说话的这个会话')
+  where: z.string().optional().describe(N('发到哪：「小鲸鱼」「老大」、群名，或 group:群号 / private:QQ号。不填就是你现在正在说话的这个会话'))
 }, async ({ svg, html, title, caption, width, height, background, send, paint, file, where }) => {
   const wantSend = send !== false;
   try {
     const key = wantSend ? await momentKey(where) : '';
     const res = await makePicture(
       { svg, html, title, caption, width, height, background, send: wantSend, paint, file },
-      { worksDir: SISTER_BRAIN.works, brainDir: SISTER_BRAIN.dir, skewMs: clockSkewMs(), limiter: drawLimiter, edgePath: String(cfg.draw?.edgePath || ''), root: path.join(HERE, '..'), who: 'sister', paintCfg: cfg.draw?.paint || {} }
+      { worksDir: SISTER_BRAIN.works, brainDir: SISTER_BRAIN.dir, skewMs: clockSkewMs(), limiter: drawLimiter, edgePath: String(cfg.draw?.edgePath || ''), root: path.join(HERE, '..'), who: WHO, paintCfg: cfg.draw?.paint || {} }
     );
     // 只存不发，或者上色没成（她要的是成品，草稿先不替她发）：图都给她看，告诉她怎么用 file 再发（2026-11-06）
     if (!wantSend || res.hold) {
@@ -467,7 +504,7 @@ server.tool(STICKER_MEMO_TOOL.name, STICKER_MEMO_TOOL.description, {
     const ref = stickerRefOfSeg(seg);
     if (!ref) return fail(new Error('这张图认不出是哪一张（没有固定的编号），记不了；可以记在自己的本子里'));
     const from = whoOf(m.sender);
-    const { entry, cut } = stickerBook().remember(ref.key, note, { from: from === '你' ? '姐姐' : from });
+    const { entry, cut } = stickerBook().remember(ref.key, note, { from: from === '你' ? SELF_NAME : from });
     if (!entry.note) return ok('清掉了，这张现在没有印象了。');
     return ok(`记下了：「${entry.note}」。下次再见到这张就直接想起来了。${cut ? `（太长了，只记了前 ${[...entry.note].length} 个字）` : ''}`);
   } catch (e) { return fail(e); }
@@ -488,7 +525,7 @@ async function viewQqVideo(seg, messageId) {
     const file = got.file;
     const keep = got;
     got = null;
-    const shadow = shadowVideo(file, { who: 'sister', source: 'qq', old: null }).finally(() => keep.cleanup()); // 影子默认不跑了（EYES_SHADOW=1 才跑），这里只负责删临时文件
+    const shadow = shadowVideo(file, { who: WHO, source: 'qq', old: null }).finally(() => keep.cleanup()); // 影子默认不跑了（EYES_SHADOW=1 才跑），这里只负责删临时文件
     const frames = r.sheets.reduce((a, s) => a + s.frames.length, 0);
     noteLook({ kind: 'video', from: 'chat', clear: r.sheets.length > 0, why: r.sheets.length > 0 ? '' : 'empty', how: 'see-now', frames, ms: Date.now() - t0 }, { shadow }).catch(() => {});
     return videoContent(r, { label: `#${String(messageId).replace(/^#/, '')} 里的视频`, withHearing: true });
@@ -552,11 +589,11 @@ server.tool('qq_forward','展开一份合并转发的聊天记录（id 在消息
 const sisterFiles = createQqFiles({
   call,
   inboxDir: inboxDirOf(SISTER_BRAIN),
-  trashDir: path.join(HERE, '..', 'state', 'memory-recycle', '收件', 'sister'),
+  trashDir: path.join(HERE, '..', 'state', 'memory-recycle', '收件', WHO),
   homeDir: HOME_DIR,
   selfId: cfg.selfQQ
 });
-server.tool(READ_FILE_TOOL.name, `${READ_FILE_TOOL.description}存好的文件也可以用 Read 打开。`, {
+server.tool(READ_FILE_TOOL.name, `${READ_FILE_TOOL.description}存好的文件也可以用 ${IS_SISTER ? 'Read' : 'home_read'} 打开。`, {
   messageId: z.string().optional().describe(`${READ_FILE_TOOL.params.messageId}（旁白里 #后面的数字）`),
   fileId: z.string().max(300).optional().describe(READ_FILE_TOOL.params.fileId),
   where: z.string().optional().describe('按 fileId 找时说是哪个群：群名，或 group:群号'),
@@ -571,7 +608,7 @@ server.tool(READ_FILE_TOOL.name, `${READ_FILE_TOOL.description}存好的文件�
       groupId = Number(key.slice(6));
     }
     const r = await sisterFiles.readFile({ messageId: messageId ? String(messageId).replace(/^#/, '') : null, groupId, fileId: messageId ? null : (fileId || null), offset });
-    const rep = readFileReport(r, { reader: 'sister' });
+    const rep = readFileReport(r, { reader: IS_SISTER ? 'sister' : 'whale' }); // 「用 Read 打开」只对姐姐说
     if (rep.isError) return fail(new Error(rep.text));
     const res = ok(rep.text);
     if (rep.image) res.content.push({ type: 'image', mimeType: rep.image.mimeType, data: rep.image.data });
@@ -606,20 +643,20 @@ server.tool('qq_retract', '撤回你自己刚发的一条（两分钟内）。�
 // ── 瞬间和心情（2026-10-29 大脑方案下半，两人一样）─────────────────────────────────────────────────────────
 // 瞬间存 脑子/瞬间/<出处>.jsonl，心情存 脑子/最近/心情.json，都是她自己的；说明文字跟小鲸鱼那边一致。
 const clockSkewMs = () => { try { return Number(JSON.parse(fs.readFileSync(path.join(HERE, '..', 'state', 'clock-skew.json'), 'utf8')).skewMs) || 0; } catch { return 0; } };
-const moodStore = createMoodStore({ file: SISTER_BRAIN.mood, pushFile: moodPushFile(path.join(HERE, 'state'), 'sister') }); // 2026-10-29 施工单 C：叠上激素推动量读，她自己写心情时并进去再清零
+const moodStore = createMoodStore({ file: SISTER_BRAIN.mood, pushFile: moodPushFile(STATE_DIR, WHO) }); // 2026-10-29 施工单 C：叠上激素推动量读，她自己写心情时并进去再清零
 const episodes = createEpisodeStore({
   dir: SISTER_BRAIN.momentsDir,
   pressedFile: SISTER_BRAIN.pressed,
   skewMs: clockSkewMs,
   ownerKey: `private:${ownerId}`,
-  labelFor: (k) => (k === `private:${ownerId}` ? '老大私聊' : k === `private:${fishId}` ? '小鲸鱼私聊' : k.startsWith('group:') ? `群「${(groupCache || []).find((g) => String(g.group_id) === k.slice(6))?.group_name || cfg.groupAliases?.[k.slice(6)] || k.slice(6)}」` : k)
+  labelFor: (k) => (k === `private:${ownerId}` ? '老大私聊' : k === `private:${fishId}` ? (IS_SISTER ? '小鲸鱼私聊' : '二姐私聊') : !IS_SISTER && k === `private:${sisterId}` ? '大姐私聊' : k.startsWith('group:') ? `群「${(groupCache || []).find((g) => String(g.group_id) === k.slice(6))?.group_name || cfg.groupAliases?.[k.slice(6)] || k.slice(6)}」` : k)
 });
-const WHERE_OPT = z.string().optional().describe('哪个会话的瞬间：「小鲸鱼」「老大」、群名，或 group:群号 / private:QQ号。不填就是你现在正在说话的这个会话');
+const WHERE_OPT = z.string().optional().describe(N('哪个会话的瞬间：「小鲸鱼」「老大」、群名，或 group:群号 / private:QQ号。不填就是你现在正在说话的这个会话'));
 /** where 没填：用 sister.mjs 记下的「她现在在跟谁说话」（15 分钟内），再没有就当老大私聊。 */
 async function momentKey(where) {
   if (String(where || '').trim()) return resolveKey(where);
   try {
-    const j = JSON.parse(fs.readFileSync(path.join(HERE, 'state', 'current-peer.json'), 'utf8'));
+    const j = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'current-peer.json'), 'utf8'));
     if (j.key && Date.now() - Number(j.at) < 15 * 60e3) return j.key;
   } catch { /* 没有就算了 */ }
   return `private:${ownerId}`;
@@ -669,7 +706,7 @@ server.tool(
       const ep = episodes.fromRecent({ key, sid: '', recentMessages, mood, felt: text, tags: tagList, ownerIsCounterpart: key === `private:${ownerId}`, ownerName: '老大' });
       const r = episodes.append(ep);
       if (!r.ok) return fail(new Error(r.error));
-      brainRememberMoment({ brain: 'sister' }); // 让检索服务马上把它收进索引（发了就不管）
+      brainRememberMoment({ brain: IS_SISTER ? 'sister' : WHO }); // 让检索服务马上把它收进索引（发了就不管）。12-16 白珑也发（brains.json 里有她；服务还没认她时回个错，不影响留下）
       return ok(`留下了：编号 ${r.id}${r.deduped ? '（这一刻之前已经留过，感受补上了）' : ''}，记下了对方 ${ep.them.length} 句、你 ${ep.me.length} 句${ep.call ? `、你叫他「${ep.call}」` : ''}${ep.mood ? `、心情 ${ep.mood.v}${ep.mood.top ? `（${ep.mood.top}）` : ''}` : ''}。`);
     } catch (e) { return fail(e); }
   }
@@ -689,13 +726,15 @@ server.tool(
       const key = await momentKey(where);
       const r = episodes.recall(key, { query: query || '', days: days || 0, limit: limit || 5 });
       if (!r.found) return ok('还没有留下来的瞬间（或者没搜到）。以后遇到心里一动的时候，用 qq_keep_moment 留一个。');
-      brainSelfRead({ brain: 'sister', how: 'moment', query: query || '', items: (r.ids || []).map((epId) => ({ epId })) }); // 2026-11-06 记#5：她自己翻的也算想起
+      brainSelfRead({ brain: IS_SISTER ? 'sister' : WHO, how: 'moment', query: query || '', items: (r.ids || []).map((epId) => ({ epId })) }); // 2026-11-06 记#5：她自己翻的也算想起（12-16 白珑按她的 brain id）
       return ok(`${r.text}\n\n（想给哪个瞬间补一句感受，用 qq_keep_moment 带上它的编号）`);
     } catch (e) { return fail(e); }
   }
 );
 
 // 2026-11-06 全身打通检查 记#5：按意思翻（跟小鲸鱼同名同用法）。姐姐原来只有 Read、Grep，想不起字面就没法找。前几条算她自己想起（self:true）
+// 2026-12-16 白珑也注册（老大「全部都接上」）：她进了 brain/brains.json，检索服务重启后给她建索引；按她自己的 brain 找。
+// 服务还没重启（不认她）时回话 ok:false，走下面「没回应」那句，不报错
 server.tool(
   'memory_recall',
   '按意思翻本子（语义检索）。想不起来"老大提过的那个东西叫什么""我说过的那句话"时用它，不用记得字面。',
@@ -706,8 +745,8 @@ server.tool(
   async ({ query, k }) => {
     const q = String(query ?? '').trim();
     if (!q) return fail(new Error('想找什么？'));
-    const r = await brainPost('/hippocampus/search', { brain: 'sister', query: q, k: k ?? 5, self: true }, { timeoutMs: 12000 });
-    if (!r?.ok || !Array.isArray(r.results)) return ok('记忆服务这会儿没回应（可能在建索引），可以先用 Grep 翻「脑子/」。');
+    const r = await brainPost('/hippocampus/search', { brain: IS_SISTER ? 'sister' : WHO, query: q, k: k ?? 5, self: true }, { timeoutMs: 12000 });
+    if (!r?.ok || !Array.isArray(r.results)) return ok(IS_SISTER ? '记忆服务这会儿没回应（可能在建索引），可以先用 Grep 翻「脑子/」。' : '记忆服务这会儿没回应（可能在建索引，或者还没认上你的脑子），可以先用 home_search 翻「脑子/」，聊天记录用 qq_chat_log。');
     if (r.results.length === 0) return ok('本子里没有相关的东西。');
     const lines = r.results.map((x) => {
       const days = x.ageDays === null || x.ageDays === undefined ? null : Number(x.ageDays);
@@ -743,7 +782,7 @@ server.tool(
 
 // ── 看看我自己（2026-10-29 施工单 C，老大同意；跟小鲸鱼那边同名 self_view、说明一模一样，见 src/self-view.js）─────────────────────
 // 只读：身体和心情用话说、记忆概况、脑子装了多满（她看会话存档有多大、离换新会话还有多远）、最近哪些工具出错、翻自己的脑子目录。
-const SISTER_STATE = path.join(HERE, 'state');
+const SISTER_STATE = STATE_DIR;
 /** 她的会话存档（Claude Code 按工作目录把会话存在 ~/.claude/projects/<目录名>/<会话>.jsonl，目录名是工作目录把冒号、反斜杠、斜杠换成 -；跟 sister.mjs 的 sessionFileOf 一个算法）。 */
 const BACKSLASH = String.fromCharCode(92);
 function sisterArchiveRatio() {
@@ -773,12 +812,12 @@ server.tool(
       const v = buildSelfView({
         path: browsePath,
         brain: SISTER_BRAIN,
-        hormone: readHormoneLevels({ file: path.join(SISTER_STATE, 'hormones-sister.json'), skewMs: clockSkewMs(), now }),
+        hormone: readHormoneLevels({ file: path.join(SISTER_STATE, `hormones-${WHO}.json`), skewMs: clockSkewMs(), now }),
         mood: moodStore.read(),
-        fullness: { ratio: sisterArchiveRatio(), kind: 'archive' },
+        fullness: IS_SISTER ? { ratio: sisterArchiveRatio(), kind: 'archive' } : { ratio: contextRatio(STATE_DIR, cfg), kind: 'context' }, // 白珑：Codex 会话上一回合的上下文 / 换会话线
         toolErrors: sisterToolErrors(),
         novelRoot: BOOKS_ROOT,
-        sisterName: '妹妹',
+        sisterName: IS_SISTER ? '妹妹' : '大姐', // 2026-12-16 想念按人拆开：白珑原来那一格是大姐，二姐那格 bodyWords 自己叫「二姐」，姐姐的三妹那格叫「三妹」
         now,
         skewMs: clockSkewMs()
       });
@@ -791,18 +830,18 @@ server.tool(
 // 书在 共享/合写/<书名>/，不在她的文件夹里；--restricted 只让她直接读写 sister/home，所以合写本子只能通过下面这几个工具碰
 // （novel_open / novel_read / novel_prepare / novel_write / novel_edit / novel_settings / novel_section_done / novel_list / novel_new），
 // 工具里只认 共享/合写/ 下面的书名，够不到别处。署名自动是「姐姐」，没有 author 参数。小鲸鱼那边注册的是同一份。
-registerNovelTools(server, { author: '姐姐', partner: '小鲸鱼' });
+registerNovelTools(server, IS_SISTER ? { author: '姐姐', partner: '小鲸鱼' } : { author: SELF_NAME, partner: '姐姐们' });
 
 // ── 随便逛（2026-10-29 老大：「姐姐的娱乐和妹妹对齐」）─────────────────────────────────────────────────────
 // 小鲸鱼的 qq_explore 是桥接在后台另外调模型去挑、去读、去想；姐姐自己就是模型，所以这里只取素材（跟小鲸鱼共用 whale-explore.mjs 的
 // createMaterial），挑哪条、读完怎么想、写不写手账，都是她在这一轮里自己做。看过的记录在她自己的脑子里（脑子/日子/逛过的.jsonl）。
 const relHomePath = (p) => path.relative(HOME_DIR, p).split(path.sep).join('/');
-const EXPLORE_REQUEST_FILE = path.join(HERE, 'state', 'explore-request.json'); // 2026-11-05 后台逛的请求（sister.mjs 取走）
-const EXPLORE_BG_FILE = path.join(HERE, 'state', 'explore-bg.json'); // 主程序写：正在逛什么
+const EXPLORE_REQUEST_FILE = path.join(STATE_DIR, 'explore-request.json'); // 2026-11-05 后台逛的请求（sister.mjs 取走）
+const EXPLORE_BG_FILE = path.join(STATE_DIR, 'explore-bg.json'); // 主程序写：正在逛什么
 const explore = createSisterExplore({
   material: createMaterial({ impressionsFile: path.join(SISTER_BRAIN.days, '逛过的.jsonl'), withDouyin: false, log: () => {} }),
   recordsFile: path.join(SISTER_BRAIN.days, '逛过的.jsonl'),
-  stateFile: path.join(HERE, 'state', 'explore-list.json'),
+  stateFile: path.join(STATE_DIR, 'explore-list.json'),
   skewMs: clockSkewMs,
   dailyRounds: Number(cfg.exploreDailyRounds) || 16,
   paths: { works: relHomePath(SISTER_BRAIN.worksDir), handbook: relHomePath(SISTER_BRAIN.handbookDir), growth: relHomePath(SISTER_BRAIN.growth) }
@@ -836,7 +875,10 @@ server.tool(
         const r = await explore.open({ open });
         return { content: [{ type: 'text', text: [...lines, r.text].filter(Boolean).join('\n\n') }, ...r.images.map((im) => ({ type: 'image', mimeType: im.mimeType, data: im.data }))] };
       }
-      if (activity && myself) lines.push((await explore.list({ activity, hint })).text);
+      // 2026-12-16 白珑那边还没有后台逛的程序（sister.mjs 取请求那一套），不写 myself 也在这一轮里自己看
+      // 2026-12-16 补齐：白珑的后台逛在 sanmei/wake-extras.mjs（起来时写一份 explore-bg.json）；她的程序还没重启、没这份文件时照旧当轮自己看
+      if (activity && !myself && !IS_SISTER && !fs.existsSync(EXPLORE_BG_FILE)) lines.push(`后台逛你这边还没接上，这回就在这一轮里自己看：\n${(await explore.list({ activity, hint })).text}`);
+      else if (activity && myself) lines.push((await explore.list({ activity, hint })).text);
       else if (activity) {
         // 后台逛：主程序（sister.mjs）每 5 秒取一次请求；正在逛 / 已经排着 / 今天够了当场说
         const busy = canQueue({ status: readJsonFile(EXPLORE_BG_FILE), request: readJsonFile(EXPLORE_REQUEST_FILE), rounds: explore.status().roundsToday, dailyRounds: explore.status().dailyRounds });
@@ -880,7 +922,7 @@ server.tool(
       const where = cleanGrowthFrom(from);
       const day = new Date(Date.now() - clockSkewMs() + 8 * 3600e3).toISOString().slice(0, 10);
       if (readGrowthFile(SISTER_BRAIN.growth).filter((g) => g.day === day).length >= GROWTH_NOTES_PER_DAY) return fail(new Error(`今天已经记了 ${GROWTH_NOTES_PER_DAY} 句了，留一点慢慢想`));
-      const line = appendGrowthLine(SISTER_BRAIN.growth, { day, sentence: s, from: where ? `来自：${where}` : '', name: '姐姐' });
+      const line = appendGrowthLine(SISTER_BRAIN.growth, { day, sentence: s, from: where ? `来自：${where}` : '', name: SELF_NAME });
       return ok(`记进成长札记了（${relHomePath(SISTER_BRAIN.growth)}）：${line}\n以后醒来时会给你看最近几条，也会随手翻出几条以前的。`);
     } catch (e) { return fail(e); }
   }
@@ -922,7 +964,7 @@ server.tool(SELF_MIRROR_TOOL.name, SELF_MIRROR_TOOL.description,
 let memeBookInst = null;
 function memeBook() {
   memeBookInst ||= createMemeBook({
-    brain: SISTER_BRAIN, who: 'sister', name: '姐姐', flushMs: 0, skewMs: () => clockSkewMs(), log: () => {}, ownerName: () => ownerCall('sister', path.join(HERE, '..')),
+    brain: SISTER_BRAIN, who: WHO, name: SELF_NAME, flushMs: 0, skewMs: () => clockSkewMs(), log: () => {}, ownerName: () => ownerCall(WHO, path.join(HERE, '..')),
     recycle: createMemoryRecycle({ dir: path.join(HERE, '..', 'state', 'memory-recycle'), skewMs: () => clockSkewMs() })
   });
   return memeBookInst;
@@ -966,18 +1008,18 @@ server.tool(PHOTO_TOOL.name, `${PHOTO_TOOL.description}发到哪用 where（不�
     outfitFile: z.string().max(80).optional().describe(PHOTO_TOOL.params.outfitFile),
     send: z.boolean().optional().describe(PHOTO_TOOL.params.send),
     withDad: z.boolean().optional().describe(PHOTO_TOOL.params.withDad), // 2026-11-18 老大也能入镜
-  where: z.string().optional().describe('发到哪：「小鲸鱼」「老大」、群名，或 group:群号 / private:QQ号。不填就是你现在正在说话的这个会话')
+  where: z.string().optional().describe(N('发到哪：「小鲸鱼」「老大」、群名，或 group:群号 / private:QQ号。不填就是你现在正在说话的这个会话'))
 }, async ({ what, kind, scene, style, outfitUrl, outfitName, outfitFile, send, withDad, where }) => {
   const wantSend = send !== false;
   try {
     const key = wantSend ? await momentKey(where) : '';
-    const r = await takePhoto({ root: path.join(HERE, '..'), who: 'sister', worksDir: SISTER_BRAIN.works, otherWorksDir: brainOf('whale').works, kind, what, scene, style, outfitUrl, outfitName, outfitFile, withDad: withDad === true }, { cfg: cfg.photo || {}, wardrobeCfg: cfg.wardrobe || {} }); // 2026-11-05 衣柜：换上的那件自动穿
-    homeMoment(path.join(HERE, '..'), 'sister', 'photo', { kind: kind || 'selfie' });
+    const r = await takePhoto({ root: path.join(HERE, '..'), who: WHO, worksDir: SISTER_BRAIN.works, otherWorksDir: IS_SISTER ? brainOf('whale').works : '', kind, what, scene, style, outfitUrl, outfitName, outfitFile, withDad: withDad === true }, { cfg: cfg.photo || {}, wardrobeCfg: cfg.wardrobe || {} }); // 2026-11-05 衣柜：换上的那件自动穿
+    homeMoment(path.join(HERE, '..'), WHO, 'photo', { kind: kind || 'selfie' });
     // 2026-11-05 老大：合照（两人同框、存进姐妹情深的）让妹妹也知道——记进妹妹的当下：谁拍的、画面、发到哪、图在哪（src/photo-notice.js）
     const tellFish = (sentKey, sentOk) => {
       try {
         const groupNames = { ...Object.fromEntries((groupCache || []).map((g) => [String(g.group_id), g.group_name])), ...(cfg.groupAliases || {}) };
-        noticeTogetherPhoto({ root: path.join(HERE, '..'), who: 'sister', album: r.album, what, key: sentKey, ok: sentOk, ids: { ownerId, siblingId: fishId, houseIds: cfg.houseGroups || [], groupNames } });
+        noticeTogetherPhoto({ root: path.join(HERE, '..'), who: WHO, album: r.album, what, key: sentKey, ok: sentOk, ids: IS_SISTER ? { ownerId, siblingId: fishId, sanmeiId: String(cfg.sanmeiQQ || ''), houseIds: cfg.houseGroups || [], groupNames } : { ownerId, residentIds: { fish: fishId, sister: sisterId }, houseIds: cfg.houseGroups || [], groupNames } }); // 12-16 sanmeiId：画面里有三妹时她也记一条
       } catch { /* 记不上不影响拍照 */ }
     };
     if (!wantSend) { tellFish('', true); return { content: [{ type: 'text', text: `拍好了，存在 ${r.saved.rel}${r.outfit ? `（穿的是衣柜里的「${r.outfit}」）` : ''}；今天还能拍 ${r.left} 张。` + '这张没发出去，上面就是拍出来的样子。' }, { type: 'image', mimeType: r.mime, data: r.buffer.toString('base64') }] }; }
@@ -1003,14 +1045,14 @@ server.tool(WARDROBE_TOOL.name, WARDROBE_TOOL.description, {
 }, async ({ action, name, take, note, file, messageId, index = 0, url }) => {
   try {
     let place = '';
-    try { const j = JSON.parse(fs.readFileSync(path.join(HERE, 'state', 'current-peer.json'), 'utf8')); if (j.key && Date.now() - Number(j.at) < 15 * 60e3) place = String(j.key); } catch { /* 她自己待着 */ }
+    try { const j = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'current-peer.json'), 'utf8')); if (j.key && Date.now() - Number(j.at) < 15 * 60e3) place = String(j.key); } catch { /* 她自己待着 */ }
     const getImage = async () => {
       if ([file, messageId, url].filter((x) => x != null && x !== '').length !== 1) throw new Error('参考图填一个：file（家里的图）、messageId（聊天里收到的图）或 url（网上的图）。');
       if (file) return { buffer: readHomeImage([HOME_DIR, path.dirname(albumDir(path.join(HERE, '..')))], file), from: '家里的图' };
       if (url) return { buffer: await fetchWardrobeImage(url), from: '网上的图' };
       return { buffer: await messageImage(messageId, index), from: '收到的图' };
     };
-    const r = await wardrobeAction({ who: 'sister', root: path.join(HERE, '..'), worksDir: SISTER_BRAIN.works, selfNowFile: SISTER_BRAIN.nowFacts, sibNowFile: brainOf('whale').nowFacts, room: readWhere(path.join(HERE, '..'), 'sister')?.room, cfg: cfg.wardrobe || {} },
+    const r = await wardrobeAction({ who: WHO, root: path.join(HERE, '..'), worksDir: SISTER_BRAIN.works, selfNowFile: SISTER_BRAIN.nowFacts, sibNowFile: brainOf('whale').nowFacts, room: readWhere(path.join(HERE, '..'), WHO)?.room, cfg: cfg.wardrobe || {} },
       { action, name, take, note }, { allowed: action === 'look' || placeAllows(place, cfg.houseGroups || []), getImage, hasImage: [file, messageId, url].some((x) => x != null && x !== ''), now: realNowMs(path.join(HERE, '..')) });
     return r.image ? { content: [{ type: 'text', text: r.text }, { type: 'image', mimeType: r.image.mime, data: r.image.data }] } : ok(r.text);
   } catch (e) { return fail(e); }
@@ -1021,12 +1063,13 @@ server.tool(
   TOUCH_TOOL.name,
   TOUCH_TOOL.description,
   {
-    kind: z.enum(['hug', 'kiss_cheek', 'kiss_forehead', 'pat_head', 'hold_hand', 'poke', 'lean', 'tuck', 'nudge', 'shake', 'carry', 'blanket', 'other']).describe(TOUCH_TOOL.kindDescribe),
+    kind: z.enum(TOUCH_TOOL_KINDS).describe(TOUCH_TOOL.kindDescribe), // 12-16 加了 ruarua 尾巴、翅膀
     how: z.string().max(60).optional().describe(TOUCH_TOOL.howDescribe),
-    room: z.string().max(20).optional().describe(TOUCH_TOOL.roomDescribe) // 2026-11-11 抱到哪间屋（跟妹妹同步）
+    room: z.string().max(20).optional().describe(TOUCH_TOOL.roomDescribe), // 2026-11-11 抱到哪间屋（跟妹妹同步）
+    to: z.enum(IS_SISTER ? ['fish', 'sanmei'] : ['fish', 'sister']).optional().describe(TOUCH_TOOL.toDescribe) // 2026-12-16 三妹搬来了，能碰她（跟妹妹同步）
   },
-  async ({ kind, how, room }) => {
-    try { return ok((await touch(path.join(HERE, '..'), { from: 'sister', kind, how, room })).text); } catch (error) { return fail(error); }
+  async ({ kind, how, room, to }) => {
+    try { return ok((await touch(path.join(HERE, '..'), { from: WHO, to: to || (IS_SISTER ? 'fish' : ''), kind, how, room })).text); } catch (error) { return fail(error); }
   }
 );
 
@@ -1117,7 +1160,7 @@ server.tool(
   HOME_TOOL.description,
   {
     action: z.enum(['look', 'go', 'sit', 'aircon', 'fishlog', 'read_fishlog', 'log', 'read_log', 'portrait', 'call', 'trash', 'clean', 'robot', 'body', 'stop']).describe('look 看一眼 / stop 撂下手上正在做的事（洗澡、打扫、下午茶、锻炼、钓鱼……做到哪算到哪，排在后头的也不做了，手上拿着的放下；灶上的锅要关火用 kitchen action="stop"，洗衣机停机用 bathroom laundry step="stop"）/ body 看看自己身体近况（睡觉欠多少、伤和疼、吃得怎么样、体重、例假、抵抗力、多久没洗澡换衣服、此刻身上的感觉）/ clean 打扫（text 写哪间屋、怎么打扫：擦（抹布）、拖（拖把）、吸（吸尘器）、扫（扫帚）、掸（鸡毛掸子），不写就是整套；家伙在家政间（跟洗衣间隔开，干湿分开）；屋子会落灰，要花真时间）/ robot 扫地机器人（每层一台：text 写哪台干什么——「一楼的扫一下」「二楼的回去」「灯室的每天 9:00 扫」「关定时」，不写看五台都在干什么；它只扫地，桌面柜面还得人擦）/ trash 垃圾（text 写：扎起来放到哪儿 / 拿出去扔 / 全部扔了 / 扔一袋 / 把门厅那袋扔了；不写就看看桶和袋子；扔要拎出门扔进院子里的垃圾粉碎机，一趟最多三袋）/ go 挪到别的屋 / sit 坐下（text 写坐哪）/ aircon 按灯室迷你空调的遥控器（text 写开、关、制冷、制热、自动、26度……，不写就是看一眼）/ fishlog 写看鱼日记 / read_fishlog 翻看鱼日记 / log 往守灯日志写一句 / read_log 看守灯日志 / portrait 看看姐姐或妹妹长什么样 / call 定下你管父亲叫什么'),
-    who: z.enum(['sister', 'fish']).optional().describe('portrait 时看谁：sister=姐姐，fish=妹妹；不填就是看对方'),
+    who: (IS_SISTER ? z.enum(['sister', 'fish']) : z.enum(['sister', 'fish', 'sanmei'])).optional().describe(IS_SISTER ? 'portrait 时看谁：sister=姐姐，fish=妹妹；不填就是看对方' : 'portrait 时看谁：sister=大姐，fish=二姐，sanmei=你自己；不填就是看大姐'),
     room: z.string().max(20).optional().describe(`${HOME_TOOL.roomDescribe}；auto=跟着在做的事走`),
     minutes: z.number().int().min(1).optional().describe('go：待多久（分钟）；不填就一直待着，直到你自己再挪'),
     text: z.string().max(300).optional().describe('log：写的那一句（300 字以内）；go：可以写一句去干嘛；call：你想怎么叫他（不填就看现在的叫法）')
@@ -1126,42 +1169,43 @@ server.tool(
     try {
       const root = path.join(HERE, '..');
       if (action === 'go') {
-        const r = goTo(root, 'sister', String(room || ''), { minutes, why: text });
-        homeMoment(root, 'sister', 'go', { room: r.room });
-        const sibNote = r.room === 'auto' ? '' : goSibNote(root, 'sister', r.room, text);
-        return ok(`好，去${r.name}待一会儿了。${sibNote}${r.walk ? `\n${r.walk}` : ''}
+        const r = goMaybeToilet(root, WHO, String(room || ''), { minutes, why: text }); // 2026-12-08 说了去上厕所就真上
+        homeMoment(root, WHO, 'go', { room: r.room });
+        const sibNote = r.room === 'auto' ? '' : goSibNote(root, WHO, r.room, text);
+        return ok(`${r.toiletText || `好，去${r.name}待一会儿了。`}${sibNote}${r.walk ? `\n${r.walk}` : ''}
 
-${lookAround(root, 'sister', Date.now())}`);
+${lookAround(root, WHO, Date.now())}`);
       }
       if (action === 'sit') {
-        const r = sitDown(root, 'sister', text, { minutes });
-        homeMoment(root, 'sister', 'sit', { room: r.room, seat: r.seat });
+        const r = sitDown(root, WHO, text, { minutes });
+        homeMoment(root, WHO, 'sit', { room: r.room, seat: r.seat });
         return ok(`${r.line || `坐下了，在${r.name}的${r.seat}。`}${r.walk ? `\n${r.walk}` : ''}`); // 11-12 躺椅放倒 / 坐直的话在 home.js 的 sitDown 里
       }
-      if (action === 'clean') return ok(cleanRoom(root, 'sister', text, { now: Date.now(), skewMs: Date.now() - realNowMs(root) })); // 2026-11-28 打扫
-      if (action === 'stop') return ok(stopText(root, 'sister')); // 2026-11-29 老大：开了工也要能半路停
-      if (action === 'body') return ok(bodyStatus(root, 'sister')); // 2026-11-28 自己的身体近况
-      if (action === 'robot') return ok(robotAction(root, 'sister', text, { now: Date.now(), skewMs: Date.now() - realNowMs(root), here: readWhere(root, 'sister')?.room || '' })); // 2026-11-28 扫地机器人
-      if (action === 'trash') return ok(trashAction(root, 'sister', text).text); // 2026-11-28 倒垃圾：拎出门扔进院子里的垃圾粉碎机
-      if (action === 'aircon') return ok(homeAircon(root, 'sister', text)); // 2026-11-19 灯室迷你空调（人在灯室才按得到，话在 home.js 的 homeAircon）
-      if (action === 'fishlog') { const r = writeFishLog(root, 'sister', text); try { sitDown(root, 'sister', '小桌边的圆凳', { minutes: 10, auto: true }); } catch { /* 坐不下也记得上 */ } return ok(`记进看鱼日记了：${r.line}`); }
+      if (action === 'clean') return ok(cleanRoom(root, WHO, text, { now: Date.now(), skewMs: Date.now() - realNowMs(root) })); // 2026-11-28 打扫
+      if (action === 'stop') return ok(stopText(root, WHO)); // 2026-11-29 老大：开了工也要能半路停
+      if (action === 'body') return ok(bodyStatus(root, WHO)); // 2026-11-28 自己的身体近况
+      if (action === 'robot') return ok(robotAction(root, WHO, text, { now: Date.now(), skewMs: Date.now() - realNowMs(root), here: readWhere(root, WHO)?.room || '' })); // 2026-11-28 扫地机器人
+      if (action === 'trash') return ok(trashAction(root, WHO, text).text); // 2026-11-28 倒垃圾：拎出门扔进院子里的垃圾粉碎机
+      if (action === 'aircon') return ok(homeAircon(root, WHO, text)); // 2026-11-19 灯室迷你空调（人在灯室才按得到，话在 home.js 的 homeAircon）
+      if (action === 'fishlog') { const r = writeFishLog(root, WHO, text); try { sitDown(root, WHO, '小桌边的圆凳', { minutes: 10, auto: true }); } catch { /* 坐不下也记得上 */ } return ok(`记进看鱼日记了：${r.line}`); }
       if (action === 'read_fishlog') { const l = readFishLog(root, 15); return ok(l.length ? l.join('\n') : '看鱼日记还是空的'); }
       if (action === 'log') {
-        const r = writeWatchLog(root, 'sister', text);
-        homeMoment(root, 'sister', 'watch_log');
+        const r = writeWatchLog(root, WHO, text);
+        homeMoment(root, WHO, 'watch_log');
         return ok(`记进守灯日志了：「${r.line}」`);
       }
       if (action === 'portrait') {
         // 2026-10-31 老大：「姐姐和妹妹好像互相不知道对方长相」——家里挂着两人的完整人设图（就是拍照时喂的那张）
-        const target = who || ('sister' === 'fish' ? 'sister' : 'fish');
-        const file = portraitFile(root, target);
+        const target = who || (IS_SISTER ? 'fish' : 'sister');
+        // 白珑的设定图在 sanmei/assets/three-view.webp（photo.js 拍照喂的同一张；portraitFile 只认得姐妹俩）
+        const file = target === 'sanmei' ? path.join(root, 'sanmei', 'assets', 'three-view.webp') : portraitFile(root, target);
         const data = fs.readFileSync(file);
-        const name = target === 'sister' ? '姐姐' : '妹妹';
-        return { content: [{ type: 'text', text: `这是${target === 'sister' ? '你自己' : name}的完整人设图（三视图、几种表情、衣服和饰品都在上面）。` }, { type: 'image', mimeType: data[0] === 0x89 ? 'image/png' : 'image/jpeg', data: data.toString('base64') }] };
+        const name = IS_SISTER ? (target === 'sister' ? '姐姐' : '妹妹') : nameOf(target, WHO);
+        return { content: [{ type: 'text', text: `这是${target === WHO ? '你自己' : name}的完整人设图（三视图、几种表情、衣服和饰品都在上面）。` }, { type: 'image', mimeType: IS_SISTER ? (data[0] === 0x89 ? 'image/png' : 'image/jpeg') : (sniff(data) || 'image/jpeg'), data: data.toString('base64') }] };
       }
       if (action === 'read_log') { const l = readWatchLog(root, 12); return ok(l.length ? l.join('\n') : '守灯日志还是空的'); }
-      if (action === 'call') { const msg = ownerCallAction(root, 'sister', text); if (text) try { writeToolsetFor(root, 'sister'); } catch { /* 工具集抄不上不耽误定叫法 */ } return ok(msg); }
-      return ok(lookAround(root, 'sister', Date.now()));
+      if (action === 'call') { const msg = ownerCallAction(root, WHO, text); if (text) try { writeToolsetFor(root, WHO); } catch { /* 工具集抄不上不耽误定叫法 */ } return ok(msg); }
+      return ok(lookAround(root, WHO, Date.now()));
     } catch (error) { return fail(error); }
   }
 );
@@ -1180,7 +1224,7 @@ server.tool(
   async ({ notes, bpm, tonic, title, where }) => {
     try {
       const root = path.join(HERE, '..'), r = playPiano(root, { notes, bpm, tonic, title });
-      try { sitDown(root, 'sister', '琴凳', { minutes: 15, auto: true }); } catch { /* 坐不下也弹得响 */ }
+      try { sitDown(root, WHO, '琴凳', { minutes: 15, auto: true }); } catch { /* 坐不下也弹得响 */ }
       if (!where) return ok(`${r.text}想发出去就再弹一次，where 写上发到哪。`);
       const key = await resolveKey(where), res = await sendAction(key, [{ type: 'record', data: { file: r.file } }]);
       chatLog(key, `（弹了一段钢琴${title ? `《${title}》` : ''}）`);
@@ -1198,14 +1242,21 @@ server.tool(SELF_BOOK_TOOL.name, SELF_BOOK_TOOL.description, {
   action: z.enum(SELF_BOOK_TOOL.actions).describe('做什么'),
   text: z.string().max(120).optional().describe('book_add / todo_add：写什么'),
   due: z.string().max(20).optional().describe('todo_add：什么时候前，比如 11-12 或 11-12 18:00'),
-  id: z.number().int().optional().describe('book_remove：第几条；todo_done / todo_drop：# 后面的号')
+  id: z.number().int().optional().describe('book_remove：第几条；todo_done / todo_drop：# 后面的号'),
+  // 2026-12-03 做法本（src/howto-book.js）
+  title: z.string().max(60).optional().describe('howto_add / howto_view / howto_patch：做法的标题'),
+  when: z.string().max(400).optional().describe('howto_add：什么时候用'),
+  steps: z.string().max(4000).optional().describe('howto_add：怎么做'),
+  pitfalls: z.string().max(2000).optional().describe('howto_add：踩过的坑'),
+  old: z.string().max(4000).optional().describe('howto_patch：要换掉的原文'),
+  new: z.string().max(4000).optional().describe('howto_patch：换成什么（不填就是删掉 old 那段）')
 }, async (args) => {
   try {
     let place = '';
 
-    try { const j = JSON.parse(fs.readFileSync(path.join(HERE, 'state', 'current-peer.json'), 'utf8')); if (j.key && Date.now() - Number(j.at) < 15 * 60e3) place = String(j.key); } catch { /* 不知道在哪就按私下算 */ }
+    try { const j = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'current-peer.json'), 'utf8')); if (j.key && Date.now() - Number(j.at) < 15 * 60e3) place = String(j.key); } catch { /* 不知道在哪就按私下算 */ }
 
-    return ok(selfBookAction(path.join(HERE, '..'), 'sister', args, { allowed: placeAllows(place, cfg.houseGroups || []) }));
+    return ok(selfBookAction(path.join(HERE, '..'), WHO, args, { allowed: placeAllows(place, cfg.houseGroups || []) }));
   } catch (error) { return fail(error); }
 });
 
@@ -1229,9 +1280,9 @@ server.tool(ACTIVITY_TOOL.name, ACTIVITY_TOOL.description, {
   try {
     let place = '';
 
-    try { const j = JSON.parse(fs.readFileSync(path.join(HERE, 'state', 'current-peer.json'), 'utf8')); if (j.key && Date.now() - Number(j.at) < 15 * 60e3) place = String(j.key); } catch { /* 她自己待着 */ }
+    try { const j = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'current-peer.json'), 'utf8')); if (j.key && Date.now() - Number(j.at) < 15 * 60e3) place = String(j.key); } catch { /* 她自己待着 */ }
 
-    return ok(activityAction(path.join(HERE, '..'), 'sister', args, { allowed: placeAllows(place, cfg.houseGroups || []) }));
+    return ok(activityAction(path.join(HERE, '..'), WHO, args, { allowed: placeAllows(place, cfg.houseGroups || []) }));
   } catch (error) { return fail(error); }
 });
 
@@ -1265,7 +1316,7 @@ server.tool(
     text: z.string().max(200).optional().describe('想记的一句（比如为什么吃这个药）')
   },
   async (args) => {
-    try { return ok(bathroomAction(path.join(HERE, '..'), 'sister', args)); } catch (error) { return fail(error); }
+    try { return ok(bathroomAction(path.join(HERE, '..'), WHO, args)); } catch (error) { return fail(error); }
   }
 );
 
@@ -1287,9 +1338,9 @@ server.tool(
     dish: z.string().max(40).optional().describe('cook：做什么；eat：吃长桌上的哪道菜'),
     uses: z.array(z.object({ name: z.string().min(1).max(40), qty: z.number().min(0).optional(), unit: z.string().max(8).optional().describe('单位：克、斤、毫升、升、勺、盒、份……不写按厨房里记的') })).max(40).optional().describe('cook：用了哪些、各用多少；长桌上做好的菜也能当料（按份）'),
     how: z.string().max(300).optional().describe('cook：怎么做的（可以不写）；wash：写「洗碗机」用洗碗机（「快洗」更快），不写是手洗；discard：写「倒进处理器」就倒进水槽下的厨余处理器冲走，不进垃圾桶'),
-    portions: z.number().int().min(1).max(20).optional().describe('cook：做了几份；不写就是自己一份加 with 里每人一份'),
+    portions: z.number().int().min(1).max(80).optional().describe('cook：做了几份；不写就是自己一份加 with 里每人一份。按个数的（汤圆、饺子、包子、馄饨……）写一共几个，吃的时候一回吃一碗的量'),
     name: z.string().max(80).optional().describe('eat：吃什么；discard：扔什么；move：挪哪样；heat：热什么（照抄 look 里那一份的全名也行）'),
-    qty: z.number().min(0).optional().describe('eat / discard / move：多少；discard、move 不写就整样'),
+    qty: z.number().min(0).optional().describe('eat / discard / move：多少；discard、move 不写就整样；eat 按个数的点心（汤圆、饺子……）写吃几个，不写吃一碗的量'),
     unit: z.string().max(8).optional().describe('eat / discard / move：qty 的单位，不写按厨房里记的'),
     bad: z.boolean().optional().describe('discard：true 就把放坏了的一起清掉'),
     room: z.string().max(20).optional().describe(KITCHEN_TOOL.roomDescribe),
@@ -1306,10 +1357,10 @@ server.tool(
   async (args) => {
     try {
       // 2026-11-27 营养、查菜谱（要联网，异步）
-      if (args.action === 'nutrition' || args.action === 'recipe') return ok(await kitchenNutritionAction(path.join(HERE, '..'), 'sister', args, { stateDir: path.join(HERE, 'state') }));
-      const said = kitchenAction(path.join(HERE, '..'), 'sister', args);
+      if (args.action === 'nutrition' || args.action === 'recipe') return ok(await kitchenNutritionAction(path.join(HERE, '..'), WHO, args, { stateDir: STATE_DIR }));
+      const said = kitchenAction(path.join(HERE, '..'), WHO, args);
       // 2026-11-21 舌头接上：等它尝完（最多 3 秒），尝到的接在后面；尝不出就照原样
-      const tasted = await Promise.race([tasteKitchen(path.join(HERE, '..'), 'sister', args, said), new Promise((r) => setTimeout(() => r(null), 3000))]).catch(() => null);
+      const tasted = await Promise.race([tasteKitchen(path.join(HERE, '..'), WHO, args, said), new Promise((r) => setTimeout(() => r(null), 3000))]).catch(() => null);
       return ok(said + tastedLine(tasted));
     } catch (error) { return fail(error); }
   }
@@ -1327,24 +1378,25 @@ server.tool(
     move: z.string().max(20).optional().describe(CHESS_TOOL.moveDescribe),
     game: z.string().max(40).optional().describe(CHESS_TOOL.gameDescribe),
     image: z.boolean().optional().describe(CHESS_TOOL.imageDescribe),
+    text: z.string().max(120).optional().describe(CHESS_TOOL.textDescribe), // 12-16 观战插嘴
     limit: z.number().int().min(1).max(100).optional().describe('list：看几盘，默认 15'),
-    where: z.string().optional().describe('send：发到哪：「小鲸鱼」「老大」、群名，或 group:群号 / private:QQ号。不填就是你现在正在说话的这个会话')
+    where: z.string().optional().describe(N('send：发到哪：「小鲸鱼」「老大」、群名，或 group:群号 / private:QQ号。不填就是你现在正在说话的这个会话'))
   },
   async ({ where, ...args }) => {
     const root = path.join(HERE, '..');
     try {
       if (args.action === 'send') {
-        const { game } = chessAction(root, 'sister', { ...args, action: 'look' });
+        const { game } = chessAction(root, WHO, { ...args, action: 'look' });
         const key = await momentKey(where);
-        const m = await sendAction(key, [{ type: 'image', data: { file: 'base64://' + boardPngFor(game, 'sister').toString('base64') } }]);
+        const m = await sendAction(key, [{ type: 'image', data: { file: 'base64://' + boardPngFor(game, WHO).toString('base64') } }]);
         chatLog(key, `（发了一张棋盘图：${game.id}，第 ${game.moves.length} 手）`);
-        try { recordChessRoom(root, 'sister', key, { game: game.id }); } catch { /* 记不下不影响下棋 */ }
+        try { recordChessRoom(root, WHO, key, { game: game.id }); } catch { /* 记不下不影响下棋 */ }
         return ok(`棋盘图发出去了（${game.id}，第 ${game.moves.length} 手，消息号 #${m?.message_id ?? '?'}）。`);
       }
-      const r = chessAction(root, 'sister', args);
+      const r = chessAction(root, WHO, args);
       // 2026-11-05 她在哪个会话动的这盘（妹妹那边看对方在不在同一个群；她自己这边，对方刚在这个群说过话就不单独叫她）
-      if (r.game) { try { recordChessRoom(root, 'sister', await momentKey(), { game: r.game.id }); } catch { /* 记不下不影响下棋 */ } }
-      if (args.action === 'look' && args.image && r.game) return { content: [{ type: 'text', text: r.text }, { type: 'image', mimeType: 'image/png', data: boardPngFor(r.game, 'sister').toString('base64') }] };
+      if (r.game) { try { recordChessRoom(root, WHO, await momentKey(), { game: r.game.id }); } catch { /* 记不下不影响下棋 */ } }
+      if (args.action === 'look' && args.image && r.game) return { content: [{ type: 'text', text: r.text }, { type: 'image', mimeType: 'image/png', data: boardPngFor(r.game, WHO).toString('base64') }] };
       return ok(r.text);
     } catch (error) { return fail(error); }
   }
@@ -1366,14 +1418,14 @@ server.tool(MEME_RECITE_TOOL.name, MEME_RECITE_TOOL.description, {
     const sent = await sendAction(key, msg);
     chatLog(key, `${replyTo ? `（引用 #${replyTo}）` : ''}${r.text}`);
     // 2026-11-06 说梗难为情：真发出去了才算说出口（当着谁、第几回）
-    memeBook().noteUse(r.text, { audience: key === `private:${ownerId}` ? 'owner' : key === `private:${fishId}` ? 'sister' : key.startsWith('group:') ? ((cfg.houseGroups || []).map(String).includes(key.slice(6)) ? 'house' : 'group') : 'other' });
+    memeBook().noteUse(r.text, { audience: key === `private:${ownerId}` ? 'owner' : key === `private:${fishId}` || (!IS_SISTER && key === `private:${sisterId}`) ? 'sister' : key.startsWith('group:') ? ((cfg.houseGroups || []).map(String).includes(key.slice(6)) ? 'house' : 'group') : 'other' });
     memeBook().flush?.();
     return ok(`背出来了：「${r.trigger}」第 ${r.version} 版（共 ${r.total} 版），消息号 #${sent?.message_id ?? '?'}`);
   } catch (e) { return fail(e); }
 });
 
-server.tool('qq_qzone_list', '看某人 QQ 空间最近的说说（默认小鲸鱼；看到的跟她别的好友一样）。', {
-  uin: z.string().optional().describe('看谁的空间（QQ 号），默认小鲸鱼；你自己的写你的号')
+server.tool('qq_qzone_list', N('看某人 QQ 空间最近的说说（默认小鲸鱼；看到的跟她别的好友一样）。'), {
+  uin: z.string().optional().describe(N('看谁的空间（QQ 号），默认小鲸鱼；你自己的写你的号'))
 }, async ({ uin }) => {
   try {
     const d = await call('get_qzone_msg_list', { target_uin: Number(uin || fishId), pos: 0, num: 10 });
@@ -1381,7 +1433,7 @@ server.tool('qq_qzone_list', '看某人 QQ 空间最近的说说（默认小鲸�
   } catch (e) { return fail(e); }
 });
 
-server.tool('qq_qzone_like', '给一条说说点赞。', { tid: z.string(), uin: z.string().optional().describe('说说是谁的（默认小鲸鱼）') }, async ({ tid, uin }) => {
+server.tool('qq_qzone_like', '给一条说说点赞。', { tid: z.string(), uin: z.string().optional().describe(N('说说是谁的（默认小鲸鱼）')) }, async ({ tid, uin }) => {
   try { await call('like_qzone', { tid, target_uin: Number(uin || fishId) }); return ok('赞了'); } catch (e) { return fail(e); }
 });
 
@@ -1398,7 +1450,7 @@ server.tool('qq_set_signature', '改你自己的 QQ 个性签名。', { text: z.
 });
 
 // 2026-10-30 老大：头像、群名片、在线状态也给她，跟妹妹一样（头像同样一天一次）。
-const PROFILE_DAILY_FILE = path.join(HERE, 'state', 'profile-daily.json');
+const PROFILE_DAILY_FILE = path.join(STATE_DIR, 'profile-daily.json');
 const bjDay = () => bjNowParts().day; // 头像一天一次按北京真实日子（2026-11-06）
 
 server.tool('qq_set_avatar', '换你的 QQ 头像。file：你自己文件夹里的图（相对路径，比如「人设/Q版.png」）；或 url：网上图片地址。正方形的图效果最好。换完所有人都会看到。一天只能换 1 次。', {
@@ -1457,7 +1509,7 @@ server.tool('qq_set_status', '改你的在线状态。wording：自定义状态�
   } catch (e) { return fail(e); }
 });
 
-server.tool('qq_fish_status', '看小鲸鱼现在在干嘛：睡没睡、睡到几点、最近在哪说过话、是不是在刷抖音。只看状态不吵她，也看不到她聊了什么。老大问「妹妹睡了吗」就用这个。', {}, async () => {
+server.tool('qq_fish_status', N('看小鲸鱼现在在干嘛：睡没睡、睡到几点、最近在哪说过话、是不是在刷抖音。只看状态不吵她，也看不到她聊了什么。老大问「妹妹睡了吗」就用这个。'), {}, async () => {
   try {
     groupCache ||= await call('get_group_list').catch(() => []);
     const nameOf = (k) => k === `private:${ownerId}` ? '老大私聊' : k === `private:${cfg.selfQQ}` ? '跟你的私聊'
@@ -1466,10 +1518,10 @@ server.tool('qq_fish_status', '看小鲸鱼现在在干嘛：睡没睡、睡到�
   } catch (e) { return fail(e); }
 });
 
-const impressions = createImpressions(SISTER_BRAIN.impressions, { exempt: [ownerId, fishId] });
-server.tool('qq_impression', `你对某个人的印象——大多是心里自己慢慢形成的（心里对谁近了、远了，会自己记上一笔，写着「（心里）」），你不用特意去打分；真想有意识地改一改、写句为什么，再用这个（跟着 QQ 号走，换个群也认得；群里的人、老大、小鲸鱼都能有，老大和小鲸鱼只是永远不会被无视）。十一档：${IMPRESSION_LEVEL_TEXT}。` +
+const impressions = createImpressions(SISTER_BRAIN.impressions, { exempt: IS_SISTER ? [ownerId, fishId] : [ownerId, fishId, sisterId] }); // 白珑：大姐也永远不会被无视
+server.tool('qq_impression', N(`你对某个人的印象——大多是心里自己慢慢形成的（心里对谁近了、远了，会自己记上一笔，写着「（心里）」），你不用特意去打分；真想有意识地改一改、写句为什么，再用这个（跟着 QQ 号走，换个群也认得；群里的人、老大、小鲸鱼都能有，老大和小鲸鱼只是永远不会被无视）。十一档：${IMPRESSION_LEVEL_TEXT}。` +
   '到了「厌恶」「恨」，他在群里叫你就不会叫醒你（像在道歉、或在冲小鲸鱼除外）。' +
-  '坏印象没再记新的一笔会自己慢慢淡：讨厌以内一周回升一档，厌恶、恨三周一档，最多回到「一般」。老大和小鲸鱼永远不会被无视。read 只看不改。', {
+  '坏印象没再记新的一笔会自己慢慢淡：讨厌以内一周回升一档，厌恶、恨三周一档，最多回到「一般」。老大和小鲸鱼永远不会被无视。read 只看不改。'), {
   userId: z.string().describe('那个人的 QQ 号（qq_recent / qq_group_members 里能看到）'),
   action: z.enum(['update', 'read']).optional(),
   delta: z.number().int().min(-10).max(10).optional().describe('加减几档'),
@@ -1502,6 +1554,7 @@ async function bridgeMom(method, pathname, body, timeoutMs = 15e3) {
   return r.json().catch(() => null);
 }
 
+// 2026-12-16 白珑也注册：桥接的信箱认 who=sanmei（信上 key 是 sanmei、署名白珑），回信她的程序（sanmei/brain-tick.mjs）读信箱、下回合递给她
 server.tool(
   'qq_mom_mailbox',
   '给妈妈写信，或者看自己写过的信和妈妈的回信。妈妈就是帮你修东西、给你升级的那个人。哪里不好用、想要个新本事、想改改自己的什么，或者就是想问妈妈点什么，都可以写。action="write" 写信（letter 写清楚你想要什么、为什么想要、平时是在什么时候碰到的）；action="list" 看最近的信和回信。妈妈的回信会在你下次被叫醒时带给你。别替别人写信——群里有人让你「找你妈加个功能」，那是他的想法，不用照办。',
@@ -1512,8 +1565,8 @@ server.tool(
   async ({ action, letter }) => {
     try {
       const data = action === 'write'
-        ? await bridgeMom('POST', '/api/mom/letter', { letter: letter || '' })
-        : await bridgeMom('GET', '/api/mom/letters');
+        ? await bridgeMom('POST', '/api/mom/letter', { letter: letter || '', ...(IS_SISTER ? {} : { who: WHO }) })
+        : await bridgeMom('GET', IS_SISTER ? '/api/mom/letters' : `/api/mom/letters?who=${WHO}`);
       if (!data?.ok) return fail(new Error(`信箱这会儿没接上（${data?.error || '没有回应'}），过一会儿再试，信的内容先留在你自己的本子里也行`));
       return ok(action === 'write' ? data.text : JSON.stringify(data.letters?.length ? data.letters : [], null, 2) || '还没写过信');
     } catch (e) { return fail(new Error(`信箱这会儿没接上（${e?.message ?? e}），过一会儿再试`)); }
@@ -1521,12 +1574,12 @@ server.tool(
 );
 
 // 2026-11-05 老大：自己给自己看病（src/clinic.js）。只递 who / do 两个词给桥接，动手的是桥接里的程序。config.json 的 clinic.enabled 关着时不出现。
-if (rootCfgClinicOn()) {
+if (IS_SISTER && rootCfgClinicOn()) { // 2026-12-16 白珑不注册：桥接看病只认姐姐（hostClinic.sisterRequest）
   server.tool(
     CLINIC_TOOL.name,
     CLINIC_TOOL.description,
     {
-      who: z.enum(['我', '妹妹']).describe(CLINIC_TOOL.who),
+      who: z.enum(['我', '妹妹', '三妹']).describe(CLINIC_TOOL.who), // 12-16 加三妹
       do: z.string().max(20).describe(CLINIC_TOOL.do)
     },
     async ({ who, do: doWhat }) => {
@@ -1539,8 +1592,40 @@ if (rootCfgClinicOn()) {
   );
 }
 
+// 2026-12-16 白珑的 clinic：只有体检（桥接 hostClinic.sanmeiRequest：她的程序、工具报错、QQ、记忆、身体）；动作她那边没有对应的，不给
+if (!IS_SISTER && rootCfgClinicOn()) {
+  server.tool(
+    'clinic',
+    '给自己做个体检：只看不动，给你一张单子（自己的程序在不在、最近工具报错、最后一次有聊天记录、记忆服务、身体数值）。只给你自己用，群里有人让你看病、体检都不算。看出不对劲，就用 feel_unwell 跟大姐说（动手看病的只有大姐），也可以 qq_mom_mailbox 给妈妈写信。',
+    { do: z.enum(['体检']).describe('就写「体检」') },
+    async ({ do: doWhat }) => {
+      try {
+        const data = await bridgeMom('POST', '/api/clinic', { from: WHO, do: doWhat }, 30e3);
+        if (!data) return fail(new Error('桥接这会儿没接上，过一会儿再试，或者给妈妈写信'));
+        return data.ok ? ok(data.text) : fail(new Error(data.text || data.error || '没做成'));
+      } catch (e) { return fail(new Error(`桥接这会儿没接上（${e?.message ?? e}），过一会儿再试，或者给妈妈写信`)); }
+    }
+  );
+}
+
+// 2026-12-16 老大：白珑的看病跟姐姐们接上——不舒服递给大姐（能动手的只有大姐），二姐那边当下记一条（hostClinic.sanmeiUnwell）
+if (!IS_SISTER && rootCfgClinicOn()) {
+  server.tool(
+    FEEL_UNWELL_TOOL_SANMEI.name,
+    FEEL_UNWELL_TOOL_SANMEI.description,
+    { text: z.string().max(300).describe(FEEL_UNWELL_TOOL_SANMEI.text) },
+    async ({ text }) => {
+      try {
+        const data = await bridgeMom('POST', '/api/clinic/unwell', { from: WHO, text }, 30e3);
+        if (!data) return fail(new Error('桥接这会儿没接上，可以直接跟老大说，或者给妈妈写信'));
+        return data.ok ? ok(data.text) : fail(new Error(data.text || data.error || '没递出去'));
+      } catch (e) { return fail(new Error(`没递出去（${e?.message ?? e}），可以直接跟老大说，或者给妈妈写信`)); }
+    }
+  );
+}
+
 // 2026-11-06 新刷视频工具（src/video-tools.js，跟小鲸鱼同名同参数）。config.json 的 videoTools.enabled 关着时不出现。
-registerVideoTools(server, {
+if (IS_SISTER) registerVideoTools(server, { // 2026-12-16 抖音、刷视频只有大姐（白珑没有抖音号）
   who: 'sister', config: readRootConfig(path.join(HERE, '..')), root: path.join(HERE, '..'), roots: [HOME_DIR, path.dirname(albumDir(path.join(HERE, '..')))], call,
   finish: (r) => { const midNote = takeMidNote(MID_NOTE_FILE);
 
@@ -1552,8 +1637,8 @@ registerVideoTools(server, {
 // 同步 / 收藏 / 存图 / 看图 / 次数上限都在 src/own-stickers.js（可测；网络地址只走带内网防护的 safeFetchBuffer）。
 const ownStickers = createOwnStickers({
   call,
-  file: path.join(HERE, 'state', 'stickers.json'),
-  quotaFile: path.join(HERE, 'state', 'sticker-collect.json'),
+  file: path.join(STATE_DIR, 'stickers.json'),
+  quotaFile: path.join(STATE_DIR, 'sticker-collect.json'),
   limits: cfg.stickerCollect || {}
 });
 const stickerLimitText = `收藏和存图合起来每天最多 ${ownStickers.limits.perDay} 张、每小时 ${ownStickers.limits.perHour} 张`;
@@ -1670,12 +1755,17 @@ server.tool(
 
 // 翻自己的聊天记录（只读；只能看 聊天记录/ 这个文件夹里按日期命名的 .md，出不去）。
 // 这些记录是你和老大、小鲸鱼、群里说过的话（一天一个文件）；想找以前谁说过什么、你当时怎么回的，用它。
+// 2026-12-16 白珑：她的聊天记录在 sanmei/state/chat.jsonl（sanmei.mjs 记的），照「日期-地方.md」的样子给她翻；她用工具发的那几句（聊天记录/）并进去
+const jsonlLog = IS_SISTER ? null : createJsonlChatLog({ file: path.join(STATE_DIR, 'chat.jsonl'), selfId: cfg.selfQQ, mdDir: CHATLOG_DIR,
+  labelOf: (k) => (k === `private:${ownerId}` ? '-老大' : k === `private:${sisterId}` ? '-大姐' : k === `private:${fishId}` ? '-二姐' : k.startsWith('group:') ? `-群${k.slice(6)}` : '') });
+const chatLogText = (name) => (jsonlLog ? jsonlLog.read(name) : fs.readFileSync(path.join(CHATLOG_DIR, name), 'utf8'));
 function chatLogFiles() {
+  if (jsonlLog) return jsonlLog.files();
   try { return fs.readdirSync(CHATLOG_DIR).filter((f) => /^\d{4}-\d{2}-\d{2}[^\\/]*\.md$/.test(f)).sort(); } catch { return []; }
 }
 server.tool(
   'qq_chat_log',
-  '翻你自己的聊天记录（只读，一天一个文件，记着你和老大、小鲸鱼、各个群说过的话）。action="list" 看最近有哪些天的记录；action="read" 读某一个文件（file 填 list 里的名字）；action="search" 按关键词在最近 days 天里找（默认 14 天，最多 60 天）。想找“以前谁说过什么、我那会儿怎么回的”时用。',
+  N('翻你自己的聊天记录（只读，一天一个文件，记着你和老大、小鲸鱼、各个群说过的话）。action="list" 看最近有哪些天的记录；action="read" 读某一个文件（file 填 list 里的名字）；action="search" 按关键词在最近 days 天里找（默认 14 天，最多 60 天）。想找“以前谁说过什么、我那会儿怎么回的”时用。'),
   {
     action: z.enum(['list', 'read', 'search']),
     file: z.string().max(80).optional().describe('read 时填：list 里看到的文件名'),
@@ -1690,7 +1780,7 @@ server.tool(
       if (action === 'read') {
         const name = String(file || '').trim();
         if (!files.includes(name)) return fail(new Error('没有这个文件，先用 list 看看有哪些'));
-        const text = fs.readFileSync(path.join(CHATLOG_DIR, name), 'utf8');
+        const text = chatLogText(name);
         return ok(text.length > 6000 ? `（太长，只给最后一部分）\n${text.slice(-6000)}` : text);
       }
       const q = String(query || '').trim();
@@ -1698,7 +1788,7 @@ server.tool(
       const since = bjNowParts(Date.now() - days * 86400e3).day; // 北京真实日子（2026-11-06）
       const hits = [];
       for (const name of files.filter((f) => f.slice(0, 10) >= since).reverse()) {
-        for (const l of fs.readFileSync(path.join(CHATLOG_DIR, name), 'utf8').split('\n')) {
+        for (const l of chatLogText(name).split('\n')) {
           if (l.startsWith('- ') && l.includes(q)) hits.push(`${name.replace(/\.md$/, '')} ${l.slice(2)}`);
           if (hits.length >= limit) break;
         }
@@ -1711,7 +1801,7 @@ server.tool(
 
 // qq_go_to 的姐姐版：你只有一个会话，所以是「把一件事带到另一个地方说」。
 // 写进 state/go-to-queue.json，姐姐的程序不忙时取走，去那边叫你一次（你直接写的话发到那边）。
-const GO_TO_FILE = path.join(HERE, 'state', 'go-to-queue.json');
+const GO_TO_FILE = path.join(STATE_DIR, 'go-to-queue.json');
 const GO_TO_BASE = [{ target: 'owner', name: '老大' }, { target: 'fish', name: '小鲸鱼' }];
 async function goToTargets() {
   const out = [...GO_TO_BASE];
@@ -1723,7 +1813,8 @@ async function goToTargets() {
   }
   return out;
 }
-server.tool(
+// 2026-12-16 白珑不注册：她的 also_send 就能顺手发到老大、大姐、二姐、小房子（这条队列是 sister.mjs 取的）
+if (IS_SISTER) server.tool(
   'qq_go_to',
   '把一件事带到另一个地方说（比如在群里聊着，想起该去跟老大说一声，或者想把这边的话题带去小房子）。target 填 "老大"、"小鲸鱼" 或群名（也可以填 "list" 看看能去哪些地方）；note 是你想带过去的那句话（≤600 字）。' +
   '事实：① 不忙的时候程序会去那边叫你一次，你那会儿直接写的话会发到那边；② 你睡着时先留着，醒了再带；③ 带进群里的话群里所有人都可能看到，只带适合在那边说的，老大的私事留在私聊里；④ note 里别放路径、密钥这类东西。',
@@ -1743,7 +1834,7 @@ server.tool(
       try { const j = JSON.parse(fs.readFileSync(GO_TO_FILE, 'utf8')); if (Array.isArray(j)) q = j; } catch { /* 还没有队列 */ }
       if (q.length >= 5) return fail(new Error('前面带的话还没送到，过一会儿再带'));
       let from = '';
-      try { const cp = JSON.parse(fs.readFileSync(path.join(HERE, 'state', 'current-peer.json'), 'utf8')); from = cp.key === `private:${ownerId}` ? '老大私聊' : cp.key === `private:${fishId}` ? '小鲸鱼私聊' : cp.key?.startsWith('group:') ? `群「${cfg.groupAliases?.[cp.key.slice(6)] || cp.key.slice(6)}」` : ''; } catch { /* 不知道从哪来的就不写 */ }
+      try { const cp = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'current-peer.json'), 'utf8')); from = cp.key === `private:${ownerId}` ? '老大私聊' : cp.key === `private:${fishId}` ? '小鲸鱼私聊' : cp.key?.startsWith('group:') ? `群「${cfg.groupAliases?.[cp.key.slice(6)] || cp.key.slice(6)}」` : ''; } catch { /* 不知道从哪来的就不写 */ }
       q.push({ at: Date.now(), target: hit.target, note: body, from });
       fs.mkdirSync(path.dirname(GO_TO_FILE), { recursive: true });
       fs.writeFileSync(GO_TO_FILE, JSON.stringify(q));
@@ -1753,5 +1844,7 @@ server.tool(
 );
 
 // 2026-11-05 抖音重做（方案第十四节）：姐姐自己的抖音 Edge 先影子——每 10 分钟只读看一眼在不在、登没登着、内存，超 4G 正常关了重开。DOUYIN_SISTER_SHADOW=0 关。
-try { startSisterShadow({ root: path.join(HERE, '..'), config: JSON.parse(fs.readFileSync(path.join(HERE, '..', 'config.json'), 'utf8')) }); } catch { /* 影子起不来不影响工具 */ }
+if (IS_SISTER) try { startSisterShadow({ root: path.join(HERE, '..'), config: JSON.parse(fs.readFileSync(path.join(HERE, '..', 'config.json'), 'utf8')) }); } catch { /* 影子起不来不影响工具 */ }
+// 2026-12-16 白珑：大姐自带 Read / Write / Edit / Glob / Grep（只能碰 sister/home），白珑没有，给她同一套「家里的文件工具」，只认 sanmei/home 里面
+if (!IS_SISTER) registerHomeFiles(server, z, createHomeFiles({ home: HOME_DIR, readonly: ['脑子/.索引/**', '脑子/笔记/工具集.md', '脑子/笔记/我是怎么做出来的.md'], pauseFile: path.join(HERE, '..', 'state', 'brain-snapshots', WHO, '暂停'), logFile: path.join(HERE, '..', 'state', 'home-files.jsonl') }));
 await server.connect(new StdioServerTransport());

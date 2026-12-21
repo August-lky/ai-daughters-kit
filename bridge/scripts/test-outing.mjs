@@ -86,6 +86,7 @@ ok('每个能走走的地方都有自己的路线');
   const ev = physioFromMoment(moments('fish').at(-1));
   assert.equal(ev[0].type, 'exercise'); assert.equal(ev[0].kind, 'bike'); assert.equal(ev[0].level, 0.5);
   assert.match(act(root, 'sister', { action: 'bike', minutes: 20 }, O()), /橘色那辆自行车.*她也在路上骑着/);
+  assert.match(act(root, 'sanmei', { action: 'bike', minutes: 20 }, O()), /白色那辆自行车/, '12-16 三妹骑自己那辆白的，不借姐妹的');
   assert.throws(() => act(root, 'fish', { action: 'bike' }, O({ weather: { ...nice, rain: true } })), /下着雨/);
   ok('自行车：一人一辆、记里程、下雨骑不了、接进身体');
 

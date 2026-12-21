@@ -26,6 +26,7 @@
   POST /remember-moment   → {"brain":...} 刚留下一个瞬间：马上重建索引（没变的块沿用旧向量，很快），让它立刻能被想起来
   POST /rebuild           → {"brain":...} 强制重建；不传就全部
   GET  /stats?brain=...   → 各类的块数
+  GET  /mem               → 本进程私有内存 / 物理内存（MB）、线程数、几个大缓存各多大（2026-12-11 查内存只涨不降时加的，只读）
   GET  /graph?brain=whale|sister[&limit=1500|0][&edgeK=8][&compact=1][&recent=30][&recentOnly=1]   （limit=0 = 全部，坐标已算好；2026-10-29 改 2D）
                           → 3D 大脑页面用的图：{nodes, links, regions, types, emotions, generatedAt, recent}（brain/graph.py，不调模型、只读）；
                             默认最多约 1500 个点，按重要度和新鲜度挑；recent 是「多少分钟内被想起的算刚想起」；recentOnly=1 只回刚想起的 id（页面 30 秒一刷用）
@@ -68,6 +69,10 @@ import sys
 import threading
 import time
 import traceback
+
+# 2026-12-11 记忆服务内存：要在 numpy 第一次被导入之前定。新电脑 28 核，OpenBLAS 一导入就按核数给每个线程备一块缓冲，
+# 光 import numpy 就占 750MB 私有内存；8 个线程只占 240MB，图那一大乘（7 万多 × 7 万多）实测也只慢一两秒（这活卡在内存带宽上）。
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "8")
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ocr_shared import SharedOcr
@@ -143,11 +148,53 @@ def log(msg):
             pass
 
 
+def proc_mem():
+    """2026-12-11：本进程的私有内存 / 物理内存（MB）和线程数，给 GET /mem 看涨没涨。只认 Windows，别处返回 {}。"""
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", wt.DWORD), ("PageFaultCount", wt.DWORD)] + [(n, ctypes.c_size_t) for n in (
+                "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage", "PrivateUsage")]
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetCurrentProcess.restype = wt.HANDLE
+        psapi = ctypes.WinDLL("psapi")
+        psapi.GetProcessMemoryInfo.argtypes = [wt.HANDLE, ctypes.c_void_p, wt.DWORD]
+        c = PMC()
+        c.cb = ctypes.sizeof(c)
+        if not psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb):
+            return {}
+        return {"privateMB": round(c.PrivateUsage / 2**20), "workingSetMB": round(c.WorkingSetSize / 2**20),
+                "peakWorkingSetMB": round(c.PeakWorkingSetSize / 2**20)}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def mem_report():
+    """GET /mem：内存和几个大缓存的样子（只读、很便宜，不扫对象）。"""
+    out = {"ok": True, "uptimeS": int(time.monotonic() - _started_at), "threads": threading.active_count(), **proc_mem()}
+    try:
+        who = {str(b.db): bid for bid, b in memindex.config().brains.items()}
+        out["vecCache"] = {who.get(k, k): len(v[2]) for k, v in memindex._vec_cache.items()}
+        out["corpusCache"] = {who.get(k, k): v[2].n for k, v in recall._corpus_cache.items()}
+        out["graphCache"] = [f"{k[0]}:{k[1]}:{k[2]}" for k in list(brain_graph._cache)]
+        out["strengthCache"] = len(recall._strength_cache)
+        out["ownCache"] = len(recall._own_cache)
+        out["ocrCache"] = len(shared_ocr.cache)
+    except Exception as exc:  # noqa: BLE001
+        out["cacheError"] = f"{type(exc).__name__}: {exc}"[:160]
+    return out
+
+
 def ensure_model():
     if _model_state["model"] is None:
         from fastembed import TextEmbedding
         log("加载 embedding 模型…")
-        _model_state["model"] = TextEmbedding(memindex.MODEL)
+        # 2026-12-11：关掉 onnxruntime 的内存池（arena）。开着时它按见过的最大输入攒内存、不还，实测几十次不同长度的输入就多占 550MB；
+        # 关掉只多 30MB，一句话的向量慢几十毫秒。认字（RapidOCR）那边本来就是关着的。
+        _model_state["model"] = TextEmbedding(memindex.MODEL, enable_cpu_mem_arena=False)
         log("模型就绪")
     return _model_state["model"]
 
@@ -362,6 +409,8 @@ class Handler(BaseHTTPRequestHandler):
                 "error": d["error"],
                 "brains": brains,
             })
+        elif path == "/mem":
+            self._send(mem_report())
         elif path == "/stats":
             b = self._brain((qs.get("brain") or [None])[0])
             if b is not None:

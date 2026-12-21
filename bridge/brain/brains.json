@@ -25,6 +25,16 @@
       "extraSources": [{ "path": "sister/聊天记录", "kind": "聊天记录" }],
       "fishMemory": false,
       "heartRecall": "all"
+    },
+    "sanmei": {
+      "name": "白珑",
+      "aliases": ["白珑", "三妹", "sanmei", "防御龙"],
+      "home": "sanmei/home",
+      "brain": "sanmei/home/脑子",
+      "gallery": "",
+      "extraSources": [{ "path": "sanmei/state/chatlog-md", "kind": "聊天记录" }],
+      "fishMemory": false,
+      "heartRecall": "own"
     }
   }
 }

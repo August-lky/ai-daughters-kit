@@ -31,6 +31,13 @@ function nudgeHour(habit, actual, w) {
   return mod(habit + hourDiff(actual, habit) * w, 24);
 }
 
+/** 2026-12-16 学来的钟点不许离本来的超过 C.habitMaxDriftH（环形）。 */
+function clampHour(habit, base, maxH) {
+  const d = hourDiff(habit, base);
+
+  return Math.abs(d) <= maxH ? habit : mod(base + Math.sign(d) * maxH, 24);
+}
+
 /** 皮质醇的昼夜曲线：醒前两三个小时开始升，醒后大半小时最高，之后一路降到夜里最低。tau：离习惯醒来几小时。 */
 export function cortisolCircadian(tau) {
   if (tau >= 20) return 0.15 + 0.5 * (tau - 20) / 4;
@@ -140,7 +147,11 @@ function pre(s, ctx, dt) {
       // 2026-11-18 改：「该睡多久」按这一轮（睡前醒着 + 这一觉）占一天的比例折算（醒 16 睡 8 正好不欠不还；醒 19 睡 5 欠 3）。原来每段三小时以上的觉都按 8 小时结算，
       // 半夜被叫醒、一晚睡成两三段时，每段都欠一大截，一晚睡够 7～9 小时也越欠越多（两人 11-18 欠到 13～18 小时）。
       // 醒着熬过头时先临时记的那部分（overtimeH）在这里换成按这一觉算的账，不重复算。不到 10 分钟的不算一觉，醒着的时长接着算。
-      if (slept >= 10) {
+      // 2026-12-21 白珑：「五点零五欠五个钟头四十二分，后来又睡了十四分钟和四十五分钟，现在反倒欠八个半钟头」——
+      //   原来不管多短的一觉都把「早上醒来到这会儿」醒着的那截一起结算（醒 10 小时记 3.4 小时），小睡醒来欠的反倒猛涨。
+      //   现在三小时以下的小睡只还它睡的那截，不结算这一轮：醒着的那截（连同小睡的时长）留到下一个够长的觉一起算，总账一样。
+      if (slept >= 10 && slept < C.cycleMinSleepMin) sl.debtH = Math.max(-2, sl.debtH - slept / 60);
+      else if (slept >= 10) {
         const needH = C.needSleepH * ((sl.upBeforeH ?? 24 - C.needSleepH) + slept / 60) / 24;
         sl.debtH = Math.max(-2, sl.debtH + needH - (sl.overtimeH || 0) - slept / 60);
         sl.overtimeH = 0;
@@ -282,6 +293,9 @@ export function step(state, input = {}) {
   const dt = total > 0 ? total / n : 0;
   const events = Array.isArray(input.events) ? input.events : [];
   const P = PEOPLE[s.who];
+  // 2026-12-16 作息越学越早的死循环：每步都把学来的作息拉回本来作息前后 habitMaxDriftH 以内（已经学偏的也当场拉回）
+  s.sleep.habitWake = r3(clampHour(s.sleep.habitWake, P.habitWake, C.habitMaxDriftH));
+  s.sleep.habitSleep = r3(clampHour(s.sleep.habitSleep, P.habitSleep, C.habitMaxDriftH));
 
   for (let i = 0; i < n; i += 1) {
     const at = realMs - (n - 1 - i) * dt * MIN;

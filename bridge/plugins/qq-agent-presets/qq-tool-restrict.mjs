@@ -166,6 +166,9 @@ const SAFE_PREFIXES = [
   'mcp__snowluma__',
   'mcp__snowluma-host__',
   'mcp__web-search-safe__',
+  // 小鲸鱼·放开说（dsh-whale-loose，2026-12-15）：只读写她自己说话档位的本地 JSON，
+  // 不联网、不碰 QQ；给她的 whale_loose_status / whale_loose_set 两个工具。
+  'mcp__whale-loose__',
   // 安卓模拟器（mcp__android__）2026-10-30 拿掉：老大说模拟器已经没有了，不再放行。
   // B 站只读能力（搜索 / 看视频 / 看字幕弹幕热评 / 抽帧看画面）。
   // 只封装了只读命令，发评论、私信、发动态那些写操作没有暴露。

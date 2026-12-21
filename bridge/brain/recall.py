@@ -319,26 +319,97 @@ def _write_json_atomic(p, obj):
 
 # ───────────────────────────── 语料（一个 brain 的整份索引 + 词表）─────────────────────────────
 
+class _LazyGrams:
+    """每块的词集合，用到哪块现算哪块（2026-12-11 记忆服务内存）。原来 8 万块的词集合全算好放着：440 多万个两字小字符串、约 500MB，
+    而真正用到的只是打分挑出来的几十块（corpus.gsets[i]）。按下标取，结果和原来的列表一模一样；记住最近算过的几千块。"""
+    __slots__ = ("rows", "_memo")
+    MEMO_MAX = 4096
+
+    def __init__(self, rows):
+        self.rows = rows
+        self._memo = {}
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, i):
+        g = self._memo.get(i)
+        if g is None:
+            g = grams(self.rows[i]["text"])
+            if len(self._memo) >= self.MEMO_MAX:
+                self._memo.clear()
+            self._memo[i] = g
+        return g
+
+
+# 2026-12-11：索引补丁（index._patch_vec_cache）一次只动几块，语料跟着就地补；动的块超过这么多就整份重算。
+CORPUS_PATCH_MAX = 2000
+
+
 class Corpus:
     """读好的索引 + 每块的词集合、词的倒排表和文档频率（IDF 用）。按 vectors.db 的修改时间缓存。"""
 
-    def __init__(self, rows, mat):
+    def __init__(self, rows, mat, _postings=None, _ths=None):
         self.rows = rows
         self.mat = mat
         self.n = len(rows)
-        self.gsets = [grams(r["text"]) for r in rows]
-        self.postings = defaultdict(list)
-        for i, gs in enumerate(self.gsets):
-            for g in gs:
-                self.postings[g].append(i)
+        self.gsets = _LazyGrams(rows)
+        if _postings is None:
+            _postings = defaultdict(list)
+            for i, r in enumerate(rows):
+                for g in grams(r["text"]):
+                    _postings[g].append(i)
+        self.postings = _postings
         self.scale = math.log(self.n + 1) / math.log(IDF_REF_CHUNKS + 1)   # 语料小的时候 IDF 数值都小，阈值跟着缩
-        self.ths = [text_hash(r["text"]) for r in rows]
+        self.ths = _ths if _ths is not None else [text_hash(r["text"]) for r in rows]
         self.th_set = set(self.ths)
         self.id_of = {r["id"]: i for i, r in enumerate(rows)}
         self.by_ep ={r["meta"]["epId"]: i for i, r in enumerate(rows) if r.get("meta") and r["meta"].get("epId")}
 
     def idf(self, g):
         return math.log((self.n + 1) / (len(self.postings.get(g, ())) + 0.5))
+
+    @classmethod
+    def patched(cls, old, rows, mat):
+        """2026-12-11 记忆服务内存：索引每 30 秒左右变一两块（群里来一句，今天的聊天记录就变），原来每次都整份重建语料（8 万块，
+        几秒、六百来 MB），旧的那份放掉后内存还不回系统，进程一小时涨一两 G。这里在旧语料上只补变了的块：
+        index._patch_vec_cache 没变的块沿用同一个 dict，所以 rows[i] is old.rows[i] 就是没变。
+        倒排表写时复制（旧语料一点不动，正在用它的读者不受影响）；结果和整份重建的一样（每个词的下标表升序、没有空表）。
+        块变少了（位置都挪了）或者变的太多，返回 None，照旧整份重建。"""
+        import bisect
+        n_old, n = old.n, len(rows)
+        if n < n_old:
+            return None
+        old_rows = old.rows
+        changed = [i for i in range(n_old) if rows[i] is not old_rows[i]]
+        if len(changed) + (n - n_old) > CORPUS_PATCH_MAX:
+            return None
+        post = defaultdict(list, old.postings)
+        copied = set()
+
+        def own(g):
+            if g not in copied:
+                post[g] = list(post.get(g, ()))
+                copied.add(g)
+            return post[g]
+
+        ths = list(old.ths)
+        for i in changed:
+            before, after = grams(old_rows[i]["text"]), grams(rows[i]["text"])
+            for g in before - after:
+                lst = own(g)
+                lst.remove(i)
+                if not lst:
+                    del post[g]
+                    copied.discard(g)
+            for g in after - before:
+                bisect.insort(own(g), i)
+            ths[i] = text_hash(rows[i]["text"])
+        for i in range(n_old, n):
+            for g in grams(rows[i]["text"]):
+                own(g).append(i)
+            ths.append(text_hash(rows[i]["text"]))
+        return cls(rows, mat, _postings=post, _ths=ths)
 
 
 _corpus_cache = {}
@@ -351,9 +422,33 @@ def load_corpus(db):
     if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
         return hit[2]
     rows, mat = memindex.load_vectors(Path(db))
-    c = Corpus(rows, mat)
+    c = None
+    if hit is not None:
+        if hit[2].rows is rows:
+            c = hit[2]
+        else:
+            try:
+                c = Corpus.patched(hit[2], rows, mat)
+            except Exception:  # noqa: BLE001 - 补不上就整份重建
+                c = None
+    if c is None:
+        c = Corpus(rows, mat)
     _corpus_cache[key] = (st.st_mtime_ns, st.st_size, c)
+    if hit is not None and hit[2] is not c:
+        _forget_corpus(hit[2])
     return c
+
+
+def _forget_corpus(old):
+    """2026-12-11：语料换新了，强度视图 / 妹妹范围这两个缓存里还拿着旧语料的条目扔掉（下次用时本来也要按新语料重算）。
+    原来它们一直拿着旧的那份，直到下一次用到才换：心翻旧事难得用一次，旧语料连同它那份 168MB 的向量矩阵就一直占着。"""
+    for cache, pos in ((_strength_cache, 1), (_own_cache, 0)):
+        for k, v in list(cache.items()):
+            try:
+                if v[pos] is old:
+                    cache.pop(k, None)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def embed_texts(model, texts):

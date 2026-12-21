@@ -6,8 +6,9 @@
 // 桥接和姐姐两个进程都接，同一句两边都收到时靠占位文件只算一次。
 import fs from 'node:fs';
 import path from 'node:path';
-import { HOME_DIR_NAME, ownerHere, ownerOut } from './home.js';
+import { HOME_DIR_NAME, ownerHere, ownerHereRecent, ownerOut } from './home.js';
 import { ownerAct } from './owner-home.js';
+import { ownerHallThings } from './kitchen.js';
 
 const TAIL = '(?:了|啦|咯|喽|啰|哦|喔|呀)';
 // 整个小句就是这句话，前后不许有别的字：「快到家了」「还没到家」「你到家了吗」「洗漱完就出门了」「到家了再说」都对不上
@@ -33,7 +34,7 @@ const SAID_WORD = Object.freeze({ arrive: '到家了', leave: '出门了', work:
 // 这句话里只要沾上这些，整条都不算：假设的、说别的时候的、别人说的、反问的（「到家了，对吧」）
 // 2026-11-11 老大：「伞我也可以拿走，具体看我们的聊天内容」——他说拿了 / 还了家里的伞，同步进门厅伞桶（raingear.js）。
 // 跟上面一样只认整句：要带「了」这类完成的字（「带把伞」可能是叫她们带），哪把伞按颜色认，没说按黑色大伞、蓝、红、透明的顺序。
-const UMB = '(?:一把|把|家里的|一把家里的)?(?:蓝|红|黑|透明|折叠|大|长柄|色|的)*伞';
+const UMB = '(?:一把|把|家里的|一把家里的)?(?:蓝|红|黑|白|透明|折叠|大|长柄|色|的)*伞'; // 2026-12-16 伞桶里添了三妹的白伞
 const UMB_TAKE = [
   new RegExp(`^(?:我|我刚|刚|刚刚|我已经|已经)?(?:拿|带)(?:了|走了)${UMB}(?:走|出门|去上班|上班)?${TAIL}*$`),
   new RegExp(`^(?:我|我刚|刚|刚刚|我已经|已经)?(?:拿|带)${UMB}(?:走|出门|去上班|上班)?${TAIL}+$`),
@@ -43,6 +44,39 @@ const UMB_BACK = [
   new RegExp(`^(?:我|我刚|刚|刚刚|我已经|已经)?(?:把)?${UMB}(?:还|放|拿|带|插)(?:回来|回去|回伞桶|回桶里|回家|进伞桶)${TAIL}+$`),
   new RegExp(`^(?:我|我刚|刚|刚刚)?(?:把)?${UMB}还(?:你们|给你们)?${TAIL}+$`),
 ];
+
+// 2026-12-04 老大：姐姐灌的保温杯、妹妹煮的蛋搁门厅鞋柜上，他在群里说「都拿上了」、私聊说「保温杯拿走啦」，家里没记，
+// 下午姐姐以为他落下了。门厅里给他备的东西（kitchen.js ownerTakeAway）他说拿走了就同步。整句规矩跟上面一样；
+// 另外门厅里得真有给他备的、对得上的东西才算（没有就当没说），所以「拿了」这种短话也认。
+const TAKE_ALL = [
+  new RegExp(`^(?:我|我已经|已经|刚|刚刚|我刚|都|我都|全|全都|全部|我全|东西|东西都|东西我都|我东西都)?(?:拿|带)(?:上|走|着)?${TAIL}+$`),
+];
+const TAKE_THING = [
+  new RegExp(`^(?:我把|把)?(.{1,12}?)(?:我)?(?:都|也|全)?(?:拿|带)(?:上|走|着)${TAIL}+$`),
+  new RegExp(`^(?:我|我已经|已经|刚|刚刚|我刚)?(?:拿|带)(?:上|走)?了(.{1,12})$`),
+];
+
+/** 他说的是不是把门厅里的东西拿走了：{ what }（what 空 = 都拿了）或 null。说伞的归 ownerUmbrellaSaid。 */
+export function ownerTakeSaid(text, { hasReply = false } = {}) {
+  if (hasReply) return null;
+
+  const s = String(text ?? '').replaceAll(/\[[^\]]{0,40}\]/g, ' ').replaceAll(/@\S+/g, ' ').trim();
+
+  if (!s || s.length > 30 || QUOTED.test(s) || NOT_NOW.test(s)) return null;
+
+  for (const m of s.matchAll(/([^，。！？；,.!?;~～…\s]+)([，。！？；,.!?;~～…\s]*)/g)) {
+    if (/[？?]/.test(m[2]) || /伞/.test(m[1])) continue;
+    if (TAKE_ALL.some((re) => re.test(m[1]))) return { what: '' };
+
+    for (const re of TAKE_THING) {
+      const t = re.exec(m[1]);
+
+      if (t) return { what: /^(?:东西|都|全)$/.test(t[1]) ? '' : t[1] };
+    }
+  }
+
+  return null;
+}
 
 /** 他说的是不是拿伞 / 还伞：{ kind: 'take' | 'back', which } 或 null。规矩同 ownerPresenceSaid。 */
 export function ownerUmbrellaSaid(text, { hasReply = false } = {}) {
@@ -62,7 +96,7 @@ export function ownerUmbrellaSaid(text, { hasReply = false } = {}) {
 
   if (hit.size !== 1) return null;
 
-  const [kind, clause] = [...hit][0], c = /蓝/.test(clause) ? '蓝' : /红/.test(clause) ? '红' : /黑|大伞/.test(clause) ? '黑' : /透明|折叠/.test(clause) ? '透明' : '';
+  const [kind, clause] = [...hit][0], c = /蓝/.test(clause) ? '蓝' : /红/.test(clause) ? '红' : /黑|大伞/.test(clause) ? '黑' : /透明|折叠/.test(clause) ? '透明' : /白/.test(clause) ? '白' : '';
 
   return { kind, which: c };
 }
@@ -96,11 +130,13 @@ export function ownerPresenceSaid(text, { hasReply = false } = {}) {
 /** 已经是他说的那个状态了（不再记一遍）。 */
 function alreadyThere(root, kind, now) {
   const home = Boolean(ownerHere(root, now));
+  // 2026-12-02：在家不再三小时就过期。说「到家了 / 下班了」时，家里那笔超过三个钟头就当他是出门没点，照样记（不然永远是「已经在家了」）
+  const homeRecent = Boolean(ownerHereRecent(root, now));
 
-  if (kind === 'arrive') return home;
+  if (kind === 'arrive') return homeRecent;
   if (kind === 'leave') return !home;
 
-  return ownerOut(root, now)?.out === kind || (kind === 'offwork' && home);
+  return ownerOut(root, now)?.out === kind || (kind === 'offwork' && homeRecent);
 }
 
 const CLAIM_MS = 2 * 60e3;
@@ -132,6 +168,7 @@ function claim(root, kind, now) {
  */
 export async function syncOwnerPresence(root, text, { hasReply = false, now = Date.now(), act = ownerAct, log = () => {} } = {}) {
   await syncOwnerUmbrella(root, text, { hasReply, now, act, log });
+  await syncOwnerTake(root, text, { hasReply, now, act, log });
 
   try {
     const kind = ownerPresenceSaid(text, { hasReply });
@@ -168,6 +205,34 @@ export async function syncOwnerUmbrella(root, text, { hasReply = false, now = Da
     return { kind: u.kind, done: Boolean(res?.ok) };
   } catch (error) {
     log(`[家] 同步老爹拿伞出错：${error?.message ?? error}`);
+
+    return null;
+  }
+}
+
+/** 同步拿走后记进桥接日志的那一行。 */
+function takeLogLine(what, res) {
+  const which = what ? `（${what}）` : '';
+  const how = res?.ok ? `：${res.text}` : `（没成：${String(res?.text ?? '')}）`;
+
+  return `[家] 老大在 QQ 说拿走了${which}，门厅里给他备的东西同步成拿走${how}`;
+}
+
+/** 他说把门厅里给他备的东西拿走了就同步（门厅里没有对得上的就不管；两边进程都收到时只算一次）。返回 { done, taken } 或 null。绝不抛。 */
+export async function syncOwnerTake(root, text, { hasReply = false, now = Date.now(), act = ownerAct, log = () => {}, hall = ownerHallThings } = {}) {
+  try {
+    const t = ownerTakeSaid(text, { hasReply });
+
+    if (!t || hall(root, t.what, { now }).length === 0) return null;
+    if (!claim(root, `拿走-${t.what || '都'}`, now)) return { done: false, why: 'claimed' };
+
+    const res = await act(root, { action: 'take', what: t.what }, { now });
+
+    log(takeLogLine(t.what, res));
+
+    return { done: Boolean(res?.ok), text: String(res?.text ?? '') };
+  } catch (error) {
+    log(`[家] 同步老爹拿走东西出错：${error?.message ?? error}`);
 
     return null;
   }

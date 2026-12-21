@@ -37,9 +37,14 @@ const sv = (tag, a, ...kids) => {
 };
 const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
 const $ = (s, r = document) => r.querySelector(s);
-const WHO = ['fish', 'sister'];
-const NAME = {fish: '小鲸鱼', sister: '姐姐'};
-const ICON = {fish: '🐳', sister: '📖'};
+// 2026-12-15 加了三妹（sanmei，GPT 做的，程序在 sanmei/）：第一步只接了 QQ 聊天，没有身体、激素、家、睡眠。
+// 2026-12-16 白珑有身体了（sanmei/body-tick.mjs）：身体和心情、各器官、睡眠、在外面玩跟姐妹俩一样去拉、一样画；
+// 她确实没有来源的块（抖音、余温、看病、舌头……）后端回一句具体原因，这里照常显示成灰字。没有的只剩实时流（NO_LIVE）、操作按钮、回收站。
+const WHO = ['fish', 'sister', 'sanmei'];
+const NAME = {fish: '小鲸鱼', sister: '克劳德', sanmei: '白珑'}; // 2026-12-16 老大：按钮和标题用她们自己的名字；三妹改了 QQ 昵称会跟着换（见 renderSanmeiNow）
+const ICON = {fish: '🐳', sister: '📖', sanmei: '🐉'};
+const NO_LIVE = {sanmei: '白珑没有实时流：她用本机 Codex，想的过程不采集；想了几回、成没成看上面和「运行情况」。'}; // 谁没有实时流（同后端 src/daughters-sanmei.js 的 SANMEI_WHY.live）
+const BODY_WHO = WHO.slice(); // 有身体的（器官详情页认这几位；2026-12-16 白珑也有了）
 
 let SKEW = 0; // 本机时钟比真实时间快多少毫秒（meta 里给）
 const bjParts = (ms) => {
@@ -82,8 +87,8 @@ function card(who, title) {
   const el = h('section', {class: 'card'}, h('div', {class: 'chead'}, h('h2', {}, h('span', {class: 'who-' + who, text: `${ICON[who]} ${NAME[who]}`}), ` · ${title}`), meta), body);
   return {el, body, setMeta(src, at) { meta.textContent = [src ? `来源：${src}` : '', at ? `更新于 ${fmtTime(at)}` : ''].filter(Boolean).join(' · '); }};
 }
-function mkRow(id, build) { // 一行两张卡（小鲸鱼 | 姐姐）
-  const row = h('div', {class: 'row', id});
+function mkRow(id, build) { // 一行一人一张卡（小鲸鱼 | 姐姐 | 三妹）；三位时加 cols-3，样式里排三栏
+  const row = h('div', {class: 'row' + (WHO.length > 2 ? ' cols-' + WHO.length : ''), id});
   const cards = {};
   for (const who of WHO) { const c = build(who); cards[who] = c; row.append(h('div', {class: 'cell', 'data-who': who}, c.el)); }
   return {row, cards};
@@ -136,12 +141,52 @@ function chartTip(text, ev) {
 const PALETTE = ['#2a9d8f', '#e07a3a', '#7b61c9', '#c0392b', '#3f7fbf', '#8a9a3c', '#d1578f', '#6b776f', '#b7791f', '#2f6f4f', '#a35d3c', '#4b4bb5', '#17a2b8', '#a0522d'];
 
 // ───────────────────────── 各块的画法 ─────────────────────────
-const DATA = {fish: {}, sister: {}}; // 最近一次拿到的数据
+const DATA = {fish: {}, sister: {}, sanmei: {}}; // 最近一次拿到的数据
 let META = null;
 
 // 1. 此刻
-const LIVE = {fish: null, sister: null};
+const LIVE = {fish: null, sister: null, sanmei: null};
+/** 2026-12-15 三妹的「此刻」：在不在线、最近活动、昵称签名心情、模型、最近一小时想了几回、最近 15 条聊天（按会话分，只标私聊 / 群，不带号码）。 */
+function renderSanmeiNow(c) {
+  const d = DATA.sanmei.now;
+  const b = clear(c.nowBody);
+  if (!d || d.ok === false) { b.append(unavail(d, d && d.reason)); return; }
+  const on = d.online || {};
+  const kv = h('dl', {class: 'kv'});
+  kv.append(h('dt', {text: '在不在线'}), h('dd', {}, h('span', {class: 'badge ' + (on.ok === true ? 'ok' : on.ok === false ? 'bad' : 'warn'), text: on.ok === true ? '在线' : on.ok === false ? '不在线' : '说不准'}), on.reason ? h('span', {class: 'dim', text: ' ' + on.reason}) : null));
+  // 2026-12-16 白珑有身体了：醒着还是睡着（她身体按困意和闲着算的）、在家里哪
+  if (typeof d.awake === 'boolean') {
+    const sl = d.sleep;
+    const wk = d.woke && d.woke.at && Date.now() - d.woke.at < 3 * 3600e3 ? `（${fmtTime(d.woke.at)} ${d.woke.why || '醒了'}${d.woke.from ? `，${fmtTime(d.woke.from)} 睡着的` : ''}）` : '';
+    kv.append(h('dt', {text: '状态'}), h('dd', {}, h('span', {class: 'badge ' + (d.awake ? 'ok' : 'sleep'), text: d.awake ? '醒着' : '睡着'}),
+      !d.awake && sl ? ` ${sl.reason || '睡着'}，从 ${fmtDT(sl.since)} 起（${ago(sl.since)}）；睡够了、憋醒了或有人找她就醒` : (d.awake && wk ? h('span', {class: 'dim', text: ' ' + wk}) : null)));
+  }
+  const hm = d.home;
+  if (hm) kv.append(h('dt', {text: '在家里'}), h('dd', {}, hm.ok ? [hm.place || '—', hm.text && hm.text !== hm.place ? ` · ${hm.text}` : '', hm.busy ? h('span', {class: 'badge warn', style: 'margin-left:6px', text: `${hm.busy.what}，到 ${fmtTime(hm.busy.until)}`}) : null, hm.at ? h('span', {class: 'dim', text: `（${ago(hm.at)}报的）`}) : null] : h('span', {class: 'dim', text: hm.reason || '暂时读不到'})));
+  kv.append(h('dt', {text: '最近活动'}), h('dd', {text: d.lastActiveAt ? `${fmtDT(d.lastActiveAt)}（${ago(d.lastActiveAt)}）` : '还没有'}));
+  if (d.startedAt) kv.append(h('dt', {text: '这次起来'}), h('dd', {text: `${fmtDT(d.startedAt)}（${ago(d.startedAt)}）`}));
+  const pf = d.profile || {};
+  if (pf.nickname && pf.nickname !== NAME.sanmei) { // 她自己改了名字：按钮跟着换
+    NAME.sanmei = pf.nickname;
+    document.querySelectorAll('button[data-m="sanmei"]').forEach((el) => { el.textContent = pf.nickname; });
+  }
+  kv.append(h('dt', {text: '昵称'}), h('dd', {text: pf.nickname || '—'}));
+  kv.append(h('dt', {text: '签名'}), h('dd', {}, pf.signature ? pf.signature : h('span', {class: 'dim', text: '（空的）'})));
+  kv.append(h('dt', {text: '心情'}), h('dd', {}, pf.mood ? pf.mood : h('span', {class: 'dim', text: '（还没记）'})));
+  kv.append(h('dt', {text: '模型'}), h('dd', {text: `${d.model || '—'} · 思考强度 ${d.effort || '—'}`}));
+  const hr = (d.thinks && d.thinks.hour) || {};
+  kv.append(h('dt', {text: '最近一小时'}), h('dd', {text: `想好了 ${hr.done || 0} 回，没想出来 ${hr.failed || 0} 回${hr.skipped ? `，到上限没回 ${hr.skipped} 回` : ''}${d.maxCallsPerHour ? `（一小时最多 ${d.maxCallsPerHour} 回）` : ''}`}));
+  b.append(kv);
+  const ch = d.chats || {};
+  b.append(h('div', {class: 'sub', text: `最近的聊天（最近 ${ch.count || 0} 条，按会话分，新的会话在上）`}));
+  if (!(ch.sessions || []).length) { b.append(h('div', {class: 'dim small', text: '还没有聊天记录'})); return; }
+  b.append(h('div', {class: 'scroll'}, ch.sessions.map((s) => h('div', {class: 'box small'},
+    h('div', {}, h('span', {class: 'badge' + (s.kind === 'private' ? ' ok' : ''), text: s.kind === 'private' ? '私聊' : s.kind === 'group' ? '群' : '别处'}), ' ', h('b', {text: s.label || '—'}), h('span', {class: 'dim', text: s.lastAt ? `  · ${ago(s.lastAt)}` : ''})),
+    (s.messages || []).map((m) => h('div', {class: m.silent ? 'dim' : ''}, h('span', {class: 'dim', text: fmtTime(m.at) + '  '}), m.me ? h('b', {text: m.who + '：'}) : (m.who + '：'), m.text))))));
+  b.append(h('div', {class: 'dim small', style: 'margin-top:4px', text: 'QQ 号、群号不显示；群用四位代号区分，文字里五位以上的数字串都打了码。'}));
+}
 function renderNow(who, c) {
+  if (who === 'sanmei') { renderSanmeiNow(c); return; } // 2026-12-15 三妹的此刻单独画
   const d = DATA[who].now;
   const b = c.nowBody;
   clear(b);
@@ -173,6 +218,7 @@ function renderNow(who, c) {
   }
 }
 function buildLive(who) {
+  if (NO_LIVE[who]) return h('div', {class: 'dim small', style: 'margin-top:8px', text: NO_LIVE[who]}); // 2026-12-15 三妹
   const state = h('span', {class: 'dim', text: '连接中…'});
   const follow = h('input', {type: 'checkbox', checked: true});
   const list = h('div', {class: 'livelist'});
@@ -238,6 +284,7 @@ function liveEvent(who, ev, data) {
 }
 async function connectLive(who) { // 用 fetch 读 SSE：令牌放请求头，不放地址栏
   const L = LIVE[who];
+  if (!L) return; // 2026-12-15 没有实时区的（三妹）不连
   while (!L.stop) {
     let wait = 3000;
     try {
@@ -273,8 +320,8 @@ setInterval(() => { // 「正在想（已 N 秒）」每秒走字
 
 // 2. 身体和心情
 function barRow(name, v, max, fmt) { return h('div', {class: 'bar1'}, h('span', {class: 'nm', text: name}), h('span', {class: 'tr'}, h('span', {class: 'fl', style: `display:block;width:${Math.max(0, Math.min(1, v / max)) * 100}%`})), h('span', {class: 'vl', text: fmt ? fmt(v) : num(v)})); }
-const HIDE_HORMONE = {fish: new Set(), sister: new Set()};
-const DEFAULT_ON = ['sleepy', 'longingOwner', 'longingSister', 'stress', 'security', 'boredom', 'curiosity'];
+const HIDE_HORMONE = {fish: new Set(), sister: new Set(), sanmei: new Set()};
+const DEFAULT_ON = ['sleepy', 'longingOwner', 'longingSister', 'longingFish', 'longingSanmei', 'stress', 'security', 'boredom', 'curiosity']; // 2026-12-16 想念按人拆开：家里每一位各一条线
 function renderBody(who, c) {
   const d = DATA[who].body;
   const b = clear(c.body);
@@ -294,7 +341,7 @@ function renderBody(who, c) {
   const hm = d.hormones || {};
   b.append(h('div', {class: 'sub', 'data-sec': 'hormone', text: '激素'}));
   if (!hm.ok) { b.append(unavail(hm)); return; }
-  b.append(h('div', {class: 'small'}, h('span', {class: 'badge ' + (hm.enabled ? 'ok' : 'warn'), text: hm.enabled ? '在用：想找人、犯困、自然醒都按它' : '关着'}), hm.asleep ? ' · 现在在睡' : ''));
+  b.append(h('div', {class: 'small'}, h('span', {class: 'badge ' + (hm.enabled ? 'ok' : 'warn'), text: hm.enabled ? (who === 'sanmei' ? '在用：她身上的感觉、困不困按它算' : '在用：想找人、犯困、自然醒都按它') : '关着'}), hm.asleep ? ' · 现在在睡' : ''));
   if (hm.felt) b.append(h('div', {class: 'felt', text: `她现在的感受句：${hm.felt}`}));
   b.append(h('div', {class: 'dim small', text: '心里的量（不是真激素，是程序按她碰到的事算的「想念、委屈、好奇」这些；11-26 起按 lv2 算）。鼠标停在名字上看说明。'}));
   b.append(h('div', {class: 'bars'}, (hm.keys || []).map((k) => { const row = barRow(k.name, hm.now[k.key] ?? 0, 1, (v) => num(v, 2)); if (k.what) row.title = k.what; return row; })));
@@ -323,17 +370,28 @@ function renderBody(who, c) {
   keys.forEach((k, i) => legend.append(h('button', {type: 'button', class: hid.has(k.key) ? 'off' : '', onclick: (ev) => { if (hid.has(k.key)) hid.delete(k.key); else hid.add(k.key); ev.currentTarget.classList.toggle('off'); drawChart(); }}, h('i', {style: `background:${PALETTE[i % PALETTE.length]}`}), k.name)));
   b.append(legend, chartBox);
   drawChart();
-  b.append(h('div', {class: 'dim small', text: '灰底是睡着的时段；橙色虚线是冲动冒出来的时刻（鼠标放上去看是什么）。11-21 起这些冲动会真叫醒她，去不去、做不做她自己定。'}));
+  b.append(h('div', {class: 'dim small', text: '灰底是睡着的时段；橙色虚线是冲动冒出来的时刻（鼠标放上去看是什么）。' + (who === 'sanmei' ? '白珑这边冲动只记下来，不叫醒她（她的程序没接激素唤醒）。' : '11-21 起这些冲动会真叫醒她，去不去、做不做她自己定。')}));
   if ((hm.would || []).length) b.append(h('details', {}, h('summary', {class: 'small dim', text: `冲动冒出来 ${hm.would.length} 次`}), h('div', {class: 'box small'}, hm.would.slice().reverse().map((w) => h('div', {}, `${fmtDT(w.t)}  冒出来：${w.what.join('、')}${w.felt ? `  （${w.felt}）` : ''}`)))));
   if (hm.summary) b.append(h('details', {}, h('summary', {class: 'small dim', text: '今天的小结'}), h('pre', {class: 'box small txt', text: hm.summary})));
   c.horm.setMeta(hm.source, hm.updatedAt);
 }
 
 // 3. 记忆和成长
-const MEM_TAB = {fish: 'recall', sister: 'recall'};
+const MEM_TAB = {fish: 'recall', sister: 'recall', sanmei: 'recall'};
 const MEM_TABS = [['recall', '最近想起'], ['moments', '瞬间'], ['sticky', '便签'], ['self', 'self'], ['rambling', '碎碎念'], ['diary', '日记'], ['growth', '成长札记'], ['impressions', '印象'], ['handoff', '交接'], ['novels', '《半只耳朵》']];
 function textBox(r, empty) { if (!r || !r.ok) return unavail(r, empty); return h('div', {}, h('div', {class: 'dim small', text: `${r.name ? r.name + ' · ' : ''}最后改动 ${fmtDT(r.mtime)}`}), h('pre', {class: 'box txt', text: r.text})); }
+/** 2026-12-15 三妹的「记忆」：只有她自己记的本子（sanmei/state/本子.md），最近的在上。 */
+function renderSanmeiMemory(c) {
+  const d = DATA.sanmei.memory;
+  const b = clear(c.body);
+  if (!d || d.ok === false) { b.append(unavail(d)); return; }
+  b.append(h('div', {class: 'sub', text: '她的本子（她自己记的，最近的在上）'}));
+  b.append(h('div', {class: 'dim small', text: `共 ${d.count || 0} 条${d.mtime ? ` · 最后改动 ${fmtDT(d.mtime)}` : ''}${d.truncated ? ' · 只显示最近 400 条' : ''}`}));
+  if (!(d.newestFirst || []).length) { b.append(h('div', {class: 'dim', text: d.note || '本子还是空的'})); return; }
+  b.append(h('div', {class: 'box small', style: 'max-height:420px'}, d.newestFirst.map((l) => h('div', {text: l}))));
+}
 function renderMemory(who, c) {
+  if (who === 'sanmei') { renderSanmeiMemory(c); return; } // 2026-12-15
   const d = DATA[who].memory;
   const b = clear(c.body);
   if (!d || d.ok === false) { b.append(unavail(d)); return; }
@@ -882,7 +940,7 @@ function renderHippocampus(who, c, d) {
   b.append(h('div', {class: 'sub', text: '存'}));
   b.append(h('div', {class: 'box small'},
     h('div', {text: `她的本子 ${(so.notebooks || {}).files ?? '—'} 本 ${kb((so.notebooks || {}).bytes)}（她自己写、自己改，是真本）；聊天记录 ${(so.chatLogs || {}).files ?? '—'} 份 ${kb((so.chatLogs || {}).bytes)}；向量索引 ${kb((so.vectors || {}).bytes)}`}),
-    db.exists ? h('div', {text: `记忆库（两个人共用一个文件）${kb(db.bytes)}${db.memories ? `；她的记忆 ${db.memories.active} 条（从本子里消失的 ${db.memories.gone} 条留着历史）` : ''}${db.eventsToday != null ? `；今天的事件 ${db.eventsToday} 条` : ''}`}) : h('div', {class: 'dim', text: '记忆库还没建'}),
+    db.exists ? h('div', {text: `记忆库（家里人共用一个文件）${kb(db.bytes)}${db.memories ? `；她的记忆 ${db.memories.active} 条（从本子里消失的 ${db.memories.gone} 条留着历史）` : ''}${db.eventsToday != null ? `；今天的事件 ${db.eventsToday} 条` : ''}`}) : h('div', {class: 'dim', text: '记忆库还没建'}),
     db.eventsTodayByKind ? h('div', {class: 'dim', text: Object.entries(db.eventsTodayByKind).map(([k, n]) => `${k} ${n}`).join('、')}) : null,
     (cp.fixed || {}).n ? h('div', {text: `修过之后量的 ${cp.fixed.n} 次：第一条对上 ${pcn(cp.fixed.top1Same)}，递过去的重合 ${pcn(cp.fixed.recallOverlap)}`}) : null,
     (cp.usage || {}).differ ? h('div', {text: `两边挑的不一样 ${cp.usage.differ} 回，她用上的：老的 ${cp.usage.old.used} / ${cp.usage.old.picks} 段（其中真递给她的 ${cp.usage.old.usedOffered} / ${cp.usage.old.offered}），新的 ${cp.usage.new.used} / ${cp.usage.new.picks} 段（其中真递给她的 ${cp.usage.new.usedOffered} / ${cp.usage.new.offered}）`}) : null,
@@ -946,7 +1004,7 @@ function coreCurve(list, endAt, stepMs, o = {}) { // 几条曲线叠在一起；
 function coreLegend(list) { return h('div', {class: 'legend'}, list.map((s) => h('span', {class: 'chip'}, h('i', {style: `background:${s.color}`}), s.name))); }
 const CORE_HOR_COLOR = {cortisol: 'var(--warn)', melatonin: 'var(--think)', insulin: 'var(--ok)', ghrelin: 'var(--accent2)', oxytocin: 'var(--sis)', adrenaline: 'var(--bad)', serotonin: 'var(--fish)', dopamine: 'var(--accent)'};
 const CORE_EV_NAME = {eat: '吃', drink: '喝', touch: '被碰', activity: '干活', stairs: '上下楼', talk: '说话', mind: '心里一下', spoiled: '吃坏了', sing: '唱歌'};
-const CORE_KIND_NAME = {hug: '抱', kiss_cheek: '亲脸颊', kiss_forehead: '亲额头', pat_head: '摸头', hold_hand: '牵手', poke: '戳', lean: '靠着', tuck: '掖被子', nudge: '推肩膀', shake: '摇', carry: '抱回屋', blanket: '盖毯子', ruarua_tail: 'ruarua 尾巴', other: '别的碰法', cook: '做饭', wash: '洗碗', tea: '泡茶', walk: '走动', bath: '泡澡', praised: '被夸', scolded: '被凶', comforted: '被安慰', novelty: '新鲜事', explored: '逛了逛', created: '写了东西', topic: '聊到兴趣', coquette: '被撒娇', cold: '被冷落', hushed: '被说别吵', misunderstood: '被误会', interrupted: '被打断'};
+const CORE_KIND_NAME = {hug: '抱', kiss_cheek: '亲脸颊', kiss_forehead: '亲额头', pat_head: '摸头', hold_hand: '牵手', poke: '戳', lean: '靠着', tuck: '掖被子', nudge: '推肩膀', shake: '摇', carry: '抱回屋', blanket: '盖毯子', ruarua_tail: 'ruarua 尾巴', ruarua_wings: 'ruarua 翅膀', other: '别的碰法', cook: '做饭', wash: '洗碗', tea: '泡茶', walk: '走动', bath: '泡澡', praised: '被夸', scolded: '被凶', comforted: '被安慰', novelty: '新鲜事', explored: '逛了逛', created: '写了东西', topic: '聊到兴趣', coquette: '被撒娇', cold: '被冷落', hushed: '被说别吵', misunderstood: '被误会', interrupted: '被打断'};
 const coreKind = (k) => CORE_KIND_NAME[k] || k;
 function renderCore(who, c, d) {
   const b = clear(c.body);

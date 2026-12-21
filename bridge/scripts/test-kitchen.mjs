@@ -263,7 +263,7 @@ const sum = (n) => byName(n).reduce((s, it) => s + it.qty, 0);
     const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
     assert.match(src, /^import \{ KITCHEN_TOOL, kitchenAction(?:, kitchenNutritionAction)? \} from '\.\.\/src\/kitchen\.js';$/m, `${file} 引入了厨房`); // 2026-11-27 加了营养、查菜谱
     assert.match(src, /server\.tool\(\s*KITCHEN_TOOL\.name,\s*KITCHEN_TOOL\.description/, `${file} 挂了 kitchen 工具`);
-    assert.match(src, new RegExp(`kitchenAction\\([^,]+(?:\\([^)]*\\))?, '${who}', args\\)`), `${file} 用的是 ${who}`);
+    assert.match(src, new RegExp(`kitchenAction\\([^,]+(?:\\([^)]*\\))?, ${who === 'sister' ? "(?:'sister'|WHO)" : `'${who}'`}, args\\)`), `${file} 用的是 ${who}`);
     assert.match(src, /z\.enum\(\['look', 'add', 'cook', 'stop', 'eat', 'drink', 'tea', 'discard', 'want', 'wash', 'heat', 'move', 'nutrition', 'recipe'\]\)/); // 11-29 加了关火；11-03 加了洗碗、热一热；11-05 挪东西；11-27 营养、查菜谱
     assert.match(src, /move：放到那儿的哪个位置/, `${file} 的 place 说明里有 move（姐妹俩同步）`);
   }
@@ -332,7 +332,7 @@ const sum = (n) => byName(n).reduce((s, it) => s + it.qty, 0);
   assert.match(move(r2, 'fish', { name: '烤乳猪', room: 'reading' }, O(T)).text, /没找到/);
   assert.throws(() => move(r2, 'fish', { name: '司康', room: 'moon' }, O(T)), /没有这间屋/);
   assert.throws(() => move(r2, 'fish', {}, O(T)), /还没写挪什么/);
-  assert.match(kitchenAction(r2, 'sister', { action: 'move', name: '司康', room: 'gallery' }, O(T)), /外廊的橘椅子蓝椅子那儿/);
+  assert.match(kitchenAction(r2, 'sister', { action: 'move', name: '司康', room: 'gallery' }, O(T)), /外廊的橘、蓝、白三把椅子那儿/); // 12-16 外廊添了三妹的白椅子
   ok('move 挪回厨房要写位置；按单位挪一部分（总量不变）；找不到、屋子不对都照实说；kitchenAction 接上了');
 
   // 留给老大的那杯茶摆在哪就在哪；按看的人的叫法
@@ -428,6 +428,94 @@ const sum = (n) => byName(n).reduce((s, it) => s + it.qty, 0);
   const { ownerCall } = await import('../src/home.js');
   for (const [who, f] of [['fish', path.join(ROOT, '家', '小鲸鱼', '脑子', '笔记', '工具集.md')], ['sister', path.join(ROOT, 'sister', 'home', '脑子', '笔记', '工具集.md')]]) assert.equal(fs.readFileSync(f, 'utf8'), personalToolset(ts, ownerCall(who, ROOT)), `${f} 跟权威版一样（称呼按她的叫法）`);
   ok('工具集.md 有 move，姐妹俩的副本都同步了');
+}
+
+// ── 2026-12-11 放坏的菜热、端、吃的时候闻得到（姐姐吃了放了快 25 个钟头的上海青，厨房一句没说）──
+{
+  const r2 = fs.mkdtempSync(path.join(os.tmpdir(), 'kitchen-smell-'));
+  kitchenLook(r2, 'sister', T0, O());
+  const kf = path.join(r2, '共享', '家', '厨房.json');
+  const k = JSON.parse(fs.readFileSync(kf, 'utf8'));
+  const old = T0 - 25 * 3600e3;
+  k.dishes.push({ id: 'dold', name: '清炒上海青', by: 'fish', at: old, place: 'table', portions: 2, room: 'lamp', spot: '小圆桌', lifeLeft: 1, lifeAt: old });
+  k.dishes.push({ id: 'dnew', name: '番茄炒蛋', by: 'fish', at: T0 - 3600e3, place: 'table', portions: 2 });
+  k.dishes.push({ id: 'dsoon', name: '红烧肉', by: 'sister', at: T0 - 20 * 3600e3, place: 'table', portions: 2, room: 'lamp', spot: '小圆桌', lifeLeft: 1, lifeAt: T0 - 20 * 3600e3 });
+  fs.writeFileSync(kf, JSON.stringify(k));
+  const h = heat(r2, 'sister', { what: '清炒上海青' }, O()).text;
+  assert.match(h, /馊味/, '热的时候闻得到');
+  assert.match(h, /25 个钟头前做的/, '说放了多久');
+  assert.match(move(r2, 'sister', { name: '清炒上海青', room: 'lamp', place: '小圆几' }, O(T0 + 60e3)).text, /馊味/, '端的时候也闻得到');
+  assert.match(eat(r2, 'sister', { name: '清炒上海青' }, O(T0 + 120e3)).text, /吃到嘴里一股馊味/, '吃到嘴里');
+  assert.doesNotMatch(heat(r2, 'sister', { what: '番茄炒蛋' }, O()).text, /馊|放坏|放得有点久/, '新鲜的不说');
+  assert.match(heat(r2, 'sister', { what: '红烧肉' }, O()).text, /放得有点久了/, '快坏了的提一句');
+  fs.rmSync(r2, { recursive: true, force: true });
+  ok('放坏了的菜：热、端、吃都闻得到（说放了多久），快坏了提一句，新鲜的不说');
+}
+
+// ── 2026-12-20 白珑：圆客厅「碗边」两双筷子、「弧形矮桌碗边」一双，按位置挑说有好几份，照抄全名又说找不到 ──
+{
+  const put = () => {
+    const k = readK();
+    k.items = k.items.filter((it) => it.name !== '旧木筷');
+    k.items.push({ id: 'cs1', name: '旧木筷', kind: '茶具餐具', qty: 2, unit: '双', place: 'cupboard', addedAt: T0, addedBy: 'owner', room: 'living', spot: '碗边' },
+      { id: 'cs2', name: '旧木筷', kind: '茶具餐具', qty: 1, unit: '双', place: 'cupboard', addedAt: T0, addedBy: 'owner', room: 'living', spot: '弧形矮桌碗边' });
+    fs.writeFileSync(kfile, JSON.stringify(k));
+  };
+  const leftAt = (spot) => readK().items.filter((it) => it.name === '旧木筷' && it.room === 'living' && it.spot === spot).reduce((n, it) => n + it.qty, 0);
+
+  put();
+  assert.match(move(root, 'sanmei', { name: '旧木筷', room: 'kitchen', place: 'cupboard', from: '碗边' }, O()).text, /旧木筷 2 双从圆客厅的碗边挪到了/, '「碗边」一字不差的先认，不算上「弧形矮桌碗边」');
+  assert.equal(leftAt('碗边'), 0); assert.equal(leftAt('弧形矮桌碗边'), 1);
+  put();
+  assert.match(move(root, 'sanmei', { name: '旧木筷', room: 'kitchen', place: 'cupboard', from: '弧形矮桌碗边' }, O()).text, /旧木筷 1 双从圆客厅的弧形矮桌碗边/);
+  put();
+  const ask = move(root, 'sanmei', { name: '旧木筷', room: 'kitchen', place: 'cupboard', from: '圆客厅' }, O()).text;
+  assert.match(ask, /有好几份，没挪：圆客厅的碗边的旧木筷 2 双；圆客厅的弧形矮桌碗边的旧木筷 1 双/, '只写屋子：两份都对得上，照旧问');
+  put();
+  assert.match(move(root, 'sanmei', { name: '圆客厅的碗边的旧木筷 2 双', room: 'kitchen', place: 'cupboard' }, O()).text, /旧木筷 2 双从圆客厅的碗边/, '照抄清单里的全名拆得开');
+  put();
+  assert.match(move(root, 'sanmei', { name: '圆客厅的弧形矮桌碗边的旧木筷 1 双', room: 'kitchen', place: 'cupboard' }, O()).text, /旧木筷 1 双从圆客厅的弧形矮桌碗边/);
+  assert.match(move(root, 'sanmei', { name: '不存在的东西', room: 'kitchen', place: 'cupboard' }, O()).text, /没有「不存在的东西」/, '拆开也没有：照原名说没找到');
+  ok('同名的东西：地方一字不差的先认；照抄清单全名能挑到那一份');
+}
+
+// ── 2026-12-20 老爹：汤圆按个做了 10 颗，吃一回只吃一颗、还记一只碗 ──
+{
+  const T = bj('2026-11-02T15:00:00');
+  const sinkN = () => (readK().sink || []).filter((x) => /汤圆/.test(x.what)).length;
+  const tang = () => readK().dishes.find((d) => d.name === '黑芝麻流心汤圆');
+  const made = cook(root, 'fish', { dish: '黑芝麻流心汤圆', portions: 10 }, O(T));
+
+  assert.match(made.text, /一共 10 颗/, made.text);
+  assert.equal(tang().unit, '颗');
+  assert.match(kitchenLook(root, 'sister', T, O(T)), /黑芝麻流心汤圆（妹妹\d\d:\d\d做的，10 颗/);
+
+  const sinkBefore = sinkN();
+  const e1 = eat(root, 'sister', { dish: '黑芝麻流心汤圆' }, O(T + 60e3));
+  assert.match(e1.text, /黑芝麻流心汤圆 5 颗/, e1.text);
+  assert.match(e1.text, /还剩 5 颗/, e1.text);
+  assert.equal(sinkN() - sinkBefore, 1, '吃一碗只用一副碗筷');
+
+  const e2 = eat(root, 'owner', { dish: '黑芝麻流心汤圆', qty: 2 }, O(T + 120e3));
+  assert.match(e2.text, /2 颗/, e2.text);
+  assert.equal(tang().portions, 3);
+  eat(root, 'fish', { dish: '黑芝麻流心汤圆' }, O(T + 180e3)); // 剩 3 颗不够一碗：全吃了
+  assert.equal(tang(), undefined, '吃完了');
+  assert.equal(sinkN() - sinkBefore, 3, '三回三副碗筷');
+
+  // 没写份数：一人一碗；有 with 的多一碗
+  cook(root, 'sister', { dish: '猪肉白菜饺子', with: ['fish'] }, O(T + 240e3));
+  assert.equal(readK().dishes.find((d) => d.name === '猪肉白菜饺子').portions, 24);
+  // 馅、皮这些半成品照旧按份
+  cook(root, 'sanmei', { dish: '黑芝麻流心馅', portions: 12 }, O(T + 300e3));
+  assert.equal(readK().dishes.find((d) => d.name === '黑芝麻流心馅').unit, undefined);
+  // 没记单位的老菜照旧一回一份
+  const k = readK();
+  k.dishes.push({ id: 'old1', name: '旧汤圆', by: 'fish', at: T, place: 'table', portions: 4 });
+  fs.writeFileSync(kfile, JSON.stringify(k));
+  eat(root, 'sister', { dish: '旧汤圆' }, O(T + 360e3));
+  assert.equal(readK().dishes.find((d) => d.name === '旧汤圆').portions, 3);
+  ok('按个数的点心：份数记几颗，吃一回一碗的量、一副碗筷；老菜和半成品照旧');
 }
 
 fs.rmSync(root, { recursive: true, force: true });

@@ -31,22 +31,23 @@
     "httpUrl": "http://127.0.0.1:3000",
     "followDiscoveredEndpoint": true,
     "silenceWarnMs": 600000,
-    "launcherPath": "E:/SnowLuma/launcher.bat",
-    "homeDir": "E:/SnowLuma",
-    "selfUin": "10145"
+    "launcherPath": "D:/SnowLuma/launcher.bat",
+    "homeDir": "D:/SnowLuma",
+    "selfUin": "10160"
   },
-  "ownerQQ": 10100,
+  "ownerQQ": 10111,
   "sessionCwd": "",
   "agentPreset": "qq-chat",
   "workspaceTitle": "QQ 聊天",
   "allow": {
     "private": [
-      10100,
-      10145,
-      10228,
-      10208,
-      10186,
-      10147
+      10111,
+      10160,
+      10253,
+      10232,
+      10210,
+      10162,
+      10128
     ],
     "groups": [
       10013,
@@ -81,13 +82,15 @@
   },
   "slang": {
     "enabled": true,
-    "extractMinMessages": 80,
-    "extractCooldownMs": 7200000,
+    "extractMinMessages": 40,
+    "extractCooldownMs": 1800000,
     "inferenceThresholds": [
+      1,
       3,
       8
     ],
-    "injectMax": 8,
+    "injectMax": 12,
+    "researchPerDay": 40,
     "learnerPreset": "qq-chat",
     "workspaceTitle": "QQ 黑话学习",
     "autoResearch": true
@@ -243,7 +246,10 @@
       "defaultVolume": 1,
       "loudness": "normal",
       "ffmpegPath": "",
-      "autoReadback": true
+      "autoReadback": true,
+      "tts": {
+        "timeoutMs": 360000
+      }
     },
     "proactive": {
       "enabled": true,
@@ -307,7 +313,8 @@
     "proxy": "http://127.0.0.1:7897"
   },
   "knownPeople": {
-    "10147": "克劳德姐姐"
+    "10128": "三妹",
+    "10162": "克劳德姐姐"
   },
   "houseGroups": {
     "10034": "小房子"

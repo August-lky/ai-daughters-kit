@@ -2,6 +2,8 @@
 // 只做三件事：连浏览器、开 / 认自己的页签、在页签上收发命令和事件。
 // 端口必须由调用方给（真窗口 9227 / 姐姐 9228 写在 config 里，测试给自己的端口），这里没有默认值。
 
+import { OFFSCREEN } from './edge-use.js';
+
 export class CdpError extends Error {}
 
 // 2026-11-23：Edge 158 不认 --remote-debugging-address，调试口按 localhost 开，换内存重启后姐姐的窗口开在 [::1]:9228，
@@ -125,11 +127,24 @@ export class Browser {
     if (newWindow && silent) throw new CdpError(`有 ${silent} 个窗口没回话，这轮先不新开，免得开重了。`);
 
     const { targetId } = await this.send('Target.createTarget', newWindow ? { url, newWindow: true } : { url, background: true });
+    if (newWindow) await this.parkWindow(targetId); // 2026-12-07 老爹：新开的窗口也放到屏幕外，不上前台（见 edge-use.js）
     const tab = await Tab.attach(this, targetId);
     await tab.evaluate(`window.name = ${JSON.stringify(name)}`);
     tab.created = true; tab.mine = true;
 
     return tab;
+  }
+
+  /** 2026-12-07 老爹：抖音窗口不上前台。放到屏幕外（不最小化：最小化页面就不出画面了，见 edge-use.js）。查不到窗口就算了。 */
+  async parkWindow(targetId) {
+    try {
+      const { windowId, bounds } = await this.send('Browser.getWindowForTarget', { targetId }, undefined, { timeoutMs: 5000 });
+
+      if (bounds?.windowState && bounds.windowState !== 'normal') await this.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }, undefined, { timeoutMs: 5000 });
+      if (bounds?.left !== OFFSCREEN.left || bounds?.top !== OFFSCREEN.top) await this.send('Browser.setWindowBounds', { windowId, bounds: { left: OFFSCREEN.left, top: OFFSCREEN.top } }, undefined, { timeoutMs: 5000 }); // 只挪位置、不改大小
+
+      return true;
+    } catch { return false; }
   }
 
   close() { if (!this.closed) this.ws.close();
@@ -143,6 +158,8 @@ export class Tab {
     const tab = new Tab(browser, targetId, sessionId);
     await tab.send('Runtime.enable');
     await tab.send('Page.enable');
+    // 2026-12-07：窗口放在屏幕外、不是前台窗口时页面拿不到焦点，往评论框里输字会落空（「字没输进去」）。让页面当自己有焦点。
+    await tab.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
 
     return tab;
   }

@@ -1,6 +1,6 @@
 // 图书馆的联动层（2026-10-30 老大：图书馆独立在她们身体之外，姐姐打理书架，两人都能读书）。
 //
-// 图书馆本身（工具书、书架、书签、每天读了多少）是独立的开源核心 E:\digital-life-library（Python，只用标准库），
+// 图书馆本身（工具书、书架、书签、每天读了多少）是独立的开源核心 D:\digital-life-library（Python，只用标准库），
 // 这里一行核心代码也不拷：每次用的时候起一个 `python -m dlolib mcp --agent <谁>` 问一句就走（约 0.7 秒）。
 // 「是谁存的」由 --agent 在启动时固定，模型自己没法填，也没法冒名。
 //
@@ -29,6 +29,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createBrains } from './brains.js';
+import { RESIDENTS, isResident, stateDirOf, brainDirOf } from './residents.js';
 import { createBookFetcher, createFetchGuard, parseBookUrl, SITE_LIST_TEXT, FETCH_SITES, HOMELY, FETCH_DAILY_MAX, SEARCH_DAILY_MAX } from './library-fetch.js';
 
 const HERE = (() => { try { return path.dirname(fileURLToPath(import.meta.url)); } catch { return process.cwd(); } })();
@@ -43,11 +44,11 @@ const READ_CHUNK = 1000;     // 2026-10-31 老大：一段一千字左右，慢�
 const READ_CHUNK_MAX = 1500;
 const CALL_TIMEOUT_MS = 25_000;
 
-/** 两个工具服务进程怎么认是谁：姐姐起的带 BILI_WATCHER=sister（或 LIBRARY_WHO=sister），其余算小鲸鱼。 */
+/** 两个工具服务进程怎么认是谁：姐姐起的带 BILI_WATCHER=sister（或 LIBRARY_WHO=sister），其余算小鲸鱼。2026-12-16 白珑：LIBRARY_WHO=sanmei。 */
 export function libraryWho(env = process.env) {
   const flag = String(env?.LIBRARY_WHO ?? '').trim().toLowerCase();
 
-  if (flag === 'sister' || flag === 'fish') return flag;
+  if (isResident(flag)) return flag;
 
   const watcher = String(env?.BILI_WATCHER ?? '').trim().toLowerCase();
 
@@ -56,7 +57,7 @@ export function libraryWho(env = process.env) {
 
 /** 影子记录文件放哪：跟各自的激素影子记录同一个 state 目录（桥接 state/，姐姐 sister/state/）。 */
 export function momentsFile(root, who) {
-  return path.join(who === 'sister' ? path.join(root, 'sister', 'state') : path.join(root, 'state'), `library-moments-${who}.jsonl`);
+  return path.join(isResident(who) ? stateDirOf(root, who) : path.join(root, 'state'), `library-moments-${who}.jsonl`); // 2026-12-16 白珑在 sanmei/state
 }
 
 const BAD_TITLE = /[\\/:*?"<>|\u0000-\u001F]/g;
@@ -99,10 +100,10 @@ const rpcLines = (messages) => `${messages.map((m) => JSON.stringify(m)).join('\
 
 /**
  * @param {object} o
- * @param {'fish'|'sister'} o.who
+ * @param {'fish'|'sister'|'sanmei'} o.who  白珑要在图书馆的 library.config.json 的 agents 里登记过才认得
  * @param {string} [o.root]        qq-bridge 根目录
  * @param {string} [o.python]      默认 python
- * @param {string} [o.repo]        核心仓库（E:\digital-life-library），默认 <根目录>/../digital-life-library，可用 DLOLIB_REPO 覆盖
+ * @param {string} [o.repo]        核心仓库（D:\digital-life-library），默认 <根目录>/../digital-life-library，可用 DLOLIB_REPO 覆盖
  * @param {string} [o.dataHome]    图书馆数据目录，默认 <根目录>/library/data
  * @param {object} [o.brain]       这个人的脑子路径（brains.js 的 brainOf 结果）；写读书笔记、找她自己的收书夹用
  * @param {function} [o.spawnImpl] 测试注入
@@ -122,7 +123,7 @@ export function createLibraryLink({
   // selfPaced：找书、取书、没读完几本、一天读多少、读两段写感想，一样都不拦；回话里带上今天的数，过了妹妹那份量就提醒一句自己掂量。
   selfPaced = who === 'sister'
 } = {}) {
-  if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (!isResident(who)) throw new Error(`who 只能是 fish、sister 或 sanmei：${who}`);
 
   const repoDir = repo || String(env?.DLOLIB_REPO || '') || path.resolve(root, '..', 'digital-life-library');
   const home = dataHome || String(env?.DLOLIB_HOME || '') || path.join(root, 'library', 'data');
@@ -324,7 +325,7 @@ export function createLibraryLink({
   }
 
   // ── 网上找书（两人都能）──
-  const stateDir = who === 'sister' ? path.join(root, 'sister', 'state') : path.join(root, 'state');
+  const stateDir = stateDirOf(root, who);
   const guard = createFetchGuard({ file: path.join(stateDir, `library-fetch-${who}.json`), nowMs: () => nowMs() - skew(), dayOf: bjDay, limits: selfPaced ? { fetch: Infinity, search: Infinity } : fetchLimits });
   const bookFetcher = fetcher || createBookFetcher({ fetchImpl, sleepImpl, nowMs: () => nowMs(), minGapMs, guard, log, indexCacheFile: path.join(stateDir, `library-pga-index-${who}.json`) });
   const TODAY_ENOUGH = '今天找书找得够多了，明天再接着找吧。';
@@ -936,7 +937,9 @@ export function setupLibrary(server, z, { env = process.env, root = DEFAULT_ROOT
   if (!libraryEnabled({ env, root })) return null;
 
   const who = libraryWho(env);
-  const brain = (brains || createBrains(root)).brainOf(who === 'sister' ? 'sister' : 'whale');
+  // 2026-12-16 白珑不在 brains.json 里：按住户表拼她脑子里用得到的几处（读书笔记在 日子/读书/，收书夹在 笔记/读书/收书/）
+  const dir = RESIDENTS[who]?.brainId ? '' : brainDirOf(root, who);
+  const brain = dir ? { dir, days: path.join(dir, '日子'), notes: path.join(dir, '笔记') } : (brains || createBrains(root)).brainOf(who === 'sister' ? 'sister' : 'whale');
   const link = createLibraryLink({ who, root, brain, env });
   registerLibraryTools(server, z, link);
 

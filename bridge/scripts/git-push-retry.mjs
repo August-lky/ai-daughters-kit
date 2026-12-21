@@ -53,7 +53,9 @@ export function routeFor(attempt, proxy) {
 
 /** 这条路对应的 git 参数和环境：走代理用 -c http.proxy=<代理>；直连用 -c http.proxy= 并去掉环境里的代理变量，确保真的是直连。 */
 export function gitInvocation(route, proxy, pushArgs, env = process.env) {
-  const childEnv = { ...env, GIT_TERMINAL_PROMPT: '0' };
+  // 2026-12-07 新机器：没存凭据时 Git Credential Manager 会弹浏览器等人登录，深夜没人点，三次都卡满 8 分钟。
+  // GCM_INTERACTIVE=never 让它直接报错，日志里就能看到「要登录」，不再傻等。
+  const childEnv = { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
 
   if (route === 'proxy') return { args: ['-c', `http.proxy=${proxy}`, ...pushArgs], env: childEnv };
 
@@ -92,7 +94,12 @@ export function runGit(args, { cwd, env, timeoutMs }) {
 
       const error = new Error(timedOut ? `超过 ${Math.round(timeoutMs / 1000)} 秒没跑完，连子进程一起掐了` : `git 退出码 ${code}`);
 
-      error.stderr = timedOut ? error.message : stderr;
+      // 超时也带上 git 最后说的话（比如等浏览器登录），不然只看得到「超时」
+      const lastWords = stderr.trim().split('\n').slice(-2).join(' | ');
+
+      const tail = lastWords ? '；git 最后说：' + lastWords : '';
+
+      error.stderr = timedOut ? error.message + tail : stderr;
       reject(error);
     });
   });

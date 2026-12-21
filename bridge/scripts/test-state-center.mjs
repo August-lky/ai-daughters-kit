@@ -1,5 +1,5 @@
 // 统一状态中心（src/state-center.js）：版本号、自上次看过之后的变化、隐私、回合中途 / 发送前、原子落盘加锁。
-// 只在系统临时目录里写文件，不碰 E:\qq-bridge\state。
+// 只在系统临时目录里写文件，不碰 D:\qq-bridge\state。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

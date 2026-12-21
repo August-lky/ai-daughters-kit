@@ -10,6 +10,7 @@ import { NativeModelSettings } from './native-model-settings.mjs?v=10';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { AutoContinue } from './auto-continue.mjs';
+import { createEdgeLifecycle, markDouyinUse } from './edge-lifecycle.mjs'; // 本机补丁 2026-12-07（ondemand）：Edge 刷了才开、闲了就关
 import { ownerRelayDecision, relayToHome, noteDecision } from './owner-relay.mjs';
 
 export const name = 'douyin-browser';
@@ -99,7 +100,7 @@ function nativeParameters(schema) {
   };
 }
 
-// ⚠ 本机补丁（2026-11-20，fishall，备份 dsh-plugin.mjs.bak-fishall-1120）：妹妹换上新层（E:\qq-bridge\src\video-tools.js）全套，
+// ⚠ 本机补丁（2026-11-20，fishall，备份 dsh-plugin.mjs.bak-fishall-1120）：妹妹换上新层（D:\qq-bridge\src\video-tools.js）全套，
 // 插件里同名 / 被替下的工具按 state/hidden-tools.json 的 tools 摘掉，不出现在她的工具列表里。代码不删；删掉那个文件、重启 DSH 就回来。
 export function hiddenToolNames(file = path.join(resolveRuntimePaths().stateDir, 'hidden-tools.json')) {
   try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return new Set(Array.isArray(j?.tools) ? j.tools.map(String) : []); } catch { return new Set(); }
@@ -115,6 +116,7 @@ export function createNativeToolDefinitions({ ctx, getController, getWatch, getS
     async execute(args, exec = {}) {
       validateToolArguments(definition, args);
       exec.signal?.throwIfAborted();
+      markDouyinUse(resolveRuntimePaths().stateDir, definition.name); // 本机补丁 2026-12-07（ondemand）：用了抖音就记一笔
       attachPersona?.(exec.agent);
       const controller = await getController();
       let result;
@@ -317,19 +319,11 @@ export async function apply(ctx, config = {}) {
     autoContinue.resume();
     // 本机补丁 2026-10-31（stalechat，备份 dsh-plugin.mjs.bak-stalechat-1031）：重启后 30 秒那一下，上一个进程留下的锁可能还不到
     // 60 秒（chat-service 判死锁的线），会报「另一个入口…」然后再没人管。只对这类锁冲突再试，每 40 秒一次，最多再试 3 次。
-    const autostartChat = (attempt = 1) => {
-      chatAutostartTimer = setTimeout(() => {
-        chatAutostartTimer = null;
-        if (disposed || !chatAutostart.wanted()) return;
-        startChatNative().catch(error => {
-          const message = String(error?.message ?? error);
-          console.error('[chat-autostart]', message);
-          if (attempt < 4 && /另一个入口/.test(message)) autostartChat(attempt + 1);
-        });
-      }, attempt === 1 ? 30_000 : 40_000);
-      chatAutostartTimer.unref?.();
-    };
-    autostartChat();
+    // 本机补丁（2026-12-07，ondemand，备份 dsh-plugin.mjs.bak-ondemand-1207）：老爹「刷抖音了才打开，不要一启动就开个 chat 界面的 Edge」。
+    // 原来启动 30 秒后就自启私信（会把 Edge 的私信页开起来）；现在每分钟看一次她在不在用抖音，用着才开私信，闲了 15 分钟就关 Edge（见 edge-lifecycle.mjs）。
+    const lifecycle = createEdgeLifecycle({ stateDir: resolveRuntimePaths().stateDir, getController, startChat: startChatNative, wanted: () => chatAutostart.wanted(), disposed: () => disposed });
+    chatAutostartTimer = setTimeout(function next() { lifecycle.tick().finally(() => { if (!disposed) { chatAutostartTimer = setTimeout(next, 60_000); chatAutostartTimer.unref?.(); } }); }, 30_000);
+    chatAutostartTimer.unref?.();
     ctx.effect?.(() => teardown);
   } catch (error) { await teardown(); throw error; }
 }

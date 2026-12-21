@@ -14,16 +14,16 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clinic-'));
 
 /** 一套假的；返回 { clinic, calls, st }，st 里的东西测试中途可以改。 */
 function rig(over = {}) {
-  const calls = { kill: [], open: [], close: [], mom: [], owner: [], fish: [], startMemory: 0 };
+  const calls = { kill: [], open: [], close: [], mom: [], owner: [], fish: [], sanmei: [], startMemory: 0 };
   const st = {
-    procs: [{ pid: 50, cmd: 'node src/bridge.js' }, { pid: 100, cmd: String.raw`node E:\qq-bridge\src\mcp-snowluma-safe.js` }],
+    procs: [{ pid: 50, cmd: 'node src/bridge.js' }, { pid: 100, cmd: String.raw`node D:\qq-bridge\src\mcp-snowluma-safe.js` }],
     errors: [], qq: { connected: true, lastAt: Date.now() - 5 * 60e3 }, memUp: true,
     tabs: [{ id: 'a', type: 'page', url: 'https://www.douyin.com/?recommend=1' }], body: { temp: { core: 36.8 }, glucose: 5 }, alive: new Set([50, 100]),
     busy: false, openGivesChat: true
   };
   const dir = fs.mkdtempSync(path.join(root, 'r-'));
   const clinic = createClinic({
-    root: dir, enabled: () => (over.enabled ?? true), houseIds: () => ['333'],
+    root: dir, enabled: () => (over.enabled ?? true), houseIds: () => ['333'], toolPidFile: { sanmei: path.join(dir, 'qq-mcp.pid') },
     locks: { fish: [{ name: '抖音私信的锁', file: path.join(dir, 'chat-loop.lock') }], sister: [{ name: '抖音影子的锁', file: path.join(dir, 'shadow.lock') }] },
     opts: { settleMs: { douyinChat: 0, memory: 0, qqTool: 0 }, pollMs: 1 },
     wait: async () => {},
@@ -49,10 +49,15 @@ function rig(over = {}) {
  if (over.memoryWakes !== false) st.memUp = true; },
       kill: async (pid) => { calls.kill.push(pid); st.procs = st.procs.filter((p) => p.pid !== pid);
 
- if (over.respawn !== false) st.procs = [...st.procs, { pid: 200, cmd: String.raw`node E:\qq-bridge\src\mcp-snowluma-safe.js` }]; },
+ if (over.onKill) { over.onKill(pid, st, dir);
+
+ return; }
+
+ if (over.respawn !== false) st.procs = [...st.procs, { pid: 200, cmd: String.raw`node D:\qq-bridge\src\mcp-snowluma-safe.js` }]; },
       tellMom: (o) => calls.mom.push(o),
       tellOwner: (o) => calls.owner.push(o),
-      tellFish: (t) => calls.fish.push(t)
+      tellFish: (t) => calls.fish.push(t),
+      tellSanmei: (t) => calls.sanmei.push(t)
     }
   });
 
@@ -64,7 +69,7 @@ try {
   assert.equal(actionKey('重开qq工具进程'), 'qqTool');
   assert.equal(actionKey('叫醒记忆服务'), 'memory');
   assert.equal(actionKey('rm -rf /'), '');
-  assert.equal(actionKey(String.raw`E:\qq-bridge\state\bridge.lock`), '');
+  assert.equal(actionKey(String.raw`D:\qq-bridge\state\bridge.lock`), '');
   assert.equal(CLINIC_ACTION_NAMES.length, 4);
   assert.equal(errorKind('fetch failed: ECONNREFUSED 127.0.0.1:3100'), '连不上');
   assert.equal(errorKind('chess 超时'), '等太久没反应');
@@ -77,7 +82,7 @@ try {
 
   {
     const { clinic, st } = rig();
-    st.errors = Array.from({ length: 6 }, () => ({ tool: 'mcp__snowluma__qq_send_message', why: String.raw`fetch failed ECONNREFUSED 127.0.0.1:3100 at E:\qq-bridge\src\x.js token=abcdef0123456789abcdef0123456789` }));
+    st.errors = Array.from({ length: 6 }, () => ({ tool: 'mcp__snowluma__qq_send_message', why: String.raw`fetch failed ECONNREFUSED 127.0.0.1:3100 at D:\qq-bridge\src\x.js token=abcdef0123456789abcdef0123456789` }));
     st.tabs = null; st.memUp = false;
     const c = await clinic.checkup('fish');
     assert.match(c.text, /^体检单（妹妹/);
@@ -86,7 +91,7 @@ try {
     assert.match(c.text, /抖音那个浏览器没开着/);
     assert.match(c.text, /最后一次收到消息是5 分钟前/);
 
-    for (const bad of ['E:\\', '127.0.0.1', '3100', '9227', 'token', 'abcdef']) assert.ok(!c.text.includes(bad), `体检单里不该有 ${bad}`);
+    for (const bad of ['D:\\', '127.0.0.1', '3100', '9227', 'token', 'abcdef']) assert.ok(!c.text.includes(bad), `体检单里不该有 ${bad}`);
 
     assert.equal(c.problems.length, 3);
     ok('体检单：家常话，有哪儿不对、几次、哪一类；不放路径、端口、令牌');
@@ -237,12 +242,60 @@ try {
     const fishSrc = fs.readFileSync(new URL('../src/mcp-snowluma-safe.js', import.meta.url), 'utf8');
     const sisSrc = fs.readFileSync(new URL('../sister/qq-mcp.mjs', import.meta.url), 'utf8');
     assert.match(fishSrc, /if \(cfg\.clinic\?\.enabled === true\) \{\n {2}server\.tool\(\n {4}FEEL_UNWELL_TOOL\.name/);
-    assert.match(sisSrc, /if \(rootCfgClinicOn\(\)\) \{\n {2}server\.tool\(\n {4}CLINIC_TOOL\.name/);
+    assert.match(sisSrc, /if \((?:IS_SISTER && )?rootCfgClinicOn\(\)\) \{(?: \/\/[^\n]*)?\n {2}server\.tool\(\n {4}CLINIC_TOOL\.name/);
     assert.ok(!/CLINIC_TOOL/.test(fishSrc), '妹妹没有体检和看病工具');
-    assert.ok(!/FEEL_UNWELL_TOOL/.test(sisSrc));
+    assert.ok(!/FEEL_UNWELL_TOOL\b(?!_SANMEI)/.test(sisSrc), '大姐那份没有妹妹的 feel_unwell');
+    assert.match(sisSrc, /if \(!IS_SISTER && rootCfgClinicOn\(\)\) \{\n {2}server\.tool\(\n {4}FEEL_UNWELL_TOOL_SANMEI\.name/, '三妹的 feel_unwell 只在她那份进程里');
+    assert.match(sisSrc, /z\.enum\(\['我', '妹妹', '三妹'\]\)/, '大姐的 clinic 能选三妹');
     const cfg = JSON.parse(fs.readFileSync(new URL('../config.json', import.meta.url), 'utf8').replace(/^\uFEFF/, ''));
     assert.equal(typeof cfg.clinic?.enabled, 'boolean', '配置里有开关（11-05 写的是关，11-14 由妈妈打开）');
     ok('工具开关：关着时两边都不注册；妹妹只有 feel_unwell；配置里有开关');
+  }
+
+  // ── 12-16 三妹：大姐能给她体检、动手（只两样），她自己不能动手；她不舒服递给大姐，二姐当下知道一声 ──
+  {
+    const { clinic, calls, st, dir } = rig({ onKill: (pid, st2, d) => { st2.procs = [...st2.procs, { pid: 303, cmd: 'node qq-mcp.mjs' }]; fs.writeFileSync(path.join(d, 'qq-mcp.pid'), '303'); } });
+    st.procs = [...st.procs, { pid: 300, cmd: String.raw`"C:\node.exe"  sanmei.mjs ` }, { pid: 301, cmd: String.raw`node D:\qq-bridge\sister\qq-mcp.mjs` }, { pid: 302, cmd: String.raw`node D:\qq-bridge\sister\qq-mcp.mjs` }];
+    fs.writeFileSync(path.join(dir, 'qq-mcp.pid'), '302');
+    const c = await clinic.request({ who: 'sanmei', doWhat: '体检' });
+    assert.match(c.text, /体检单（三妹/);
+    assert.match(c.text, /她的程序：在跑/);
+    assert.match(c.text, /QQ 工具进程在/);
+    assert.ok(!/抖音|锁/.test(c.text), '三妹的体检单里没有抖音和锁');
+    assert.match(calls.sanmei[0], /大姐给你做了个体检/);
+    assert.equal(calls.fish.length, 0);
+    assert.equal((await clinic.request({ who: 'sanmei', doWhat: '清掉卡住的锁' })).ok, false, '三妹没有锁');
+    assert.equal((await clinic.request({ who: 'sanmei', doWhat: '重开抖音私信窗口' })).ok, false, '三妹没有抖音');
+    assert.equal((await clinic.request({ who: 'sanmei', doWhat: '体检', by: 'sanmei' })).ok, false, '能动手的只有大姐');
+    st.errors = Array.from({ length: 7 }, () => ({ tool: 'qq_send', why: 'timeout' }));
+    const t = await clinic.request({ who: 'sanmei', doWhat: '重开QQ工具进程' });
+    assert.deepEqual(calls.kill, [302], '只停三妹那份（按她的 pid 文件认），不碰大姐那份 301');
+    assert.equal(t.ok, true); assert.equal(t.healed, true, '她的工具箱拉起新的（pid 文件换成新号）就算好了');
+    assert.match(calls.sanmei.at(-1), /大姐给你看过了——重开QQ工具进程/);
+    ok('三妹：大姐能体检、重开她的工具进程（按 pid 认，不碰大姐那份）；没有抖音和锁；别人不能给她看');
+  }
+
+  {
+    const { clinic, calls } = rig();
+    const facts = [];
+    const sNotes = [];
+    const u = await clinic.feelUnwell({ from: 'sanmei', text: '工具老报错', placeKey: 'private:1', nowFact: (...a) => facts.push(a), sister: { now: async () => ({ busy: true }), midNote: (t) => { sNotes.push(t);
+
+ return true; } } });
+    assert.match(u.text, /跟大姐说了/);
+    assert.match(sNotes[0], /三妹说她不舒服：工具老报错。想给她看看，就用 clinic（who=三妹/);
+    assert.deepEqual(facts[0], ['sister', '三妹说她不舒服：工具老报错', '三妹']);
+    assert.deepEqual(facts[1], ['fish', '三妹说她不舒服：工具老报错（跟大姐说了）', '三妹'], '二姐知道一声');
+    const f2 = [];
+    await clinic.feelUnwell({ text: '头疼', nowFact: (...a) => f2.push(a), sister: { now: async () => ({ busy: true }), midNote: () => true } });
+    assert.deepEqual(f2[1], ['sanmei', '二姐说她不舒服：头疼（跟大姐说了）', '二姐'], '妹妹不舒服三妹也知道一声');
+    const gone = await clinic.feelUnwell({ from: 'sanmei', text: '想不起东西', nowFact: () => {}, sister: { now: async () => null } });
+    assert.match(gone.text, /大姐这会儿没接上/);
+    assert.equal(calls.mom.at(-1).who, 'sanmei'); assert.equal(calls.owner.at(-1).who, 'sanmei');
+    for (let i = 0; i < 2; i++) await clinic.feelUnwell({ from: 'sanmei', text: '还是不舒服', nowFact: () => {}, sister: { now: async () => ({ busy: true }), midNote: () => true } });
+    assert.equal((await clinic.feelUnwell({ from: 'sanmei', text: '还不舒服', nowFact: () => {}, sister: { now: async () => ({ busy: true }), midNote: () => true } })).ok, false, '三妹一小时最多三次');
+    assert.equal((await clinic.feelUnwell({ text: '妹妹这边', nowFact: () => {}, sister: { now: async () => ({ busy: true }), midNote: () => true } })).ok, true, '次数各算各的');
+    ok('三妹不舒服：递给大姐（在说话递进去），二姐当下知道一声；大姐没接上找妈妈和老大；次数各算各的');
   }
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

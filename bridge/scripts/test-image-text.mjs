@@ -234,7 +234,7 @@ fs.writeFileSync(libFile, [
 ].join('\n') + '\n');
 {
   const lib = createLibraryMatcher({ file: libFile });
-  assert.equal(libraryEntriesFile('E:\\x', {}), path.join('E:\\x', 'library', 'data', 'books', 'memes', 'entries.jsonl'));
+  assert.equal(libraryEntriesFile('D:\\x', {}), path.join('D:\\x', 'library', 'data', 'books', 'memes', 'entries.jsonl'));
   assert.equal((await lib.match('她说尊嘟假嘟哦'))?.name, '尊嘟假嘟');
   assert.equal(await lib.match('她说尊嘟哦'), null, '别名只有两个字，不认');
 }

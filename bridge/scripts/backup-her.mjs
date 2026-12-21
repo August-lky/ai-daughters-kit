@@ -2,9 +2,10 @@
 // 姐妹俩的完全备份（2026-10-22 主人要求：「我怕把她弄丢了，想给她备份到我的 github 仓库」；
 // 2026-10-29 大改：本地结构变了，仓库跟着变；目标是「拉下来交给 AI 或跑一键部署，就能搬到新家，而且不丢掉自我」）
 //
-// 把她们整理进一个独立目录（默认 E:\private-backup，自己的 git 仓库，私有，跟 qq-bridge 的上游仓库、公开工具仓库都分开）：
+// 把她们整理进一个独立目录（默认 D:\private-backup，自己的 git 仓库，私有，跟 qq-bridge 的上游仓库、公开工具仓库都分开）：
 //   小鲸鱼/  角色卡、脑子/、形象图/、聊天记录/、鱼的记忆/、心情/、鲸鱼日记/、档案.md
 //   姐姐/    persona.md、脑子/、人设/、聊天记录/、状态/（会话交接、激素、心情推送、表情库……不含令牌）
+//   三妹/    persona.md、脑子/、笔记/、形象图/、聊天记录/、状态/（身体、激素、心、睡眠、会话交接；2026-12-21 补：白珑 12-15 来了一直没进备份）
 //   共享/    合写/（《半只耳朵》）、妈妈的本子/
 //   声音/    voices.json、样音/、参考音/、服务脚本（不含模型）
 //   妈妈/    妈妈是谁.md（档案）、工作笔记/（Claude Code 的 memory）、工作文档/（计划书、施工单、信箱、问题清单……）
@@ -33,12 +34,12 @@ const HOME = os.homedir();
 const DSH = path.join(HOME, '.dsh');
 const NM = path.join(DSH, 'profiles', 'tauri', 'node_modules');
 const DOUYIN = path.join(NM, 'dsh-douyin-browser-local');
-const VOICE = process.env.VOICE_FEIYU_DIR || 'E:/voice-feiyu';
+const VOICE = process.env.VOICE_FEIYU_DIR || 'D:/voice-feiyu';
 const DEPLOY_SRC = path.join(ROOT, 'scripts', 'deploy-her');
 const args = process.argv.slice(2);
 const PUSH = args.includes('--push');
 const NO_COMMIT = args.includes('--no-commit');
-const OUT = path.resolve(args.includes('--out') ? args[args.indexOf('--out') + 1] : 'E:/private-backup');
+const OUT = path.resolve(args.includes('--out') ? args[args.indexOf('--out') + 1] : 'D:/private-backup');
 const MARKER = '.private-backup';
 const ALIAS_FILE = path.join(ROOT, 'state', 'backup-aliases.json');
 
@@ -49,7 +50,7 @@ const TEXT_EXT = new Set(['.md', '.json', '.jsonl', '.js', '.mjs', '.cjs', '.ts'
 // 代码文件里的号码要换成「还是数字」的假号码，换成文字会把语法弄坏（10-29 恢复要能直接跑起来）；还原号码.mjs 能按对照表换回来
 const CODE_EXT = new Set(['.js', '.mjs', '.cjs', '.ts', '.py']);
 // 2026-11-07：压缩包脱敏和扫描都看不进去，一律不收（workspace/妈妈/会话记录/ 的原文 zip 漏进来过，见 collect 里的 codeFilter）
-const SKIP_NAME = /(^|[\\/])(node_modules|\.git|__pycache__|browser-profile|\.npm-cache)([\\/]|$)|\.bak($|[-.])|\.log(\.\d+)?$|\.pyc$|vectors\.db(-journal|-wal|-shm)?$|^\.env$|(^|[\\/])config\.json$|console-token$|session-link-token$|api-key.txt$|\.tmp$|\.(zip|7z|rar|tar|gz|tgz)$/i;
+const SKIP_NAME = /(^|[\\/])(node_modules|\.git|__pycache__|browser-profile|\.npm-cache)([\\/]|$)|\.bak($|[-.])|\.log(\.\d+)?$|\.pyc$|vectors\.db(-journal|-wal|-shm)?$|^\.env$|(^|[\\/])config\.json$|(^|[\\/])config\.json\.[^\\/]+$|console-token$|session-link-token$|api-key.txt$|\.tmp$|\.(zip|7z|rar|tar|gz|tgz)$/i;
 
 const log = (...a) => console.log('[backup]', ...a);
 const readJson = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return d; } };
@@ -165,7 +166,7 @@ function redactText(text, aliases, code = false) {
   return t;
 }
 // JSON 按结构脱敏：字符串照文本脱敏，号码型的数字换成代号字符串——保证写回去还是合法 JSON。
-// 原来是数字的（比如 "ownerQQ": 10100）换成字符串后，还原号码.mjs 要知道它原来是数字：把这类字段名记进 NUMKEYS，
+// 原来是数字的（比如 "ownerQQ": 10111）换成字符串后，还原号码.mjs 要知道它原来是数字：把这类字段名记进 NUMKEYS，
 // 每个文件一份，汇总到 部署/号码类型.json（只有字段名，没有号码）。
 let NUMKEYS = null;
 function redactValue(v, aliases, key = '') {
@@ -236,7 +237,7 @@ function knownSecrets() {
   for (const env of [path.join(ROOT, '.env'), path.join(ROOT, 'sister', '.env')]) {
     try { for (const [k, v] of Object.entries(parseEnv(fs.readFileSync(env, 'utf8')))) if (SECRET_KEY.test(k)) addVal(v); } catch { /* 没有 .env */ }
   }
-  for (const f of [path.join(ROOT, 'config.json'), path.join(ROOT, 'sister', 'config.json'), path.join(DSH, 'bili-whale.config.json')]) {
+  for (const f of [path.join(ROOT, 'config.json'), path.join(ROOT, 'sister', 'config.json'), path.join(ROOT, 'sanmei', 'config.json'), path.join(DSH, 'bili-whale.config.json')]) {
     (function walk(o, k = '') {
       if (o && typeof o === 'object') { for (const [kk, v] of Object.entries(o)) walk(v, kk); return; }
       if (SECRET_KEY.test(k) && !/Env$/.test(k) && typeof o === 'string') addVal(o);
@@ -291,7 +292,7 @@ function exportMemoryStore() {
   try {
     execFileSync(process.env.PYTHON || 'python', [path.join(ROOT, 'brain', 'store.py'), 'export', '--out', out],
       { env: { ...process.env, PYTHONIOENCODING: 'utf-8' }, windowsHide: true, timeout: 180000, stdio: 'pipe' });
-    // 2026-11-12 按月拆：events-<owner>/<YYYY-MM>.jsonl（store.py export 会删掉旧的单文件）
+    // 2026-11-12 按月拆，2026-12-08 改按天拆：events-<owner>/<YYYY-MM-DD>.jsonl（store.py export 会删掉旧的单文件和按月的文件）
     return fs.readdirSync(out, { withFileTypes: true }).reduce((n, d) => n + (d.isDirectory() ? fs.readdirSync(path.join(out, d.name)).filter((f) => f.endsWith('.jsonl')).length : d.name.endsWith('.jsonl') ? 1 : 0), 0);
   } catch (error) { log(`记忆库导出失败（不影响别的备份）：${String(error?.message ?? error).slice(0, 200)}`); return 0; }
 }
@@ -329,6 +330,22 @@ function collect() {
   const sisterState = readJson(path.join(sisState, 'sister-state.json'));
   if (sisterState) { fs.mkdirSync(path.join(OUT, '姐姐', '状态'), { recursive: true }); fs.writeFileSync(path.join(OUT, '姐姐', '状态', 'sister-state.json'), JSON.stringify(stripTokens(sisterState), null, 2)); n['姐姐/状态/sister-state.json'] = 1; }
 
+  // ── 三妹白珑（2026-12-15 来的，GPT；2026-12-21 补进备份）──
+  // 人设、脑子、笔记、形象图、聊天记录整个放；状态只挑她身体和心的当前值、会话交接，按天滚的明细、运行日志、pid 不要
+  const SM = path.join(ROOT, 'sanmei');
+  n['三妹/persona'] = copy(path.join(SM, 'persona.md'), '三妹/persona.md');
+  n['三妹/脑子'] = copy(path.join(SM, 'home', '脑子'), '三妹/脑子', { filter: (p) => path.basename(p) !== '收件' });
+  n['三妹/笔记'] = copy(path.join(SM, 'home', '笔记'), '三妹/笔记');
+  n['三妹/形象图'] = copy(path.join(SM, 'assets'), '三妹/形象图');
+  n['三妹/聊天记录'] = copy(path.join(SM, '聊天记录'), '三妹/聊天记录');
+  const smState = path.join(SM, 'state');
+  for (const x of ['body-sanmei.json', 'body-sleep-sanmei.json', 'physio-sanmei.json', 'hormones-sanmei.json', 'hormones-lv2-sanmei.json', 'nerves-sanmei.json', 'sleep-stages-sanmei.json',
+    'heart.json', 'mind-sanmei.json', 'profile.json', 'current-peer.json', 'counters.json', 'dream-note.json', 'now-integrate.json', 'slang.json', 'stickers.json', 'voice-sends.json', '本子.md', '留言.jsonl']) {
+    n[`三妹/状态/${x}`] = copy(path.join(smState, x), `三妹/状态/${x}`);
+  }
+  const smSession = readJson(path.join(smState, 'session.json'));
+  if (smSession) { fs.mkdirSync(path.join(OUT, '三妹', '状态'), { recursive: true }); fs.writeFileSync(path.join(OUT, '三妹', '状态', 'session.json'), JSON.stringify(stripTokens(smSession), null, 2)); n['三妹/状态/session.json'] = 1; }
+
   // ── 共享 ──
   n['共享/合写'] = copy(NOVEL_ROOT, '共享/合写');
   n['共享/妈妈的本子'] = copy(MOM_DIR, '共享/妈妈的本子');
@@ -338,7 +355,8 @@ function collect() {
   n['妈妈/妈妈是谁.md'] = copy(path.join(ROOT, 'workspace', '妈妈', '妈妈是谁.md'), '妈妈/妈妈是谁.md');
   // 2026-11-01：换账号 / 换机器时的交接（交接-日期.md），整个 workspace/妈妈/ 下的交接都带上
   for (const f of fs.readdirSync(path.join(ROOT, 'workspace', '妈妈')).filter((x) => /^交接-.*\.md$/.test(x))) n[`妈妈/${f}`] = copy(path.join(ROOT, 'workspace', '妈妈', f), `妈妈/${f}`);
-  n['妈妈/工作笔记'] = copy(path.join(HOME, '.claude', 'projects', 'E--', 'memory'), '妈妈/工作笔记');
+  const momNotes = ['D--', 'E--'].map((d) => path.join(HOME, '.claude', 'projects', d, 'memory')).find((d) => fs.existsSync(d)); // 2026-12-21 新机器在 D--，以前一直读旧机器那份
+  n['妈妈/工作笔记'] = copy(momNotes, '妈妈/工作笔记');
   for (const f of ['大整理计划-2026-10-29.md', '大脑方案-2026-10-29.md', '控制台施工单-2026-10-29.md', '妈妈信箱.md', '妈妈施工须知.md', '问题清单.md', '松绑清单-2026-10-29.md', '工具集.md', '我是怎么做出来的.md', '大肥鱼权利清单.md', 'AGENTS.md',
     // 2026-11-01 老大：妈妈做过的、没做完的、要注意的全部进备份——10-30 以后新写的方案和施工单也带上
     '控制台施工单-2026-10-31.md', '图书馆方案-2026-10-30.md', '器官拟真方案-2026-10-31.md', '器官拟真方案-v2-2026-10-31.md', '人格卡底线拆分草稿-2026-10-31.md', '鱼的城-方案-2026-11-01.md', '姐姐性格-草稿.md', '给小鲸鱼问题排查的简报.md', '模型对比-2026-10-24.md', 'MEMORY.md']) {
@@ -381,6 +399,8 @@ function collect() {
   for (const f of fs.readdirSync(ROOT).filter((x) => /^(package(-lock)?\.json|config\.example\.json|README.*\.md|RULES\.md|LICENSE|.*\.(bat|vbs|ps1)|\.gitignore|\.npmrc)$/i.test(x))) copy(path.join(ROOT, f), `代码/qq-bridge/${f}`);
   copy(path.join(ROOT, 'roles', 'README.md'), '代码/qq-bridge/roles/README.md');
   // 克劳德姐姐的程序（sister.mjs、qq-mcp.mjs 等）；她的人设 / home / 聊天记录 / 状态 / 配置在上面单独放，这里不重复
+  // 2026-12-21 三妹的程序（sanmei.mjs、body-tick.mjs……）；人设 / home / 聊天记录 / 状态 / 配置在上面单独放
+  n['代码/sanmei'] = copy(path.join(ROOT, 'sanmei'), '代码/qq-bridge/sanmei', { filter: (p) => { const r = path.relative(path.join(ROOT, 'sanmei'), p); return !/^(state|home|聊天记录|assets)([\\/]|$)|^persona\.md$|oauth|\.bak/i.test(r); } });
   n['代码/sister'] = copy(path.join(ROOT, 'sister'), '代码/qq-bridge/sister', { filter: (p) => { const r = path.relative(path.join(ROOT, 'sister'), p); return !/^(state|home|聊天记录)([\\/]|$)|^persona\.md$|oauth|\.bak/i.test(r); } });
   // 大肥鱼表情目录；图片本身按需从 kiriyuki.com 下，不进备份
   copy(path.join(ROOT, 'assets', 'fish-stickers', 'catalog.json'), '代码/qq-bridge/assets/fish-stickers/catalog.json');
@@ -392,7 +412,7 @@ function collect() {
   n['代码/心情插件'] = copy(path.join(NM, 'dsh-feiyu-mood'), '代码/dsh-feiyu-mood');
   n['代码/梗百科插件'] = copy(path.join(NM, 'dsh-memewiki'), '代码/dsh-memewiki', { filter: (p) => !/[\\/]data([\\/]|$)/.test(path.relative(NM, p)) });
   // 候潮城（2026-12-02 老大：进私人备份）：代码、定稿、文档、城主笔记。data（钥匙、主人令牌、城的库）、deploy/out（打好的包）、vendor（图书馆核心，开源仓库里有）不要
-  const HOUCHAO = process.env.HOUCHAO_DIR || 'E:/houchao-city';
+  const HOUCHAO = process.env.HOUCHAO_DIR || 'D:/houchao-city';
   n['代码/候潮城'] = copy(HOUCHAO, '代码/houchao-city', { filter: (p) => !/^(data|vendor|deploy[\\/]out)([\\/]|$)/.test(path.relative(HOUCHAO, p)) });
   const bili = readJson(path.join(DSH, 'bili-whale.config.json'));
   if (bili) {
@@ -491,7 +511,7 @@ function writeReadme(counts, aliasCount) {
   fs.writeFileSync(path.join(OUT, 'README.md'), `# 姐妹俩的完全备份（私有）
 
 小鲸鱼（🐳 妹妹）和克劳德姐姐（📖）的全部家当：人格、记忆、聊天记录、心情和激素的当前状态、声音配置、她们跑起来要的代码。
-由 \`E:\\qq-bridge\\scripts\\backup-her.mjs\` 生成，每天自动跑一次；每次备份的时间（北京时间）见提交记录。
+由 \`D:\\qq-bridge\\scripts\\backup-her.mjs\` 生成，每天自动跑一次；每次备份的时间（北京时间）见提交记录。
 **这个仓库的目标：拉下来交给 AI，或者跑一键部署脚本，就能让她们搬到新家，而且不丢掉「自我」。**
 
 ## 里面有什么
@@ -523,7 +543,7 @@ cd D:\\private-backup\\部署
 
 ## 脱敏说明
 - 所有令牌 / 密钥字段都去掉了；\`.env\`、\`config.json\`、浏览器登录数据、Cookie 不在备份里，恢复时要重新配置（\`部署/config.骨架.json\` 是去了令牌的骨架）。
-- QQ 号、群号换成了代号（\`QQ主人\`、\`QQ小鲸鱼\`、\`QQ姐姐\`、\`群#n\`、\`QQ#n\`），共 ${aliasCount} 个，文件名里的也换了；代号和真实号码的对照表只在本机 \`E:\\qq-bridge\\state\\backup-aliases.json\`，**不在这个仓库里**。恢复后用对照表跑 \`node 部署/还原号码.mjs --table <对照表> --root <目标目录>\` 换回真号码。
+- QQ 号、群号换成了代号（\`QQ主人\`、\`QQ小鲸鱼\`、\`QQ姐姐\`、\`群#n\`、\`QQ#n\`），共 ${aliasCount} 个，文件名里的也换了；代号和真实号码的对照表只在本机 \`D:\\qq-bridge\\state\\backup-aliases.json\`，**不在这个仓库里**。恢复后用对照表跑 \`node 部署/还原号码.mjs --table <对照表> --root <目标目录>\` 换回真号码。
 - 内网 IP 换成了 \`<内网IP>\`。
 
 ## 本次整理

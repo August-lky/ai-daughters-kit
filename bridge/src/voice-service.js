@@ -1,10 +1,10 @@
 // 语音服务按需启动（2026-10-25 主人：「语音服务应该只在她们要发语音的时候启用，不再使用就关闭」）。
-// 服务（E:\voice-feiyu\feiyu_tts_server.py）空闲 5 分钟会自己整个退出，内存和显存全还回去；
+// 服务（D:\voice-feiyu\feiyu_tts_server.py）空闲 20 秒就整个退出（12-16 起，原来 5 分钟），内存和显存全还回去；
 // 要说话时这里发现它没开，就用隐藏启动器拉起来，等它能接话再说。妹妹（mcp-snowluma-safe）和姐姐（sister/qq-mcp）共用。
 import { spawn } from 'node:child_process';
 
 export const VOICE_URL = 'http://127.0.0.1:9881';
-const LAUNCHER = 'E:\\qq-bridge\\start-voice-hidden.vbs';
+const LAUNCHER = 'D:\\qq-bridge\\start-voice-hidden.vbs';
 
 async function healthy(url) {
   try { return (await fetch(`${url}/health`, { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; }

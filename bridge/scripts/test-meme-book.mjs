@@ -617,7 +617,7 @@ print(json.dumps(json.loads((d / ".索引" / "梗本复习.json").read_text(enco
   assert.match(bridge, /import \{ createMemeBook, createMemeConsole, createPinyinProvider, memeOnlyTrigger \} from '\.\/meme-book\.js'/);
   assert.match(bridge, /await fishMemeBook\.noteFor\(plainContent, \{ sessionKey: key, audience: memeAudienceV2\(key\) \}\)/);
   assert.match(bridge, /\/api\/socialV2\/learn-meme/);
-  assert.match(bridge, /createMemeConsole\(\{ books: \{ whale: fishMemeBook, sister: sisterMemeBook \} \}\)/);
+  assert.match(bridge, /createMemeConsole\(\{ books: \{ whale: fishMemeBook, sister: sisterMemeBook, \.\.\.\(sanmeiMemeBook \? \{ sanmei: sanmeiMemeBook \} : \{\}\) \} \}\)/); // 12-16 白珑也有一本（brains.json 里有她才接）
   assert.match(bridge, /memeConsole\.handle\(\{ req, res, url, sendJson, readBody \}\)/);
   assert.match(bridge, /fishMemeBook\.recentLine\(\)/);
   const mcp = read('src', 'mcp-snowluma-safe.js');
@@ -625,7 +625,7 @@ print(json.dumps(json.loads((d / ".索引" / "梗本复习.json").read_text(enco
   assert.match(mcp, /\/api\/socialV2\/learn-meme/);
   const sister = read('sister', 'sister.mjs');
   assert.match(sister, /memeBook\.noteFor\(eventText\(event\), \{ sessionKey: `group:\$\{gid\}`, audience: memeAudience\(`group:\$\{gid\}`\) \}\)/);
-  assert.match(sister, /memeBook\.noteFor\(eventText\(event\), \{ sessionKey: from === fishId \? 'fish' : 'owner' \}\)/);
+  assert.match(sister, /memeBook\.noteFor\(eventText\(event\), \{ sessionKey: peer \}\)/); // 12-16 三个人：私聊按 peer（老大 / 妹妹 / 三妹）
   assert.match(sister, /memeBook\.recentLine\(\)/);
   assert.match(sister, /chatLog\(who, ex\.logText \?\? line/, '姐姐的聊天记录仍记原话');
   const qm = read('sister', 'qq-mcp.mjs');

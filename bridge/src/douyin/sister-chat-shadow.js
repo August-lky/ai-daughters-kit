@@ -14,6 +14,7 @@ import { Browser } from './cdp.js';
 import { bjDay, bjFormat } from '../bj-time.js';
 import { SISTER, alive } from './sister-edge.js';
 import { findNamedTab, listPreviews } from './chat.js';
+import { findClaudeExe as findExe } from '../claude-exe.js';
 
 const bjDate = (ms = Date.now()) => bjDay(ms); // 本机钟 → 北京真实日子（2026-11-06：原来一天回几条 21 点就清零）
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
@@ -40,11 +41,7 @@ export function replyPrompt(who, messages, { partial = false, count = messages.l
 
 function findClaudeExe(config) {
   if (config.claudeExe && fs.existsSync(config.claudeExe)) return config.claudeExe;
-  const roots = [path.join(process.env.APPDATA || '', 'Claude', 'claude-code')];
-  try { for (const d of fs.readdirSync(path.join(process.env.LOCALAPPDATA || '', 'Packages'))) if (/^Claude_/.test(d)) roots.push(path.join(process.env.LOCALAPPDATA, 'Packages', d, 'LocalCache', 'Roaming', 'Claude', 'claude-code')); } catch { /* 不是商店版 */ }
-  const found = [];
-  for (const root of roots) { try { for (const v of fs.readdirSync(root)) for (const h of fs.readdirSync(path.join(root, v))) { const p = path.join(root, v, h, 'claude.exe'); if (fs.existsSync(p)) found.push({ p, t: fs.statSync(p).mtimeMs }); } } catch { /* 这处没装 */ } }
-  return found.sort((a, b) => b.t - a.t)[0]?.p || null;
+  return findExe(); // 2026-12-07：找法挪到 src/claude-exe.js（新机器在 Claude-Data 下）
 }
 
 /** 她那条路生成一句：她的 claude.exe（她自己的登录）、她的人设、她的模型；不带工具、不留会话。 */

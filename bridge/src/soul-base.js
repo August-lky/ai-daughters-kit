@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonlSince } from './care-line.js';
 import { bjFormat } from './bj-time.js';
+import { isResident, stateDirOf } from './residents.js';
 
 const BIN_MIN = 10;
 const BIN_MS = BIN_MIN * 60e3;
@@ -194,7 +195,8 @@ const readLines = (file) => { try { return fs.readFileSync(file, 'utf8').split('
 
 /** 某人的日志在哪（路径都从外面给，测试换临时目录）。 */
 export function baseSources(root, who) {
-  return { stateDir: path.join(root, who === 'fish' ? 'state' : path.join('sister', 'state')), touchFile: path.join(root, '共享', '家', '触碰.jsonl') };
+  // 2026-12-16 住户表：白珑的在 sanmei/state；不认识的照老样子当姐姐
+  return { stateDir: isResident(who) ? stateDirOf(root, who) : path.join(root, 'sister', 'state'), touchFile: path.join(root, '共享', '家', '触碰.jsonl') };
 }
 
 /** 从 hostFrom～hostTo 的日志读原料，按格分好。 */

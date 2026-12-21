@@ -147,7 +147,7 @@ try {
 
   // ⑥ 汇总点
   {
-    const NUM = '10178';
+    const NUM = '10200';
     const svc = {
       ok: true, from: 'service', service: { up: true, ready: true },
       encode: { moments: { today: 4 }, experiences: { today: { add: 2, update: 1, merge: 0 } } },

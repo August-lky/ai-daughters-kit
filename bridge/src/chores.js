@@ -8,7 +8,7 @@ import { setHolding } from './trash.js';
 const FILE = '打扫.json';
 const DAY = 86_400e3;
 // 常待的屋子落灰快（七天落满），别的屋子慢（二十天）；外头不算
-const BUSY_ROOMS = new Set(['kitchen', 'living', 'fishRoom', 'sisterRoom', 'reading', 'lamp', 'watchRoom', 'hall', 'wc', 'bath']);
+const BUSY_ROOMS = new Set(['kitchen', 'living', 'fishRoom', 'sisterRoom', 'sanmeiRoom', 'reading', 'lamp', 'watchRoom', 'hall', 'wc', 'bath']);
 const fileOf = (root) => path.join(root, HOME_DIR_NAME, FILE);
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const OUTSIDE = new Set(['garden', 'pier', 'shore', 'meadow', 'grove', 'lookout', 'beach', 'rooftop', 'terrace', 'porch']);

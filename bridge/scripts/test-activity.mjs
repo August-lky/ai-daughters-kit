@@ -200,6 +200,8 @@ const moments = (w) => fs.readFileSync(path.join(root, '共享', '家', `动静-
   assert.equal(d0().skis[0].fuel + d0().skis[1].fuel, 150, '骑了就少油');
   assert.throws(() => act(root, 'fish', { action: 'jetski', minutes: 60 }, O({ weather: { ...nice, windLevel: 6 } })), /浪太大/);
   act(root, 'sister', { action: 'jetski', minutes: 40 }, O());
+  assert.equal(d0().skis.length, 3, '12-16 三台：橘、蓝、白（三妹的）');
+  act(root, 'sister', { action: 'jetski', minutes: 40 }, O()); // 12-16 第三台（白的）也骑一趟，三台都不够 40 分钟了
   assert.throws(() => act(root, 'sister', { action: 'jetski', minutes: 40 }, O()), /油不够/, '没油骑不了');
   act(root, 'sister', { action: 'jetski', do: 'refuel' }, O());
   assert.equal(d0().skis[0].fuel, 100, '加满');

@@ -25,10 +25,17 @@
 //   GET  /api/brain/graph | /api/brain/graph/node           只读代理到记忆服务 127.0.0.1:3210 的 /graph、/graph/node
 //   GET  /brain3d/index.html /brain3d/<名>.js|css            3D 大脑页（2026-11-05，public/brain3d/）；/vendor/three/… 是它和 3D 家共用的 Three.js
 //   GET  /home3d.html /home3d/<名>.js /home3d/standee/<名>.png   3D 的家（2026-11-05，public/home3d/；立牌是从 Q版三视图抠的透明底图）；数据还是 /api/daughters/home（多带一份原始天气 weather）
-//   GET  /api/daughters/persona-image?who=fish|sister&kind=sheet|q   3D 的家点她弹出的人设图（完整设定图 / Q 版三视图，只认这四张）
+//   GET  /api/daughters/persona-image?who=fish|sister|sanmei&kind=sheet|q   3D 的家点她弹出的人设图（完整设定图 / Q 版三视图，只认这六张；12-16 加三妹）
 //   GET  /organ.html?who=&organ=<器官>                   器官详情页（2026-11-11，人体页「完整页 →」点进来；数据还是各块的 /api/daughters/<块>）
 //   GET  /meeting.html  /api/daughters/meeting?day=          开会（2026-11-06，妹妹的主会话「她自己」）：那天每次开会的纪要、想了什么、出处、核对结果；只读 共享/开会/妹妹.jsonl
 //   GET  /brain3d/cortex/<文件>                              皮层网格（third_party/dafeiyu-3d-brain/cortex/，CC BY-SA 3.0，不进公开仓库；没有就 404 说请自行下载）
+//
+//   2026-12-15 三妹（who=sanmei，GPT 做的，程序在 sanmei/）：now / memory 读她自己存的文件（src/daughters-sanmei.js，只读、不带号码），
+//   meta / ops 里多一份 sanmei（模型、思考强度、最近一小时想了几回）；身体、激素、器官、在外面玩这些她没有，回空结果 + 一句「三妹还没接身体」；
+//   写操作（action、回收站还原）对她一律拒绝；/api/live/sanmei 回一条 offline 事件（她没有实时流）。
+//   2026-12-16 白珑有身体了（sanmei/body-tick.mjs）：身体和心情、汇总、各器官、睡眠改成跟姐妹俩同一套读法（data.* 按 who 找 sanmei/state/），
+//   结果过 sanmei.organ / sanmei.body 打码；她确实没有来源的块（抖音、余温、看病、舌头……）回一句具体原因（daughters-sanmei.js 的 SANMEI_WHY）。
+//   衣柜读她 sanmei/home/脑子/作品/衣柜；相册多一本 album=sanmei。写操作照旧一律拒绝（她的程序没有接操作的口子）。
 //
 // 注意：这里的所有说明文字只给老大看。「控制台 / 实时思考 / 花费」这些字眼不许出现在发给她们的提示、工具说明里（测试有源码断言）。
 import fs from 'node:fs';
@@ -39,6 +46,8 @@ import { clip,  readJson, mtimeOf } from './daughters-data.js';
 import { buildSummary } from './daughters-organs.js';
 import { allGames, loadGame, gameView, chessAction } from './chess-game.js'; // 2026-11-05 国际象棋（chess.html）
 import { readMeetings, meetingDays } from './meeting.js'; // 2026-11-06 开会（meeting.html）
+import { createSanmeiView, SANMEI_NO_ACTION, SANMEI_WHY } from './daughters-sanmei.js'; // 2026-12-15 三妹（只读她自己的文件）
+import { appendSanmeiNote, postSanmeiOp, waitSanmeiOp } from './sanmei-ops.js'; // 2026-12-16 白珑的留话、叫醒、让她睡
 
 const STATIC_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -68,7 +77,11 @@ export const PEOPLE = Object.freeze([
   { who: 'fish', name: '小鲸鱼', emoji: '🐳' },
   { who: 'sister', name: '克劳德姐姐', emoji: '📖' }
 ]);
-const WHO = new Set(['fish', 'sister']);
+const WHO = new Set(['fish', 'sister']); // 有身体、能操作的两位；三妹（sanmei）单独处理，见下面 isSanmei
+const isSanmei = (who) => who === 'sanmei'; // 2026-12-15
+const SANMEI_ACTS = new Set(['note', 'wake', 'sleep', 'hormones', 'effort']); // 2026-12-16 白珑能从控制台做的（src/sanmei-ops.js；激素、思考强度改她的 config.json，重启她才生效）
+// 白珑的思考强度是 Codex 的 model_reasoning_effort（sanmei/config.json 的 effort）；最低 medium（11-09 老大），Codex 没有 max 这档
+export const SANMEI_EFFORTS = Object.freeze(['medium', 'high', 'xhigh']);
 const ACTIONS = new Set(['note', 'wake', 'sleep', 'hormones', 'effort']);
 const EFFORTS = new Set(['medium', 'high', 'xhigh', 'max']); // 2026-11-09 老大：最低 medium，没有 low 这档了
 
@@ -112,8 +125,12 @@ const parseJson = (r) => { try { return JSON.parse(r.buf.toString('utf8')); } ca
  * @param {number} [deps.memoryPort]
  * @param {object} [deps.recycle] createRecycleBin(...) 的结果：{ list(who), restore({ who, id }) }（没有就回收站两个接口回 503）
  * @param {() => number} [deps.now]
+ * @param {string} [deps.sanmeiDir] 三妹的程序目录（默认 <项目>/sanmei）
+ * @param {() => Promise<boolean|null>} [deps.sanmeiProcCheck] 查三妹进程在不在（测试可注入；默认 PowerShell 查 node 进程命令行）
  */
-export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, sister = {}, memoryPort = 3210, recycle = null, chessDir = '', honestyDir = publicDir ? path.join(publicDir, '..', 'workspace', '妈妈', '每日核对') : '', meetingRoot = publicDir ? path.join(publicDir, '..') : '', now = () => Date.now() } = {}) {
+export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, sister = {}, memoryPort = 3210, recycle = null, chessDir = '', honestyDir = publicDir ? path.join(publicDir, '..', 'workspace', '妈妈', '每日核对') : '', meetingRoot = publicDir ? path.join(publicDir, '..') : '', sanmeiDir = publicDir ? path.resolve(publicDir, '..', 'sanmei') : '', sanmeiProcCheck, now = () => Date.now() } = {}) {
+  // 2026-12-15 三妹那一栏：只读 sanmei/ 下她自己的文件
+  const sanmei = createSanmeiView({ dir: sanmeiDir, now, ...(sanmeiProcCheck === undefined ? {} : { procCheck: sanmeiProcCheck }) });
   // 姐姐本地小服务的端口：sister/config.json 的 liveServer.port，没配就 3101
   const chessRoot = chessDir || path.resolve(publicDir || '.', '..'); // 棋局在 <项目>/共享/棋局/
   const sisterPortNow = () => (typeof sister.port === 'function' ? Number(sister.port()) : Number(sister.port)) || Number(readJson(sister.configFile || '')?.liveServer?.port) || 3101;
@@ -161,17 +178,21 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
       now: now(), skewMs: data.skew(), bjDay: data.bjDay(now()),
       people: PEOPLE,
       links: { brain: '/brain.html', brain3d: '/brain3d/index.html', body: '/body.html', library: '/library.html', home: '/home.html', home3d: '/home3d.html', soul: '/soul.html', chess: '/chess.html', meeting: '/meeting.html', all: '/daughters.html', old: '/' },
-      hormones: { fish: Boolean(fish.hormonesEnabled?.()), sister: sn.hormonesEnabled ?? (sc.hormones?.enabled !== false) },
+      hormones: { fish: Boolean(fish.hormonesEnabled?.()), sister: sn.hormonesEnabled ?? (sc.hormones?.enabled !== false), sanmei: sanmei.meta().hormonesEnabled ?? null },
       effort: {
         fish: fish.effort?.() ?? null,
-        sister: { effort: sn.effort ?? sc.effort ?? 'medium', replyEffort: sn.replyEffort ?? sc.replyEffort ?? 'medium', options: [...EFFORTS] }
+        sister: { effort: sn.effort ?? sc.effort ?? 'medium', replyEffort: sn.replyEffort ?? sc.replyEffort ?? 'medium', options: [...EFFORTS] },
+        sanmei: sanmeiEffortMeta() // 2026-12-16 白珑：config 里的 effort，改了重启她才生效
       },
       sisterLive: Boolean(sn.live),
+      sanmei: sanmei.meta(), // 2026-12-15 三妹：模型、思考强度、最近一小时想了几回（只读）
       organs: Object.entries(data.organs || {}).map(([key, o]) => ({ key, title: o.title }))
     };
   }
 
   async function nowOf(who) {
+    if (isSanmei(who)) return sanmei.now(); // 2026-12-15
+
     if (who === 'fish') {
       const base = fish.now?.() || {};
 
@@ -184,6 +205,8 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
   }
 
   async function bodyOf(who) {
+    if (isSanmei(who)) return sanmei.body({ ok: true, who, at: now(), mood: data.mood(who), hormones: data.hormones(who, { enabled: null }) }); // 2026-12-16 白珑有身体了：激素读她的，心情她不记分数（换具体原因）
+
     const enabled = who === 'fish' ? Boolean(fish.hormonesEnabled?.()) : (await sisterNow()).hormonesEnabled ?? null;
 
     return { ok: true, who, at: now(), mood: data.mood(who), hormones: data.hormones(who, { enabled }) };
@@ -191,6 +214,17 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
 
   /** 人体总览页的小窗口：只用现成的读法拼起来（此刻、心情、激素、身体、神经、关系、耳朵），哪块读不到那一项就是「还没有数据」，不抛错。 */
   async function summaryOf(who) {
+    if (isSanmei(who)) { const r = sanmei.mask(await summaryCore(who)); // 2026-12-16 白珑有身体了，汇总照样拼（读不到的那项就是「还没有数据」）
+
+      if (r.mood && r.mood.ok === false) r.mood = { ...r.mood, reason: SANMEI_WHY.mood };
+
+      return r; }
+
+    return summaryCore(who);
+  }
+
+  async function summaryCore(who) {
+
     const safe = async (fn) => { try { return await fn(); } catch (error) { return { ok: false, reason: `暂时读不到：${clip(error?.message ?? error, 80)}` }; } };
 
     const [nowR, moodR, hormR, vitals, nerves, bonds, ear, core, tongue, voice, eyes, larynx, nose, hippocampus] = await Promise.all([
@@ -216,6 +250,7 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
   async function ops() {
     const [mem, dy, sn] = await Promise.all([data.pingMemory(), data.pingDouyin(), sisterNow()]);
     const f = fish.online?.() || {};
+    const sm = sanmei.ops();
 
     return {
       ok: true, at: now(),
@@ -224,14 +259,32 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
         dsh: { ok: Boolean(f.dshReady), mode: f.mode || '', paused: Boolean(f.paused) },
         memory: mem,
         douyin: dy,
-        sister: { ok: Boolean(sn.live), reason: sn.live ? '' : '姐姐的进程没有回应' }
+        sister: { ok: Boolean(sn.live), reason: sn.live ? '' : '姐姐的进程没有回应' },
+        sanmei: sm.ok ? sm.online : { ok: null, reason: sm.reason } // 2026-12-15 三妹
       },
       context: { fish: fish.context?.() || [], sister: sn.context || null },
-      errors: { fish: data.errors('fish'), sister: data.errors('sister') },
+      errors: { fish: data.errors('fish'), sister: data.errors('sister'), sanmei: sanmei.errors() },
       mailbox: data.mailbox(),
-      cost: { fish: data.cost('fish'), sister: data.cost('sister') },
+      cost: { fish: data.cost('fish'), sister: data.cost('sister'), sanmei: { ok: false, reason: '三妹用本机 Codex，这里不记花费' } },
+      sanmei: sm, // 2026-12-15 三妹：模型、思考强度、最近一小时想了几回、在不在线
       honesty: honestyDir ? latestSummary(honestyDir) : null // 2026-11-05 每日核对（scripts/daily-honesty-check.mjs 写的最新一份摘要，只读）
     };
+  }
+
+  /** 白珑那一栏的各块（只读）；不归这里的（meta、ops……）回 null，交给下面照常走。 */
+  async function sanmeiBlock(key) {
+    try {
+      if (key === 'now') return sanmei.now();
+      if (key === 'memory') return sanmei.memory();
+      if (key === 'body') return await bodyOf('sanmei');
+      if (key === 'summary') return await summaryOf('sanmei');
+      if (key === 'outside') return sanmei.outside(data.outside ? data.outside('sanmei') : null); // 12-16 读她自己的随便逛、B 站
+      if (key === 'beliefs') return sanmei.organ('beliefs', data.beliefs ? await data.beliefs('sanmei') : null); // 12-16 她的经历库夜里整理接上了
+      if (key === 'wardrobe') return data.wardrobe ? sanmei.mask(data.wardrobe.list('sanmei')) : { ok: false, reason: '衣柜还没接上' };
+      if (/^[a-z][a-z0-9-]{0,20}$/.test(key) && Object.hasOwn(data.organs || {}, key)) return sanmei.organ(key, await data.organs[key].read('sanmei'));
+    } catch (error) { return { ok: false, who: 'sanmei', reason: `暂时读不到：${clip(error?.message ?? error, 120)}` }; }
+
+    return null;
   }
 
   // ── 操作 ──────────────────────────────────────────────────────────────────
@@ -248,9 +301,80 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
     return a;
   }
 
+  // 2026-12-16 白珑的 config.json（激素开关、思考强度）。她的程序起的时候读一次，所以改了要重启她。
+  const sanmeiConfigFile = () => (sanmeiDir ? path.join(sanmeiDir, 'config.json') : '');
+  function sanmeiEffortMeta() {
+    const c = readJson(sanmeiConfigFile()) || {};
+
+    return { effort: typeof c.effort === 'string' ? clip(c.effort, 20) : null, options: [...SANMEI_EFFORTS], restartNeeded: true };
+  }
+
+  /** 改她 config.json 里的一项（读出来整份改一处再写回，先写临时文件再换名，别的字段原样留着）。 */
+  function setSanmeiConfig(action, body, a) {
+    if (action === 'hormones' && body.enabled !== true && body.enabled !== false) return [400, { ok: false, error: 'enabled 要是 true 或 false' }];
+    if (action === 'effort' && !SANMEI_EFFORTS.includes(a.effort)) return [400, { ok: false, error: `白珑的思考强度要是 ${SANMEI_EFFORTS.join(' / ')} 之一（Codex 的 reasoning effort）` }];
+
+    const file = sanmeiConfigFile();
+    const c = readJson(file);
+
+    if (!c || typeof c !== 'object') return [500, { ok: false, error: '读不到白珑的 config.json，这次没有改' }];
+
+    let what;
+
+    if (action === 'hormones') {
+      c.hormones = { ...(c.hormones && typeof c.hormones === 'object' ? c.hormones : {}), enabled: body.enabled };
+      what = `激素${body.enabled ? '打开' : '关掉'}了`;
+    } else {
+      c.effort = a.effort;
+      what = `思考强度改成 ${a.effort} 了`;
+    }
+
+    try {
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, `${JSON.stringify(c, null, 2)}\n`);
+      fs.renameSync(tmp, file);
+    } catch (error) { return [500, { ok: false, error: `没写进去：${clip(error?.message ?? error, 120)}` }]; }
+
+    return [200, { ok: true, restartNeeded: true, message: `${what}（写进了 sanmei/config.json）。她的程序起的时候才读，要重启她才生效。` }];
+  }
+
+  /**
+   * 2026-12-16 白珑的写操作：她的程序（sanmei/sanmei.mjs）没有本地服务，走文件（src/sanmei-ops.js）——
+   * 留话直接写进她的 留言.jsonl（下一回合看到）；叫醒、让她睡写一行指令，她的程序五秒看一次、做完写回结果，这里最多等 12 秒。
+   */
+  async function actSanmei(body) {
+    const action = String(body.action || '');
+
+    if (!SANMEI_ACTS.has(action)) return [400, { ok: false, error: SANMEI_NO_ACTION }];
+    if (!sanmeiDir) return [500, { ok: false, error: '不知道白珑的程序在哪（sanmeiDir 没给）' }];
+
+    const a = cleanAction(body);
+    const stateDir = path.join(sanmeiDir, 'state');
+
+    if (action === 'hormones' || action === 'effort') return setSanmeiConfig(action, body, a);
+
+    if (action === 'note') {
+      if (!a.text) return [400, { ok: false, error: '留话不能是空的' }];
+
+      try { appendSanmeiNote(stateDir, { from: '老大', text: a.text, now: now() }); } catch (error) { return [500, { ok: false, error: `留话没写进去：${clip(error?.message ?? error, 120)}` }]; }
+
+      return [200, { ok: true, message: '留话放进她的留言了，她下一回合看得到（睡着的话醒来看）' }];
+    }
+
+    if (action === 'sleep' && !(a.hours > 0)) return [400, { ok: false, error: '要睡几个小时（0.5 到 14）' }];
+
+    const { id } = postSanmeiOp(stateDir, { action, hours: a.hours, now: now() });
+    const r = await waitSanmeiOp(stateDir, id);
+
+    if (!r) return [502, { ok: false, error: '白珑的程序没有回应（可能没开，或正在重启）；十分钟内她起来了还会照做' }];
+
+    return [r.ok ? 200 : 400, { ok: r.ok, message: r.message, ...(r.ok ? {} : { error: r.message }) }];
+  }
+
   async function act(body) {
     const who = String(body.who || '');
 
+    if (isSanmei(who)) return actSanmei(body); // 2026-12-16 白珑：留话、叫醒、让她睡、激素开关、思考强度（后两样改 config，重启她才生效）
     if (!WHO.has(who)) return [400, { ok: false, error: 'who 要是 fish 或 sister' }];
 
     const action = String(body.action || '');
@@ -314,11 +438,11 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
     out.end();
   }
 
-  const BRAINS = new Set(['whale', 'sister']);
+  const BRAINS = new Set(['whale', 'sister', 'sanmei']); // 2026-12-16 白珑的大脑页（只读；记忆服务还没认她时回服务自己的话）
   async function brainProxy(url, sendJson, res, node) {
     const brain = String(url.searchParams.get('brain') || '');
 
-    if (!BRAINS.has(brain)) { sendJson({ ok: false, error: 'brain 要是 whale 或 sister' }, 400);
+    if (!BRAINS.has(brain)) { sendJson({ ok: false, error: 'brain 要是 whale、sister 或 sanmei' }, 400);
 
  return; }
 
@@ -390,7 +514,7 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
   /** 衣柜里的一张图（2026-11-05）：只认她衣柜文件夹里登记过的那几张，文件名不许带路径。 */
   function serveWardrobeImage(url, res, sendJson, headers) {
     const who = String(url.searchParams.get('who') || '');
-    const file = WHO.has(who) ? data.wardrobe?.imagePath(who, url.searchParams.get('name')) : '';
+    const file = WHO.has(who) || isSanmei(who) ? data.wardrobe?.imagePath(who, url.searchParams.get('name')) : ''; // 2026-12-16 白珑的衣柜也认
     let st;
 
     try { st = file ? fs.statSync(file) : null; } catch { st = null; }
@@ -407,7 +531,8 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
   /** 3D 的家点她弹出的人设图：只认这几张固定的（完整设定图、Q 版三视图），别的一律不给。 */
   const PERSONA_FILES = Object.freeze({
     fish: { sheet: ['家', '小鲸鱼', '形象图', 'sheet.png'], q: ['家', '小鲸鱼', '形象图', 'Q版三视图.png'] },
-    sister: { sheet: ['sister', 'home', '人设', '设定图全图.jpg'], q: ['sister', 'home', '人设', 'Q版三视图.png'] }
+    sister: { sheet: ['sister', 'home', '人设', '设定图全图.jpg'], q: ['sister', 'home', '人设', 'Q版三视图.png'] },
+    sanmei: { sheet: ['sanmei', 'assets', 'small-three-view.jpg'], q: ['sanmei', 'assets', 'small-chibi.jpg'] } // 2026-12-16 三妹白珑：三视图、Q 版图（她还没有 Q 版三视图）
   });
   function servePersonaImage(url, res, sendJson, headers) {
     const who = String(url.searchParams.get('who') || ''), kind = String(url.searchParams.get('kind') || 'sheet');
@@ -532,6 +657,14 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
 
  return true; }
 
+    // 2026-12-15 三妹没有实时流：回一条 offline 事件（200，不回错误码，免得 EventSource 一直报错），retry 拉长到一分钟
+    if (p === '/api/live/sanmei' && method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
+      res.end(`retry: 60000\n\nevent: offline\ndata: ${JSON.stringify({ reason: SANMEI_WHY.live })}\n\n`);
+
+      return true;
+    }
+
     if ((p === '/api/brain/graph' || p === '/api/brain/graph/node') && method === 'GET') { await brainProxy(url, sendJson, res, p.endsWith('/node'));
 
  return true; }
@@ -616,6 +749,10 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
 
  return true; }
 
+      if (isSanmei(String(body.who || ''))) { sendJson({ ok: false, error: `${SANMEI_WHY.recycle}，没有能还原的` }, 400);
+
+ return true; }
+
       if (!recycle) { sendJson({ ok: false, error: '回收站这会儿接不上' }, 503);
 
  return true; }
@@ -687,6 +824,10 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
     if (p === '/api/daughters/recycle') {
       const w = String(url.searchParams.get('who') || '');
 
+      if (isSanmei(w)) { sendJson(sanmei.none('recycle'));
+
+ return true; }
+
       if (!WHO.has(w)) { sendJson({ ok: false, error: 'who 要是 fish 或 sister' }, 400);
 
  return true; }
@@ -702,6 +843,16 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
 
     const who = String(url.searchParams.get('who') || '');
     const organKey = p.slice('/api/daughters/'.length);
+    // 2026-12-15 三妹：要 who 的块里，此刻、记忆读她自己的文件。
+    // 2026-12-16 白珑有身体了：身体、汇总、器官跟姐妹俩同一套读法（结果打码）；在外面玩、信念她没有来源，回具体原因
+    if (isSanmei(who)) {
+      const sm = await sanmeiBlock(organKey);
+
+      if (sm) { sendJson(sm);
+
+ return true; }
+    }
+
     const needWho = () => { if (!WHO.has(who)) { sendJson({ ok: false, error: 'who 要是 fish 或 sister' }, 400);
 
  return false; }
@@ -732,7 +883,7 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
       break;
       }
 
-      case '/api/daughters/wardrobe': { if (needWho()) sendJson(data.wardrobe ? data.wardrobe.list(who) : { ok: false, reason: '衣柜还没接上' });
+      case '/api/daughters/wardrobe': { if (isSanmei(who) || needWho()) /* 12-16 白珑的衣柜也给看 */ sendJson(data.wardrobe ? data.wardrobe.list(who) : { ok: false, reason: '衣柜还没接上' });
  
       break;
       }
@@ -783,7 +934,7 @@ export function createDaughtersConsole({ data, live, publicDir, isAuthed, fish, 
     return true;
   }
 
-  return { handle, meta, nowOf, bodyOf, summaryOf, ops, act, sisterNow };
+  return { handle, meta, nowOf, bodyOf, summaryOf, ops, act, sisterNow, sanmei };
 }
 
 /** 小鲸鱼 / 姐姐的 sister.log 之类日志的最后几行（给测试和别处用）。 */

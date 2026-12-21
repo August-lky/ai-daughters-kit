@@ -20,7 +20,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 // ① 小工具
 {
-  assert.equal(maskNumbers('QQ 10178 在群里，BV1rjJq6REW9，4 个 1234'), 'QQ ••••••0671 在群里，BV1rjJq6REW9，4 个 1234', '五位以上的数字只留末四位，短数字和 BV 号不动');
+  assert.equal(maskNumbers('QQ 10200 在群里，BV1rjJq6REW9，4 个 1234'), 'QQ ••••••0671 在群里，BV1rjJq6REW9，4 个 1234', '五位以上的数字只留末四位，短数字和 BV 号不动');
   assert.equal(sessionLabel('老大'), '老大私聊');
   assert.equal(sessionLabel('群小房子'), '群「小房子」');
   assert.equal(sessionLabel('私聊阿花'), '私聊 阿花');
@@ -46,7 +46,7 @@ const SKEW = 3 * 3600e3; // 本机比真实时间快 3 小时
 /** 北京时间 'YYYY-MM-DD HH:MM:SS' → 本机毫秒（带上时钟偏差）。 */
 const hostMs = (bj) => Date.parse(`${bj.replace(' ', 'T')}+08:00`) + SKEW;
 const features = { expectation: { mean: 4.333, max: 9.97, peaks: [1, 2, 3], resolvedShare: 1 }, tension: { mean: 0.49, max: 1, resolutions: 8, cadences: 3, tonicShare: 0.224 }, rhythm: { tempo: 167.2, syncopationShare: 0.098, weakAccentShare: 0.542 }, consonance: { chordToneShare: 0.724, clashShare: 0.155 }, leap: { maxSemitones: 8, leapShare: 0.404 }, dynamics: { loudRange: 0.428 } };
-const row = (bj, over = {}) => ({ at: new Date(hostMs(bj)).toISOString(), who: 'fish', source: 'bili', title: '一首歌', start: 60, seconds: 45, engine: 'gpu', took: 33.3, facts: ['旋律轮廓：整体往上走', '重复：QQ 10178 出现 3 次'], image: path.join(imageDir, 'a-fish.png'), ear: '配乐：电子', features, ...over });
+const row = (bj, over = {}) => ({ at: new Date(hostMs(bj)).toISOString(), who: 'fish', source: 'bili', title: '一首歌', start: 60, seconds: 45, engine: 'gpu', took: 33.3, facts: ['旋律轮廓：整体往上走', '重复：QQ 10200 出现 3 次'], image: path.join(imageDir, 'a-fish.png'), ear: '配乐：电子', features, ...over });
 const rows = [
   row('2026-10-30 10:51:43'), // 0 小鲸鱼：10:51:43 听的
   row('2026-10-30 10:55:55', { who: 'sister', image: path.join(imageDir, 'b-sister.png'), source: 'douyin' }), // 1 姐姐：10:55:55
@@ -66,7 +66,7 @@ fs.mkdirSync(sisChat, { recursive: true });
 fs.writeFileSync(path.join(fishChat, '2026-10-30-老大.md'), [
   '# 小鲸鱼和老大（10月30日 周五）', '',
   '- 10:50 **老大**：早上好', '- 10:50 **小鲸鱼**：妈妈说读谱现在能带上音色和情绪了，我这就去试一次', // 听之前最后开口的会话 = 老大私聊
-  '- 10:52 **小鲸鱼**：试完了。1:10 那一小节整段是空的', '- 10:52 **老大**：怎么样', '- 10:53 **小鲸鱼**：好听。QQ 10178 也说好', '- 10:58 **小鲸鱼**：第四条不该出现', '- 11:30 **小鲸鱼**：太晚了'
+  '- 10:52 **小鲸鱼**：试完了。1:10 那一小节整段是空的', '- 10:52 **老大**：怎么样', '- 10:53 **小鲸鱼**：好听。QQ 10200 也说好', '- 10:58 **小鲸鱼**：第四条不该出现', '- 11:30 **小鲸鱼**：太晚了'
 ].join('\n'));
 fs.writeFileSync(path.join(fishChat, '2026-10-30-群小房子.md'), [
   '# 小鲸鱼在群「小房子」', '',
@@ -95,7 +95,7 @@ const data = createDaughtersData({ brains, stateDir, sisterStateDir: path.join(w
   assert.deepEqual(first.image, { name: 'a-fish.png', state: 'ok' });
   assert.equal(first.numbers.surprise.mean, 4.33, '意外度只留两位小数'); assert.equal(first.numbers.surprise.max, 9.97); assert.equal(first.numbers.surprise.peaks, 3);
   assert.equal(first.numbers.tension.mean, 0.49); assert.equal(first.numbers.tension.max, 1); assert.equal(first.numbers.rhythm.tempo, 167);
-  assert.ok(first.facts.every((x) => !x.includes('10178')), '事实行里的号码也打码');
+  assert.ok(first.facts.every((x) => !x.includes('10200')), '事实行里的号码也打码');
   assert.equal(first.ear, '配乐：电子');
   assert.equal(f.list.find((x) => x.at === hostMs('2026-10-29 23:58:20')).image.state, 'ok', '23:58 那条的图还在');
   ok('读取：只给本人的、时间倒序、来源和引擎、调参数字、事实行打码、读不出的行跳过');
@@ -127,7 +127,7 @@ const data = createDaughtersData({ brains, stateDir, sisterStateDir: path.join(w
   assert.ok(!JSON.stringify(a).includes('第四条'), '只取前 3 条');
   // 把 3 条放宽看全：号码打码、十分钟以外不算
   const all = createEarOrgan({ heardFile: path.join(stateDir, 'heard-music.jsonl'), imageDir, chatDirOf: () => fishChat, skewMs: () => SKEW }).said('fish', hostMs('2026-10-30 10:52:10'));
-  assert.ok(all.list.every((m) => !m.text.includes('10178')) && all.list.some((m) => m.text.includes('••••••0671')), '她说的话里的号码打码（只留末四位）');
+  assert.ok(all.list.every((m) => !m.text.includes('10200')) && all.list.some((m) => m.text.includes('••••••0671')), '她说的话里的号码打码（只留末四位）');
   ok('她听完说了什么：十分钟内、前 3 条、只算她自己、同分钟的会话排序、不说别人的');
 }
 

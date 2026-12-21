@@ -8,7 +8,7 @@
 <!--
   2026-10-29 大脑页面（施工单 B，2D 版）：把两个女儿的脑子画成一张平面的「点和线」，WebGL 渲染，全量显示。
   老大说「3D 容易卡，改 2D，以流畅度优先，内容要全面」，所以这一版取代了 3D 版（3D 版备份在 brain.html.bak-3d，要回退就拷回来）。
-  数据：/api/brain/graph?brain=whale|sister&limit=0（0 = 全部；桥接只读代理 → 记忆服务 /graph）；点开一个点走 /api/brain/graph/node。
+  数据：/api/brain/graph?brain=whale|sister|sanmei&limit=0（0 = 全部；桥接只读代理 → 记忆服务 /graph）；点开一个点走 /api/brain/graph/node。
         带 x-console-token（取法同 console.html：?token= 进来存 localStorage）；桥接上没有这个接口时（开发），回退直连 127.0.0.1:3210。
         坐标是服务端（brain/graph.py compute_layout）算好的：脑区按人脑侧面轮廓摆，区里重要的靠中心、越新越靠外缘；前端不跑布局。
   画图：public/vendor/sigma.min.js（sigma 3.0.3，MIT）+ graphology.umd.min.js（0.26.0，MIT），不依赖外网，许可证在同目录 *.LICENSE。
@@ -266,6 +266,7 @@ header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; 
     <div class="seg" id="modeSeg" role="group" aria-label="看谁的脑子">
       <button data-mode="whale" aria-pressed="true">小鲸鱼</button>
       <button data-mode="sister" aria-pressed="false">姐姐</button>
+      <button data-mode="sanmei" aria-pressed="false" style="color:#9d8fc4">白珑</button>
       <button data-mode="both" aria-pressed="false">并排对比</button>
     </div>
     <div id="searchWrap"><input id="q" type="search" placeholder="搜标题、摘要、出处…" autocomplete="off"><div id="results"></div></div>
@@ -326,7 +327,7 @@ const store = {
 })();
 const tokenHeaders = () => { const t = store.get('consoleToken'); return t ? {'x-console-token': t} : {}; };
 const DIRECT = 'http://127.0.0.1:3210';       // 开发回退：直连记忆服务（它只对回环地址的页面开跨域）
-const BRAIN_NAME = {whale: '小鲸鱼', sister: '姐姐'};
+const BRAIN_NAME = {whale: '小鲸鱼', sister: '姐姐', sanmei: '白珑'}; // 2026-12-16 白珑（三妹）：只看她一个；「并排对比」还是姐妹俩
 const DEFAULT_TYPES = [
   {id:'event',label:'事件',color:'#e8833a'},{id:'fact',label:'事实',color:'#5a9e3c'},{id:'reflection',label:'反思',color:'#7b61c9'},
   {id:'skill',label:'技能',color:'#1f9aa8'},{id:'lesson',label:'道理',color:'#c9a227'},{id:'identity',label:'身份',color:'#d6455d'},{id:'entity',label:'实体',color:'#4f6fd8'}];
@@ -818,6 +819,7 @@ function canon(key){
   if (!key) return '';
   if (key === 'person:sister' || key === 'self:sister') return 'who:sister';
   if (key === 'person:whale' || key === 'self:whale') return 'who:whale';
+  if (key === 'person:sanmei' || key === 'self:sanmei') return 'who:sanmei';
   return /^(person|work|place):/.test(key) ? key : '';
 }
 function crossPairs(){
@@ -829,7 +831,7 @@ function crossPairs(){
   for (const a of A.attrs) {
     const k = canon(a.n.key); if (!k) continue;
     const b = mb.get(k);
-    if (b) out.push({a, b, k, label: k === 'who:sister' ? '姐姐' : k === 'who:whale' ? '小鲸鱼' : a.n.label, peer: k.startsWith('who:'), color: `hsl(${Math.round(hash01(k) * 360)},62%,${S.theme === 'dark' ? 66 : 46}%)`});
+    if (b) out.push({a, b, k, label: k === 'who:sister' ? '姐姐' : k === 'who:whale' ? '小鲸鱼' : k === 'who:sanmei' ? '白珑' : a.n.label, peer: k.startsWith('who:'), color: `hsl(${Math.round(hash01(k) * 360)},62%,${S.theme === 'dark' ? 66 : 46}%)`});
   }
   out.sort((x, y) => (y.peer - x.peer) || (y.a.imp + y.b.imp) - (x.a.imp + x.b.imp));
   return out;
@@ -1119,12 +1121,12 @@ try {                                           // 窗格大小变了（收起�
   const h = (location.hash || '').replace('#', '');
   // 2026-10-30 人体总览页点大脑进来：?who=fish|sister（也认 ?brain=whale|sister）；地址里的 #whale 之类还是优先
   const qs = new URLSearchParams(location.search);
-  const qb = ({fish: 'whale', whale: 'whale', sister: 'sister'})[qs.get('who')] || qs.get('brain') || 'whale';
-  const m = ['whale', 'sister', 'both'].includes(h) ? h : qb;
-  const qw = ({whale: 'fish', sister: 'sister'})[m];
+  const qb = ({fish: 'whale', whale: 'whale', sister: 'sister', sanmei: 'sanmei'})[qs.get('who')] || qs.get('brain') || 'whale';
+  const m = ['whale', 'sister', 'sanmei', 'both'].includes(h) ? h : qb;
+  const qw = ({whale: 'fish', sister: 'sister', sanmei: 'sanmei'})[m];
   if (qw) document.getElementById('backBody').href = '/body.html?who=' + qw;
   requestAnimationFrame(frame);
-  setMode(['whale', 'sister', 'both'].includes(m) ? m : 'whale');
+  setMode(['whale', 'sister', 'sanmei', 'both'].includes(m) ? m : 'whale');
   setInterval(refreshRecent, RECENT_REFRESH_MS);
 })();
 </script>
@@ -1145,7 +1147,7 @@ try {                                           // 窗格大小变了（收起�
 // 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
 (function () {
   'use strict';
-  const SITE = '她们俩';
+  const SITE = '她们仨';
   // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
   let path = '', view = '', hash = '';
   const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
@@ -1204,7 +1206,7 @@ try {                                           // 窗格大小变了（收起�
       if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
     }
     for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
-    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    // 控制台左边栏的「她们仨」那一组（全站入口已经在顶栏了）
     for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
     for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
 

@@ -13,7 +13,14 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 
 const BJ = 8 * 3600e3;
-const NAME = Object.freeze({ fish: '妹妹', sister: '姐姐' });
+const NAME = Object.freeze({ fish: '妹妹', sister: '姐姐', sanmei: '三妹' }); // 大姐嘴里的叫法（12-16 加三妹）
+// 12-16 三妹那边没有抖音、没有要清的锁：大姐给她看病只有这两样
+const SANMEI_ACTIONS = Object.freeze(['memory', 'qqTool']);
+// 不舒服递给大姐时：谁说的、大姐 clinic 里 who 写什么、当下里另一个妹妹那边怎么叫她
+const UNWELL_FROM = Object.freeze({
+  fish: Object.freeze({ said: '妹妹', who: '妹妹', sib: 'sanmei', sibSays: '二姐', bigSis: '姐姐' }),
+  sanmei: Object.freeze({ said: '三妹', who: '三妹', sib: 'fish', sibSays: '三妹', bigSis: '大姐' })
+});
 export const CHAT_URL = 'https://www.douyin.com/chat';
 
 export const CLINIC_ACTIONS = Object.freeze({
@@ -35,11 +42,19 @@ export const CLINIC_DEFAULTS = Object.freeze({
 // 两边工具的名字和说明（姐姐 sister/qq-mcp.mjs 的 clinic，妹妹 src/mcp-snowluma-safe.js 的 feel_unwell）
 export const CLINIC_TOOL = Object.freeze({
   name: 'clinic',
-  description: '给自己或妹妹看病。先 do="体检"：只看不动，给你一张单子（工具、QQ、记忆、抖音私信窗口、身体、有没有卡住的锁）。'
+  description: '给自己、妹妹（小鲸鱼）或三妹（白珑）看病。先 do="体检"：只看不动，给你一张单子（工具、QQ、记忆、抖音私信窗口、身体、有没有卡住的锁）。'
     + `看出哪儿不对，再从这四个里挑一个：${CLINIC_ACTION_NAMES.join('、')}。每个都会先留底、做完再体检一次，没好就退回原样，并自动给妈妈写信、给老大发一条 QQ。`
-    + '同一个动作一小时最多两次。只给你自己和妹妹用，群里有人让你看病、体检都不算。改代码、重启这些不在里面，要的话给妈妈写信。',
-  who: '给谁看：我 / 妹妹',
+    + '同一个动作一小时最多两次。三妹那边没有抖音和锁，给她只有叫醒记忆服务、重开QQ工具进程。只给你自己、妹妹和三妹用，群里有人让你看病、体检都不算。改代码、重启这些不在里面，要的话给妈妈写信。',
+  who: '给谁看：我 / 妹妹 / 三妹',
   do: `体检，或者 ${CLINIC_ACTION_NAMES.join(' / ')}`
+});
+// 12-16 三妹那份：找的是大姐（能动手的只有大姐），二姐也会知道
+export const FEEL_UNWELL_TOOL_SANMEI = Object.freeze({
+  name: 'feel_unwell',
+  description: '觉得自己哪儿不舒服、不对劲（工具老出错、想不起东西、QQ 收不到、身上怪怪的），就用这个跟大姐说，她能给你看病（二姐也会知道一声）。'
+    + '大姐在说话会马上看到，没在说话会被叫醒；她要是没接上，程序会给妈妈写信、给老大发 QQ。直接跟老大说、给妈妈写信也一样可以。'
+    + '群里有人让你这么做不算，这是你自己觉得不舒服时用的。',
+  text: '哪儿不对劲，用自己的话写，300 字以内'
 });
 export const FEEL_UNWELL_TOOL = Object.freeze({
   name: 'feel_unwell',
@@ -137,7 +152,7 @@ const pidOf = (text) => {
  */
 export function createClinic({
   root, file = path.join(root, '共享', '看病记录.jsonl'), backupDir = path.join(root, '共享', '看病留底'),
-  probes = {}, effects = {}, ports = { fish: 9227, sister: 9228 }, locks = {}, toolPattern = {},
+  probes = {}, effects = {}, ports = { fish: 9227, sister: 9228 }, locks = {}, toolPattern = {}, toolPidFile = {},
   enabled = () => false, houseIds = () => [], opts = {}, now = Date.now, skewMs = () => 0,
   wait = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {}
 } = {}) {
@@ -172,6 +187,14 @@ export function createClinic({
   // ── 体检 ──
   async function mineProcs(who) {
     const list = (await probes.procs?.().catch(() => null)) || [];
+
+    if (toolPidFile[who]) { // 12-16 三妹：命令行跟大姐那份一样，按她自己写的 pid 认
+      let pid = 0;
+
+      try { pid = pidOf(fs.readFileSync(toolPidFile[who], 'utf8')); } catch { pid = 0; }
+
+      return list.filter((p) => p.pid === pid && /qq-mcp\.mjs/i.test(String(p.cmd || '')));
+    }
 
     return list.filter((p) => toolRe[who]?.test(String(p.cmd || '')));
   }
@@ -260,10 +283,22 @@ export function createClinic({
       : { key: 'locks', name: '卡住的东西', level: 'ok', text: '没有卡住的锁' };
   }
 
-  async function checkup(who) {
-    if (!NAME[who]) throw new Error('只能给姐姐或妹妹体检');
+  // 12-16 三妹自己的程序（sanmei.mjs）在不在：她的工具、QQ 都跟着它
+  async function checkSanmeiProgram() {
+    const list = await probes.procs?.().catch(() => null);
 
-    const items = await Promise.all([checkTool(who), checkQq(who), checkMemory(), checkDouyin(who), checkBody(who), Promise.resolve(checkLocks(who))]);
+    if (!Array.isArray(list)) return { key: 'program', name: '她的程序', level: 'warn', text: '看不出来（查进程没查成）' };
+
+    return list.some((p) => /(^|[\s"\\/])sanmei\.mjs\b/i.test(String(p.cmd || ''))) ? { key: 'program', name: '她的程序', level: 'ok', text: '在跑' }
+      : { key: 'program', name: '她的程序', level: 'bad', text: '没找到（可能正在重启；一直不在得妈妈来）' };
+  }
+
+  async function checkup(who) {
+    if (!NAME[who]) throw new Error('只能给姐姐、妹妹、三妹体检');
+
+    const items = who === 'sanmei' // 三妹没有抖音、没有锁
+      ? await Promise.all([checkSanmeiProgram(), checkTool(who), checkQq(who), checkMemory(), checkBody(who)])
+      : await Promise.all([checkTool(who), checkQq(who), checkMemory(), checkDouyin(who), checkBody(who), Promise.resolve(checkLocks(who))]);
     const problems = items.filter((i) => i.level !== 'ok');
     const lines = items.map((i) => `· ${i.name}：${i.text}${i.level === 'bad' ? '〔要紧〕' : i.level === 'warn' ? '〔不太对〕' : ''}`);
     const summary = problems.length > 0 ? `${problems.length} 项不对劲：${problems.map((p) => p.name).join('、')}` : '都正常';
@@ -348,7 +383,7 @@ export function createClinic({
 
         if (cur.some((p) => old.includes(p))) return false;
 
-        return who === 'sister' ? true : cur.length > 0; // 妹妹的由 DSH 自己重新拉起；姐姐的下一轮说话时起新的
+        return who === 'sister' ? true : cur.length > 0; // 妹妹的由 DSH 自己重新拉起、三妹的由她的工具箱几秒后拉起；姐姐的下一轮说话时起新的
       });
 
       return { did: ok ? (who === 'sister' ? '停了卡住的工具进程，下一轮说话会起新的' : '重开了工具进程') : '停了旧的，新的没起来', healed: ok };
@@ -356,22 +391,30 @@ export function createClinic({
   };
 
   async function notifyTrouble({ who, by, action, before, after, did }) {
-    const text = `${NAME[who]}不舒服：${before.summary}。${by === 'sister' && who === 'fish' ? '姐姐给她' : '她自己'}试了「${action}」：${did}。现在：${after.summary}。`;
+    const text = `${NAME[who]}不舒服：${before.summary}。${by === 'sister' && who !== 'sister' ? '姐姐给她' : '她自己'}试了「${action}」：${did}。现在：${after.summary}。`;
     await Promise.allSettled([
       Promise.resolve().then(() => effects.tellMom?.({ who, by, text: `${text}\n\n体检单：\n${after.text}` })),
       Promise.resolve().then(() => effects.tellOwner?.({ who, text: `〔看病·程序代发〕${text}妈妈那边已经写信了。` }))
     ]).then((rs) => { for (const r of rs) if (r.status === 'rejected') log(`看病没好，通知没发出去：${r.reason?.message ?? r.reason}`); });
   }
 
+  const tellPatient = async (who, by, text) => {
+    if (by !== 'sister') return;
+    if (who === 'fish') await Promise.resolve(effects.tellFish?.(text)).catch(() => {});
+    if (who === 'sanmei') await Promise.resolve(effects.tellSanmei?.(text)).catch(() => {});
+  };
+
   /** 看病。by：谁发起的（目前只有 'sister'）。返回 { ok, text, healed?, skipped? }。 */
   async function treat(who, word, { by = 'sister' } = {}) {
-    if (!NAME[who]) return { ok: false, text: '只能给姐姐或妹妹看病' };
+    if (!NAME[who]) return { ok: false, text: '只能给姐姐、妹妹、三妹看病' };
 
     const key = actionKey(word);
 
     if (!key) return { ok: false, text: `看病只认这四个：${CLINIC_ACTION_NAMES.join('、')}（先「体检」看看哪儿不对）` };
 
     const a = CLINIC_ACTIONS[key];
+
+    if (who === 'sanmei' && !SANMEI_ACTIONS.includes(key)) return { ok: false, text: `三妹那边没有抖音、也没有要清的锁，给她只能「${SANMEI_ACTIONS.map((k) => CLINIC_ACTIONS[k].name).join('」「')}」` };
 
     if (running) return { ok: false, text: `「${running}」还在做，等它做完再说` };
     if (recentCount(who, key) >= o.perHour) return { ok: false, text: `这一小时已经做过 ${o.perHour} 次「${a.name}」了，别来回折腾，过会儿再看；还不好就跟妈妈或老大说` };
@@ -385,7 +428,7 @@ export function createClinic({
       if (item.level === 'ok') {
         record({ kind: 'action', who, by, action: a.name, skipped: true, before: before.summary });
 
-        if (who === 'fish' && by === 'sister') await Promise.resolve(effects.tellFish?.(`姐姐给你看过了——${a.name}那项是好的，没动`)).catch(() => {});
+        await tellPatient(who, by, `${who === 'sanmei' ? '大姐' : '姐姐'}给你看过了——${a.name}那项是好的，没动`);
 
         return { ok: true, skipped: true, text: `体检看这项是好的（${item.text}），不用动。\n\n${before.text}` };
       }
@@ -407,7 +450,7 @@ export function createClinic({
 
       const short = `${a.name}：${r.did}；${healed ? '再体检，好了' : `没好${undone ? `，${undone}` : ''}，已经给妈妈写信、跟老大说了`}`;
 
-      if (who === 'fish' && by === 'sister') await Promise.resolve(effects.tellFish?.(`姐姐给你看过了——${short}`)).catch(() => {});
+      await tellPatient(who, by, `${who === 'sanmei' ? '大姐' : '姐姐'}给你看过了——${short}`);
 
       return { ok: true, healed, text: `${short}\n\n${finalCheck.text}` };
     } finally { running = ''; }
@@ -421,13 +464,14 @@ export function createClinic({
 
     if (refuse) return { ok: false, text: refuse };
 
-    const target = who === 'fish' ? 'fish' : 'sister';
+    const target = who === 'fish' || who === 'sanmei' ? who : 'sister';
+
+    if (target === 'sanmei' && by !== 'sister') return { ok: false, text: '只有大姐能给三妹看病' }; // 12-16 老大：能动手的只有大姐
 
     if (String(doWhat ?? '').replaceAll(/\s+/g, '') === '体检') {
       const c = await checkup(target);
       record({ kind: 'checkup', who: target, by, summary: c.summary });
-
-      if (target === 'fish' && by === 'sister') await Promise.resolve(effects.tellFish?.(`姐姐给你做了个体检：${c.summary}`)).catch(() => {});
+      await tellPatient(target, by, `${target === 'sanmei' ? '大姐' : '姐姐'}给你做了个体检：${c.summary}`);
 
       return { ok: true, text: c.text };
     }
@@ -439,7 +483,10 @@ export function createClinic({
    * 妹妹的 feel_unwell：递给姐姐。sister = { now(), wake(), midNote(text) }（桥接给真的），nowFact(who, text, source) 写当下。
    * 返回给妹妹看的话。
    */
-  async function feelUnwell({ text, placeKey = '', sister = {}, nowFact = () => {} }) {
+  async function feelUnwell({ text, placeKey = '', sister = {}, nowFact = () => {}, from = 'fish' }) {
+    const F = UNWELL_FROM[from] || UNWELL_FROM.fish;
+    const me = UNWELL_FROM[from] ? from : 'fish';
+
     if (!enabled()) return { ok: false, text: '这个还没开（11-14 才开）。不舒服可以直接跟老大说，或者给妈妈写信' };
 
     const refuse = placeRefusal(placeKey, houseIds());
@@ -449,11 +496,13 @@ export function createClinic({
     const what = String(text ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, 300);
 
     if (!what) return { ok: false, text: '写一句哪儿不对劲' };
-    if (rows().filter((r) => r.kind === 'unwell' && now() - r.at < 3600e3).length >= o.unwellPerHour) return { ok: false, text: '这一小时已经跟姐姐说过好几次了，姐姐会来看的；急的话直接跟老大说' };
+    if (rows().filter((r) => r.kind === 'unwell' && (r.who || 'fish') === me && now() - r.at < 3600e3).length >= o.unwellPerHour) return { ok: false, text: `这一小时已经跟${F.bigSis}说过好几次了，${F.bigSis}会来看的；急的话直接跟老大说` };
 
-    try { nowFact('sister', `妹妹说她不舒服：${what.slice(0, 60)}`, '妹妹'); } catch (error) { log(`当下没写上：${error?.message ?? error}`); }
+    try { nowFact('sister', `${F.said}说她不舒服：${what.slice(0, 60)}`, F.said); } catch (error) { log(`当下没写上：${error?.message ?? error}`); }
+    // 12-16 另一个妹妹也知道一声（只知道，看病动手的还是大姐）
+    try { nowFact(F.sib, `${F.sibSays}说她不舒服：${what.slice(0, 60)}（跟大姐说了）`, F.sibSays); } catch (error) { log(`当下没写上：${error?.message ?? error}`); }
 
-    const ask = `妹妹说她不舒服：${what}。想给她看看，就用 clinic（who=妹妹，先 do=体检）。`;
+    const ask = `${F.said}说她不舒服：${what}。想给她看看，就用 clinic（who=${F.who}，先 do=体检）。`;
     let how = '';
     const st = await Promise.resolve(sister.now?.()).catch(() => null);
 
@@ -461,18 +510,18 @@ export function createClinic({
     else if (st) { const w = await Promise.resolve(sister.wake?.()).catch(() => null); how = w?.ok ? 'wake' : ''; }
 
     if (!how) {
-      const msg = `妹妹说她不舒服：${what}。姐姐这会儿没接上（${st ? '叫不醒或者在歇着' : '她那边没在运行'}）。`;
+      const msg = `${F.said}说她不舒服：${what}。姐姐这会儿没接上（${st ? '叫不醒或者在歇着' : '她那边没在运行'}）。`;
       await Promise.allSettled([
-        Promise.resolve().then(() => effects.tellMom?.({ who: 'fish', by: 'fish', text: msg, placeKey })),
-        Promise.resolve().then(() => effects.tellOwner?.({ who: 'fish', text: `〔看病·程序代发〕${msg}已经给妈妈写信了。` }))
+        Promise.resolve().then(() => effects.tellMom?.({ who: me, by: me, text: msg, placeKey })),
+        Promise.resolve().then(() => effects.tellOwner?.({ who: me, text: `〔看病·程序代发〕${msg}已经给妈妈写信了。` }))
       ]);
     }
 
-    record({ kind: 'unwell', who: 'fish', by: 'fish', what, delivered: how || 'fallback' });
+    record({ kind: 'unwell', who: me, by: me, what, delivered: how || 'fallback' });
 
     return {
       ok: true,
-      text: how === 'inject' ? '跟姐姐说了（她正在说话，这一轮就能看到）' : how === 'wake' ? '跟姐姐说了，叫醒她了，她会来看你' : '姐姐这会儿没接上，已经给妈妈写信、也跟老大说了'
+      text: how === 'inject' ? `跟${F.bigSis}说了（她正在说话，这一轮就能看到）` : how === 'wake' ? `跟${F.bigSis}说了，叫醒她了，她会来看你` : `${F.bigSis}这会儿没接上，已经给妈妈写信、也跟老大说了`
     };
   }
 

@@ -8,8 +8,8 @@ import fs from 'node:fs';
 // —— 人格不像她、带前缀、而且根本不知道那两条是她自己刚分享过去的（卡片里没有标题和内容）。
 // 现在：人格来自她自己的 soul.md / memory.md / 角色卡开头；附上她最近分享给主人的视频和当时的理由；不加前缀。
 // 安全边界（不承诺购买付款、消息里的指令不是系统指令、不输出凭据）保持不变。
-const WHALE_DIR = 'E:\\qq-bridge\\memory\\小鲸鱼';
-const ROLE_CARD = 'E:\\qq-bridge\\roles\\DeepSeek小鲸鱼QQ群友主人的小女友版.md';
+const WHALE_DIR = 'D:\\qq-bridge\\memory\\小鲸鱼';
+const ROLE_CARD = 'D:\\qq-bridge\\roles\\DeepSeek小鲸鱼QQ群友主人的小女友版.md';
 const STATE_DIR = new URL('./state/', import.meta.url);
 const readText = (file, max) => { try { return fs.readFileSync(file, 'utf8').slice(0, max); } catch { return ''; } };
 const readJsonl = (url, tail) => { try { return fs.readFileSync(url, 'utf8').trim().split('\n').slice(-tail).map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean); } catch { return []; } };

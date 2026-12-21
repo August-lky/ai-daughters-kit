@@ -553,7 +553,7 @@ export function createPinyinProvider({ command = 'python', args = null, script =
  * @param {object} [o.brain]   src/brains.js 的 brainOf(...)（用来推文件位置、名字）
  * @param {object} [o.files]   直接给 { json, md, replay }（测试用；有 brain 时可不给）
  * @param {string} [o.name]    她叫什么（写进 .md 的说明里）
- * @param {string} [o.who]     'whale' | 'sister'（回收站里记是谁的）
+ * @param {string} [o.who]     'whale' | 'sister' | 'sanmei'（回收站里记是谁的；白珑不在 brains.json 里，给 files 或拼好的 brain）
  * @param {{ put: Function }} [o.recycle] 回收站（src/memory-recycle.js 的 createMemoryRecycle）；没有就不能删
  * @param {{ batch: Function }|null} [o.pinyin] 拼音助手；没有就不认谐音
  * @param {number} [o.flushMs] 认出 / 用上的计数攒多久写一次盘（0 = 当场写）
@@ -571,7 +571,7 @@ export function createMemeBook({
   const herId = who || brain?.id || '';
   const skew = () => { try { return Number(typeof skewMs === 'function' ? skewMs() : skewMs) || 0; } catch { return 0; } };
   const owner = () => { try { return String(typeof ownerName === 'function' ? ownerName() : ownerName) || '老大'; } catch { return '老大'; } };
-  const shyWho = herId === 'sister' ? 'sister' : 'fish';
+  const shyWho = herId === 'sister' || herId === 'sanmei' ? herId : 'fish'; // 2026-12-16 白珑的难为情按她自己的
 
   let items = [];
   let replays = {};
@@ -1256,13 +1256,14 @@ export function createMemeBook({
 
 export const isMemePath = (pathname) => String(pathname || '').startsWith('/api/memes/');
 
-const WHO_ALIAS = Object.freeze({ fish: 'whale', whale: 'whale', 小鲸鱼: 'whale', 鲸鱼: 'whale', sister: 'sister', 姐姐: 'sister', both: 'both', all: 'both', 两个: 'both', 她们: 'both' });
+// 2026-12-16 白珑：给了她的梗本（books.sanmei）才认得；both / 两个 还是姐妹俩，all / 她们 是给了梗本的每个人
+const WHO_ALIAS = Object.freeze({ fish: 'whale', whale: 'whale', 小鲸鱼: 'whale', 鲸鱼: 'whale', sister: 'sister', 姐姐: 'sister', sanmei: 'sanmei', 白珑: 'sanmei', 三妹: 'sanmei', both: 'both', 两个: 'both', all: 'all', 她们: 'all' });
 
 /**
  * 控制台的梗本接口。令牌已经在桥接的总关卡验过；这里再挡一层：带 agent 令牌 / 标了 agent 调用的一律拒绝（她们自己不能走这条路）。
  *   POST /api/memes/teach   { who: 'fish'|'sister'|'both', trigger, next?, meaning?, source?, variants?, fun?, when?, cues?, confirm: true }
  *   GET  /api/memes/list?who=fish|sister   她的梗本里有哪些（带强度）
- * @param {{ books: { whale: object, sister: object } }} o
+ * @param {{ books: { whale: object, sister: object, sanmei?: object } }} o
  */
 export function createMemeConsole({ books }) {
   async function handle({ req, url, sendJson, readBody }) {
@@ -1281,7 +1282,7 @@ export function createMemeConsole({ books }) {
 
       const id = WHO_ALIAS[String(url.searchParams.get('who') || '')];
 
-      if (!id || id === 'both' || !books[id]) { sendJson({ ok: false, error: 'who 要是 fish 或 sister' }, 400);
+      if (!id || id === 'both' || id === 'all' || !books[id]) { sendJson({ ok: false, error: 'who 要是 fish 或 sister' }, 400);
 
  return true; }
 
@@ -1303,11 +1304,11 @@ export function createMemeConsole({ books }) {
 
       const who = WHO_ALIAS[String(body.who || '')];
 
-      if (!who) { sendJson({ ok: false, error: 'who 要是 fish、sister 或 both' }, 400);
+      if (!who || (!['both', 'all'].includes(who) && !books[who])) { sendJson({ ok: false, error: `who 要是 fish、sister${books.sanmei ? '、sanmei' : ''} 或 both` }, 400);
 
  return true; }
 
-      const ids = who === 'both' ? ['whale', 'sister'] : [who];
+      const ids = who === 'both' ? ['whale', 'sister'] : who === 'all' ? ['whale', 'sister', 'sanmei'].filter((k) => books[k]) : [who];
       const results = [];
       const errors = [];
 

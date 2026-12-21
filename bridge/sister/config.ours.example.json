@@ -4,10 +4,11 @@
     "_note": "心里的余温：2026-11-23 老大「影子全部落地」改成 on；off 全关"
   },
   "enabled": true,
-  "selfQQ": 10147,
-  "fishQQ": 10145,
-  "ownerQQ": 10100,
-  "snowlumaConfigDir": "E:/SnowLuma/config",
+  "selfQQ": 10162,
+  "fishQQ": 10160,
+  "sanmeiQQ": 10128,
+  "ownerQQ": 10111,
+  "snowlumaConfigDir": "D:/SnowLuma/config",
   "claudeExe": "auto",
   "model": "claude-opus-5-5",
   "effort": "high",
@@ -118,5 +119,6 @@
   },
   "memeShy": {
     "feelLive": true
-  }
+  },
+  "weeklyStopAt": 0.97
 }

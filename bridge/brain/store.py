@@ -1573,7 +1573,9 @@ def export_events(store, out_dir, everything=False):
     regen = tuple(k for k in REGENERABLE_KINDS if k != "moment")
     skip = "" if everything else f" AND NOT (source!='live' AND kind IN ({','.join(repr(k) for k in regen)}))"
     # 2026-11-12 老大「按月拆」：一人一个文件到了 50MB（GitHub 单文件提醒线），改成 events-<owner>/<北京时间 YYYY-MM>.jsonl。
-    # 旧月份的文件内容不变，备份每次只改当月那份。旧的单文件 events-<owner>.jsonl 导出时删掉；导入两种都认。
+    # 2026-12-08 改成按天拆：events-<owner>/<北京时间 YYYY-MM-DD>.jsonl。按月时 11 月那份涨到 91MB（经历合并时沿用原来的时间，
+    # 12 月了还往 11 月里写），快到 GitHub 100MB 硬上限；一天最多几 MB，补进旧日子的事件也只改那一天的小文件。
+    # 旧的单文件 events-<owner>.jsonl、按月的 <YYYY-MM>.jsonl 导出时删掉；导入都认（同一个文件夹里的 *.jsonl 全读）。
     for owner in OWNERS:
         month_dir = out_dir / f"events-{owner}"
         month_dir.mkdir(parents=True, exist_ok=True)
@@ -1585,7 +1587,7 @@ def export_events(store, out_dir, everything=False):
                     f"SELECT id, at, kind, chat, text, meta, hormone, source, dedup FROM events WHERE owner=?{skip} ORDER BY id", (owner,)):
                 if kind == "moment" and source != "live" and dedup in on_disk:
                     continue
-                month = datetime.fromtimestamp((at or 0) / 1000, memindex.BJ).strftime("%Y-%m")
+                month = datetime.fromtimestamp((at or 0) / 1000, memindex.BJ).strftime("%Y-%m-%d")  # 名字沿用 month，实际是一天
                 f = files.get(month)
                 if f is None:
                     f = files[month] = open(month_dir / f"{month}.jsonl.tmp", "w", encoding="utf-8", newline="\n")
@@ -1608,7 +1610,7 @@ def export_events(store, out_dir, everything=False):
 
 
 def _event_files(in_dir, owner):
-    """导出的事件文件：旧版单文件 events-<owner>.jsonl，加上按月的 events-<owner>/*.jsonl（按月份排）。"""
+    """导出的事件文件：旧版单文件 events-<owner>.jsonl，加上 events-<owner>/*.jsonl（按月或按天，按文件名排）。"""
     files = []
     legacy = in_dir / f"events-{owner}.jsonl"
     if legacy.exists():

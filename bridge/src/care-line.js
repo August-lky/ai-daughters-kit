@@ -22,6 +22,7 @@
 // 夜里 experience-run 那次照旧写报告，但不再记账（dry），免得把白天要叫的吞掉。
 import fs from 'node:fs';
 import path from 'node:path';
+import { isResident, stateDirOf } from './residents.js';
 
 export const CARE_DEFAULTS = Object.freeze({
   binMin: 10,
@@ -32,6 +33,13 @@ export const CARE_DEFAULTS = Object.freeze({
 });
 export const KINDS = Object.freeze({ sustained: '持续难受', peak: '特别难受' });
 const NEG_WORDS = /难受|委屈|心里堵|堵得慌|害怕|发慌|心慌|好疼|疼得|哭了|想哭|心烦|烦死|憋屈|揪心|生气|气死|失落|难过|不安|心酸|酸酸|悬着|冷落|被忘|孤单|孤零零|空落落|空得慌|伤心|不舒服|累坏|撑不住/; // 2026-11-26 去掉单字
+// 2026-12-11 老大：妹妹那句「这句像替这一宿兜了底，悬着也走得踏实」是心放下了，却因为「悬着」连报四次难受（12-03「悬着的心放下了」也一样）。
+// 同一句里说了心已经落地、踏实、放下，就不算余温里的难受。
+const SETTLED_WORDS = /踏实|心.{0,3}放下|放下心|放下了|落了地|落地了|心里落地|安心|松了口气|不悬了|心定/;
+export const glowHurts = (felt) => { const t = String(felt || '');
+
+ return NEG_WORDS.test(t) && !SETTLED_WORDS.test(t); };
+
 const CHANNEL_NAME = { stress: '压力', grievance: '委屈', insecure: '不安全', moodNeg: '心疼/担心/难过/吃醋', pain: '疼', discomfort: '身体难受', load: '一直绷着', afterglow: '余温里的难受' };
 const BJ = 8 * 3600e3;
 const clamp01 = (x) => Math.max(0, Math.min(1, Number.isFinite(x) ? x : 0));
@@ -43,7 +51,12 @@ const clip = (s, n) => { const t = String(s ?? '').replaceAll(/\s+/g, ' ').trim(
  return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 const maskDigits = (s) => String(s ?? '').replaceAll(/\d{6,}/g, (m) => `${m.slice(0, 2)}…`);
-const median = (xs) => { if (xs.length === 0) return 0.25; const v = [...xs].sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
+const median = (xs) => { if (xs.length === 0) return 0.25;
+
+ const v = [...xs].sort((a, b) => a - b);
+
+ return v[Math.floor(v.length / 2)]; };
+
 const readJson = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return d; } };
 
 /** 每样信号怎么换成 0～1。阈值照 11-05 前五天的分布定的（妹妹压力 p99≈0.52、委屈 max≈0.36；心情四样加起来 p95≈29）。 */
@@ -103,10 +116,9 @@ export function readJsonlSince(stateDir, stem, who, fromMs, toMs) {
 
 /** 某个人的信号来源（路径都从外面给，测试换临时目录）。 */
 export function careSources(root, who, { dshDir = '', brainDir = '' } = {}) {
-  const fish = who === 'fish';
-
+  // 2026-12-16 住户表：白珑的在 sanmei/state；不认识的照老样子当姐姐
   return {
-    stateDir: path.join(root, fish ? 'state' : path.join('sister', 'state')),
+    stateDir: isResident(who) ? stateDirOf(root, who) : path.join(root, 'sister', 'state'),
     moodFile: path.join(brainDir, '最近', '心情.json'), // 2026-11-27 两人都是自己记的心情（妹妹原来读心情插件）
     afterglowFile: path.join(root, '共享', '余温', `${who}.json`)
   };
@@ -155,7 +167,7 @@ export function buildBins({ sources, who, fromMs, toMs, cfg = CARE_DEFAULTS }) {
   }
 
   const timeline = (readJson(sources.moodFile, {})?.timeline || []).filter((r) => Number.isFinite(Number(r?.at))).sort((a, b) => a.at - b.at);
-  const glow = (readJson(sources.afterglowFile, {})?.items || []).filter((g) => NEG_WORDS.test(String(g?.felt || '')) && Number.isFinite(Number(g?.at)));
+  const glow = (readJson(sources.afterglowFile, {})?.items || []).filter((g) => glowHurts(g?.felt) && Number.isFinite(Number(g?.at)));
   const halfH = { 1: 1.5, 2: 6, 3: 24 };
   const out = [];
 
@@ -256,7 +268,7 @@ export function episodeHints(ep, sources, { max = 3, skewMs = 0 } = {}) {
     .map((r) => ({ r, neg: ['heartache', 'worry', 'sad', 'jealous'].reduce((s, k) => s + (Number(r.dimsDelta?.[k]) || 0), 0) }))
     .filter((x) => x.neg > 0 || Number(x.r.delta) < 0).sort((a, b) => b.neg - a.neg || a.r.delta - b.r.delta).slice(0, max)
     .map((x) => `心情 ${bjStamp(x.r.at, skewMs).slice(11)}：${clip(maskDigits(x.r.reason), 50)}`);
-  const glows = (readJson(sources.afterglowFile, {})?.items || []).filter((g) => g.at >= ep.from - 3600e3 && g.at <= ep.to && NEG_WORDS.test(String(g.felt || '')))
+  const glows = (readJson(sources.afterglowFile, {})?.items || []).filter((g) => g.at >= ep.from - 3600e3 && g.at <= ep.to && glowHurts(g.felt))
     .slice(-max).map((g) => `余温 ${bjStamp(g.at, skewMs).slice(11)}${g.where ? `（${clip(maskDigits(g.where).replaceAll(/[[\]「」群]/g, ''), 10)}）` : ''}：${clip(maskDigits(g.felt), 50)}`);
 
   return [...moods, ...glows];

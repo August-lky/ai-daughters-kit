@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 立刻重启 姐姐 + 桥接 + 记忆服务（不等闲；老大说「立刻重启」时用）。DSH 不动。
 # 2026-11-06：放进 scripts/，因为 scratchpad 会被 clean-temp 清掉。
-cd /e/qq-bridge
+cd /d/qq-bridge
 LOG=state/bridge.log
 node scripts/maintenance.mjs on 10 restart
 OFF=$(stat -c %s "$LOG")
@@ -12,9 +12,9 @@ sleep 3
 if [ -n "$SISTER_NOTE" ]; then node -e "const fs=require('fs'),f='sister/state/sister-state.json',s=JSON.parse(fs.readFileSync(f,'utf8'));s.momNote=process.env.SISTER_NOTE;fs.writeFileSync(f+'.tmp',JSON.stringify(s,null,2));fs.renameSync(f+'.tmp',f);console.log('momNote written')"; fi
 if [ -n "$PATCH_SCRIPT" ]; then node "$PATCH_SCRIPT" || echo "patch 失败（照常启动）"; fi  # 2026-11-27：停着的空档跑一次数据修正
 cp brain/service.log brain/service.log.prev
-explorer.exe 'E:\qq-bridge\start-memory-hidden.vbs'
-explorer.exe 'E:\qq-bridge\start-bridge-hidden.vbs'
-explorer.exe 'E:\qq-bridge\sister\start-sister-hidden.vbs'
+explorer.exe 'D:\qq-bridge\start-memory-hidden.vbs'
+explorer.exe 'D:\qq-bridge\start-bridge-hidden.vbs'
+explorer.exe 'D:\qq-bridge\sister\start-sister-hidden.vbs'
 for i in $(seq 1 60); do tail -c +$((OFF+1)) "$LOG" | grep -q "DSH 已就绪" && { echo "bridge up"; break; }; sleep 3; done
 for i in $(seq 1 30); do tail -c +$((OFF+1)) "$LOG" | grep -q "SnowLuma 已连接" && { echo "snowluma ok"; break; }; sleep 2; done
 node scripts/maintenance.mjs off

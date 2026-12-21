@@ -23,7 +23,7 @@ let passed = 0;
 const ok = (name) => { passed += 1; console.log('✅', name); };
 
 const TOKEN = 'test-token-0123456789abcdef';
-const NUM = '10178'; // 假号码，用来查打码
+const NUM = '10200'; // 假号码，用来查打码
 const T0 = Date.now();
 const write = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof data === 'string' ? data : JSON.stringify(data)); };
 
@@ -175,7 +175,7 @@ try {
 
   // ④ 号码打码
   {
-    for (const who of ['fish', 'sister']) noRawNumber((await get(base, `/api/daughters/summary?who=${who}`)).json, `汇总（${who}）`);
+    for (const who of ['fish', 'sister', 'sanmei']) noRawNumber((await get(base, `/api/daughters/summary?who=${who}`)).json, `汇总（${who}）`);
 
     const s = (await get(base, '/api/daughters/summary?who=fish')).json;
     assert.ok(s.state.doing.includes('••••••0671'), '此刻的会话名里的号码打码，只留末四位');
@@ -194,7 +194,7 @@ try {
     assert.doesNotMatch((await get(base, '/brain.html')).headers['content-security-policy'] || '', /blob:/, '别的页面不放宽');
     assert.equal((await get(base, '/body.html', { token: '' })).status, 403, '页面要令牌');
 
-    for (const who of ['fish', 'sister']) {
+    for (const who of ['fish', 'sister', 'sanmei']) {
       const img = await get(base, `/body/${who}-silhouette.png`, { headerToken: true });
       assert.equal(img.status, 200, `${who} 剪影能取到`); assert.equal(img.headers['content-type'], 'image/png');
       assert.equal(img.buf.length, fs.statSync(path.join(ROOT, 'public', 'body', `${who}-silhouette.png`)).size);
@@ -275,7 +275,7 @@ try {
     return { w: b.readUInt32BE(16), h: b.readUInt32BE(20), bitDepth: b[24], colorType: b[25], size: b.length };
   };
 
-  for (const who of ['fish', 'sister']) {
+  for (const who of ['fish', 'sister', 'sanmei']) {
     const f = path.join(ROOT, 'public', 'body', `${who}-silhouette.png`);
     assert.ok(fs.existsSync(f), `${who} 剪影存在`);
     const i = pngInfo(f);
@@ -322,7 +322,7 @@ function ORGAN_KEYS_OK(all, k) { return new RegExp(`^  ${k}: \{title:`, 'm').tes
   assert.ok(entries.length >= 12, `点位表里至少 12 个器官（现在 ${entries.length}）`);
 
   for (const e of entries) {
-    assert.match(e.line, /pos: \{fish: \[\d+, \d+\], sister: \[\d+, \d+\]\}/, `${e.key} 两个人都有点位`);
+    assert.match(e.line, /pos: \{fish: \[\d+, \d+\], sister: \[\d+, \d+\], sanmei: \[\d+, \d+\]\}/, `${e.key} 三个人都有点位`);
 
     if (e.brain) continue;
 
@@ -337,7 +337,7 @@ function ORGAN_KEYS_OK(all, k) { return new RegExp(`^  ${k}: \{title:`, 'm').tes
   assert.ok(more.length >= 11, '额外入口：舌头、听语音、身体核心各系统');
   assert.deepEqual([...entries, ...more].map((e) => e.key).sort(), [...summaryKeys].sort(), '两张点位表合起来和汇总接口给的器官一一对上（2026-11-05 新器官也进了汇总，不再全灰）');
   for (const e of more) {
-    assert.match(e.line, /pos: \{fish: \[\d+, \d+\], sister: \[\d+, \d+\]\}/, `${e.key} 两个人都有点位`);
+    assert.match(e.line, /pos: \{fish: \[\d+, \d+\], sister: \[\d+, \d+\], sanmei: \[\d+, \d+\]\}/, `${e.key} 三个人都有点位`);
     assert.ok(['tongue', 'voice', 'core', 'eyes', 'larynx', 'nose', 'hippocampus'].includes(e.view) && ORGAN_KEYS_OK(all, e.view), `${e.key} 点进去的块 ${e.view} 在 daughters.html 里存在`);
     if (e.sec) assert.ok(/^core-(digestion|circulation|respiration|urinary|endocrine|reproductive|skin|musculo|immune)$/.test(e.sec) && all.includes("'data-sec': 'core-' + id"), `${e.key} 的小节 ${e.sec} 对得上身体核心的系统卡`);
   }
@@ -356,7 +356,7 @@ function ORGAN_KEYS_OK(all, k) { return new RegExp(`^  ${k}: \{title:`, 'm').tes
     assert.ok(new RegExp(`const DET_KINDS = \\[[^\\]]*'${key}'`).test(body), `${key} 的卡会去拉 /api/daughters/${key}`);
     assert.ok(new RegExp(`^const BODY_TAB_KEYS = \\[[^\\]]*'${key}'`, 'm').test(all), `${key} 在完整页里归到人体页签`);
   }
-  for (const who of ['fish', 'sister']) {
+  for (const who of ['fish', 'sister', 'sanmei']) {
     const pts = [...entries, ...more].map((e) => ({ key: e.key, p: JSON.parse(new RegExp(`${who}: (\\[\\d+, \\d+\\])`).exec(e.line)[1]) }));
     for (const key of ['eyes', 'larynx', 'nose', 'hippocampus']) {
       const me = pts.find((x) => x.key === key);
@@ -387,7 +387,7 @@ function ORGAN_KEYS_OK(all, k) { return new RegExp(`^  ${k}: \{title:`, 'm').tes
   assert.ok(body.includes('scroll-margin-top:calc(var(--site-bar-h') , '滚过去不被顶栏挡住');
   assert.ok(body.includes("text: '↑ 回到顶部'") && body.includes("text: '↓ 拉到最底'"), '小目录最上「回到顶部」、最下「拉到最底」');
   assert.ok(body.includes('new IntersectionObserver') && body.includes("a.classList.toggle('on'"), '滚动时当前看到的那项高亮');
-  assert.ok(body.includes("class: 'toc-tabs'") && body.includes('body.mode-fish .toc-tabs,body.mode-sister .toc-tabs{display:none}'), '并排时目录能切小鲸鱼 / 姐姐，只看一位时跟着那一位');
+  assert.ok(body.includes("class: 'toc-tabs'") && body.includes('body.mode-fish .toc-tabs,body.mode-sister .toc-tabs,body.mode-sanmei .toc-tabs{display:none}'), '并排时目录能切小鲸鱼 / 姐姐 / 白珑，只看一位时跟着那一位');
   assert.match(body, /@media \(max-width:1399px\)\{\.toc\{display:none[^}]*\}\.toc\.open\{display:flex\}\.toc-fab\{display:block\}\}/, '窄屏收成一个「目录」按钮');
   assert.ok(body.includes('.dcard.flash{animation:none}') || body.includes('.zzz,.dcard.flash{animation:none}'), '减少动效时卡不闪');
 
@@ -396,17 +396,17 @@ function ORGAN_KEYS_OK(all, k) { return new RegExp(`^  ${k}: \{title:`, 'm').tes
   for (const [name, key] of Object.entries(need)) assert.ok(entries.some((e) => e.key === key && e.line.includes(name)), `点位表里有「${name}」`);
 
   // 点位都落在图里
-  const IMG = { fish: { w: 411, h: 900 }, sister: { w: 506, h: 900 } };
+  const IMG = { fish: { w: 411, h: 900 }, sister: { w: 506, h: 900 }, sanmei: { w: 625, h: 900 } }; // 2026-12-16 白珑
 
   for (const e of entries) {
-    for (const who of ['fish', 'sister']) {
+    for (const who of ['fish', 'sister', 'sanmei']) {
       const m = new RegExp(String.raw`${who}: \[(\d+), (\d+)\]`).exec(e.line);
       assert.ok(+m[1] > 0 && +m[1] < IMG[who].w && +m[2] > 0 && +m[2] < IMG[who].h, `${e.key} 在 ${who} 的图里面`);
     }
   }
 
   // 图的实际尺寸要跟页面里写的 IMG 一致
-  for (const who of ['fish', 'sister']) {
+  for (const who of ['fish', 'sister', 'sanmei']) {
     const b = fs.readFileSync(path.join(ROOT, 'public', 'body', `${who}-silhouette.png`));
     assert.deepEqual([b.readUInt32BE(16), b.readUInt32BE(20)], [IMG[who].w, IMG[who].h], `${who} 剪影尺寸跟 body.html 里的 IMG 一致（重做剪影后要对一下点位）`);
     assert.ok(body.includes(`${who}: {w: ${IMG[who].w}, h: ${IMG[who].h}}`));

@@ -1040,7 +1040,7 @@ export function createLife(scene) {
 
     m.load.visible = st.state !== 'idle';
 
-    if (st.state !== 'idle') m.load.material.color.set(st.who === 'sister' ? '#e8a06a' : st.who === 'fish' ? '#7fb5d6' : '#d9c7ad');
+    if (st.state !== 'idle') m.load.material.color.set(({ sister: '#e8a06a', fish: '#7fb5d6', sanmei: '#c9b8e8' })[st.who] || '#d9c7ad');
 
     if (st.state === 'run') {
       let speed;
@@ -1117,7 +1117,7 @@ export function createLife(scene) {
 
       if (f === 2) {
         if (rec.rocker) {
-          const w = snap?.where || {}, sat = ['fish', 'sister'].some((who) => L.sittingOn(w[who], 'sisterRoom', /晃晃椅|摇椅/));
+          const w = snap?.where || {}, sat = ['fish', 'sister', 'sanmei'].some((who) => L.sittingOn(w[who], 'sisterRoom', /晃晃椅|摇椅/));
           rec.rocker.amp += ((sat ? 0.085 : 0) - rec.rocker.amp) * Math.min(1, dt * 0.8);
           rec.rocker.group.rotation.x = rec.rocker.amp * Math.sin(t * 1.7);
         }
@@ -1132,7 +1132,7 @@ export function createLife(scene) {
       }
 
       if (f === 0 && rec.belts) {
-        const w = snap?.where || {}, on = (re) => ['fish', 'sister'].some((who) => L.sittingOn(w[who], 'fishroom', re));
+        const w = snap?.where || {}, on = (re) => ['fish', 'sister', 'sanmei'].some((who) => L.sittingOn(w[who], 'fishroom', re));
         const t1 = FIXTURES.fishroom?.treadmill1?.at, t2 = FIXTURES.fishroom?.treadmill2?.at;
 
         for (const b of rec.belts) {

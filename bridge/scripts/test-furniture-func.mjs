@@ -93,8 +93,8 @@ const fresh = () => { n += 1; const r = path.join(tmp, `r${n}`); fs.mkdirSync(r,
   for (const [file, who] of [['src/mcp-snowluma-safe.js', 'fish'], ['sister/qq-mcp.mjs', 'sister']]) {
     const s = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
     assert.match(s, /PIANO_TOOL\.name/, `${file} 有钢琴`);
-    assert.match(s, new RegExp(`sitDown\\(root, '${who}', text`), `${file} 能坐`);
-    assert.match(s, new RegExp(`writeFishLog\\(root, '${who}', text\\)`), `${file} 能写看鱼日记`);
+    assert.match(s, new RegExp(`sitDown\\(root, ${who === 'sister' ? "(?:'sister'|WHO)" : `'${who}'`}, text`), `${file} 能坐`);
+    assert.match(s, new RegExp(`writeFishLog\\(root, ${who === 'sister' ? "(?:'sister'|WHO)" : `'${who}'`}, text\\)`), `${file} 能写看鱼日记`);
     assert.match(s, /'eat', 'drink', 'tea'/, `${file} 能喝水`);
   }
   ok('姐妹两边都接上了');

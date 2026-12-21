@@ -14,6 +14,8 @@ import * as loadM from './load.js';
 import * as brainwaveM from './brainwave.js';
 import { clothesFeel } from './clothes.js';
 import { smellIn } from './trash.js'; // 2026-11-28 屋里的垃圾味
+import { bjParts, realMs } from './bj-time.js'; // 2026-12-19 旧伤说钟点
+import { rootFromStateDir } from './residents.js'; // 2026-12-16 从 state 目录回项目根：姐姐、白珑都是两层（sister/state、sanmei/state），小鲸鱼一层
 
 export const BODY_FELT = Object.freeze({
   staleMs: 10 * 60e3, // 身体核心十分钟没更新就当读不到
@@ -49,7 +51,7 @@ const ITEMS = Object.freeze([
   { key: 'constip', of: (n) => n.systems?.diet?.constipation, th: [0.4, 0.75], say: ['肚子有点胀，这两天上大号不太顺', '肚子胀得难受，好几天没怎么上大号了'], exit: '肚子松快了', remind: false },
   { key: 'malaise', of: (n) => n.systems?.diet?.malaise, th: [0.4, 0.7], say: ['人有点乏，提不起劲', '身上乏得很，干什么都没劲'], exit: '', remind: false },
   { key: 'gastric', of: (n) => n.systems?.diet?.gastric, th: [0.4, 0.7], say: ['胃里隐隐有点不舒服', '胃里一阵一阵地难受'], exit: '胃里好些了', remind: true },
-  { key: 'bowel', of: (n) => n.systems?.digestion?.colon, th: [0.75, 0.92], m: 0.05, say: ['肚子有点想上大号', '憋得慌，得赶紧去上大号'], exit: '', remind: true }, // 2026-11-28 原来门槛就是 1，同一步就被替她去了，一句都说不出来
+  { key: 'bowel', of: (n) => n.systems?.digestion?.colon, th: [0.75, 0.92], m: 0.05, say: ['有点想上大号', '憋得慌，得赶紧去上大号'], exit: '', remind: true }, // 2026-11-28 原来门槛就是 1，同一步就被替她去了，一句都说不出来
   // 2026-11-28 体检：身体核心一直在算的这几样，原来一句都没进她身上（妹妹六天没洗澡、姐姐六天没刷牙，身上什么感觉都没有，程序却按「脏透了」让伤口发炎）
   { key: 'dirt', of: (n) => n.systems?.skin?.dirt, th: [0.67, 0.98], m: 0.03, say: ['头发有点油了，身上不太清爽', '头发油得打绺，身上黏糊糊的'], exit: '洗干净了，身上清爽', remind: false },
   { key: 'mouth', of: (n) => n.systems?.skin?.mouth, th: [0.9], m: 0.03, say: ['嘴里黏黏的，不太清爽'], exit: '', remind: false },
@@ -183,7 +185,7 @@ function trashSmellNow(stateDir, who, n) {
   try {
     if (n?.sleep?.asleep) return 0;
 
-    const root = path.resolve(stateDir, who === 'sister' ? '../..' : '..');
+    const root = rootFromStateDir(stateDir, who);
     const room = JSON.parse(fs.readFileSync(path.join(root, '共享', '家', `在哪-${who}.json`), 'utf8'))?.room;
 
     return room ? smellIn(root, room, Number(n?.t) || Date.now()) : 0;
@@ -192,14 +194,14 @@ function trashSmellNow(stateDir, who, n) {
 
 /** 衣服脏不脏（2026-11-28）：共享/家/衣物.json 在 qq-bridge 根下；按身体核心的真实时间算。读不到就空着。 */
 function clothesNow(stateDir, who, n) {
-  const root = path.resolve(stateDir, who === 'sister' ? '../..' : '..');
+  const root = rootFromStateDir(stateDir, who);
 
   return clothesFeel(root, who, Number(n?.t) || Date.now());
 }
 
 /** 眼睛、声带那份身体（2026-11-23 接上）：器官日志在 qq-bridge 根下（妹妹 state 的上一层，姐姐 sister/state 的上两层）。读不到就空着。 */
 function organsNow(stateDir, who, now) {
-  const root = path.resolve(stateDir, who === 'sister' ? '../..' : '..');
+  const root = rootFromStateDir(stateDir, who);
   const out = {};
 
   try { const b = eyesState(root, who, { now }).body; if (b && !b.closed) out.blur = b.blur; } catch { /* 没有眼睛日志 */ }
@@ -279,13 +281,29 @@ function diffItem(t, k, v, now, cfg) {
   return `还是${v.text}`;
 }
 
-/** 新出的伤：「刚才…」几句，顺手把记到哪儿往后挪。 */
-function hurtParts(t, n) {
+/**
+ * 新出的伤：「刚才…」几句，顺手把记到哪儿往后挪。
+ * 2026-12-19 老爹：「查一下大姐怎么这么容易崴脚」——她只崴过一回（12-18 16:57），12-19 12:18 换了会话，新会话按「起来前六小时」翻，
+ * 二十个钟头前那回又当「刚才」说了一遍，她以为又崴了，跟大家说「两天崴同一个地方」。一个钟头以上的只说钟点，不说刚才。
+ */
+export const HURT_FRESH_MS = 3600e3;
+export function hurtLine(h, nowMs = Date.now()) {
+  const nowReal = realMs(nowMs);
+
+  if (nowReal - h.at <= HURT_FRESH_MS) return `刚才${h.text}`;
+
+  const a = bjParts(h.at, { real: true }), b = bjParts(nowReal, { real: true });
+  const day = a.day === b.day ? '今天' : a.day === bjParts(nowReal - 864e5, { real: true }).day ? '昨天' : a.md;
+
+  return `早先（${day} ${a.hm}）${h.text}，是那一回的事`;
+}
+
+function hurtParts(t, n, now) {
   const hurts = newHurts(n, t.hurtAt);
 
   if (hurts.length > 0) t.hurtAt = Math.max(...hurts.map((h) => h.at));
 
-  return hurts.map((h) => `刚才${h.text}`);
+  return hurts.map((h) => hurtLine(h, now));
 }
 
 const h0 = (n, k) => num0(n?.hormones?.[k]?.v);
@@ -321,6 +339,18 @@ export function bodyMoodLevels(n, cfg = BODY_FELT) {
 }
 
 /** 睡着时身体那边：憋醒了没有（膀胱到身体核心的 nightWakeMl）、睡够了没有（困意退了、褪黑素也下去了）。读不到 → null（调用方照旧）。 */
+/** 现在是不是她习惯的夜里：习惯睡前两小时（褪黑素开始起来）到习惯醒前一个半小时。读不到作息算不是。 */
+function inHabitNight(n, now = Date.now()) {
+  const hs = Number(n?.sleep?.habitSleep), hw = Number(n?.sleep?.habitWake);
+
+  if (!Number.isFinite(hs) || !Number.isFinite(hw)) return false;
+
+  const hour = ((now / 3600e3 + 8) % 24 + 24) % 24; // 北京时间的钟点
+  const from = (hs - 2 + 24) % 24, len = ((hw - 1.5 - from) % 24 + 24) % 24;
+
+  return ((hour - from) % 24 + 24) % 24 < len;
+}
+
 export function physioWake(stateDir, who, { cfg = BODY_FELT } = {}) {
   const n = readPhysioNow(stateDir, who, { cfg });
 
@@ -331,7 +361,8 @@ export function physioWake(stateDir, who, { cfg = BODY_FELT } = {}) {
 
   return {
     bladder: num0(n.water?.bladder) >= nightMl,
-    rested: num0(n.systems?.endocrine?.pineal?.sleepy) <= 0.1 && h0(n, 'melatonin') < 0.3,
+    // 2026-12-16 妹妹总在半夜、凌晨醒：习惯的夜里（褪黑素该起来到习惯醒前一个半小时）不算睡够；憋醒、睡不舒服照样醒
+    rested: num0(n.systems?.endocrine?.pineal?.sleepy) <= 0.1 && h0(n, 'melatonin') < 0.3 && !inHabitNight(n),
     // 2026-11-28 老大：睡得不舒服、不安稳更容易醒；累垮了「身体强制关机」才原地倒下就睡，那算身体不适
     restless: !c.exhausted && c.discomfort >= 0.5,
     collapsed: c.exhausted && !c.inBed,
@@ -339,12 +370,35 @@ export function physioWake(stateDir, who, { cfg = BODY_FELT } = {}) {
   };
 }
 
+// 2026-12-06 老大：妹妹老是半夜醒——看下来是睡前憋着没去厕所（躺下时三四百毫升，睡着攒到憋醒那条线就醒）。
+// 说要睡的时候憋着，就先说一句事实；去不去她自己定，十五分钟里再说一次睡就直接睡下（不再问）。
+export const BEDTIME_ASK_GAP_MS = 15 * 60e3;
+const BEDTIME_BLADDER_ML = 250; // 跟身上那句「有点想上厕所」同一档
+
+/** 憋着的话那一句（读的是身体核心的 n）；不憋、读不到 → ''。 */
+export function bedtimeBladderText(n) {
+  const ml = num0(n?.water?.bladder);
+
+  if (!n || ml < BEDTIME_BLADDER_ML) return '';
+
+  const feel = ml >= 350 ? '想上厕所了' : '有点想上厕所';
+
+  return `躺下前身上${feel}，憋着不去的话，半夜多半要被憋醒一趟。`;
+}
+
+/** 睡前要不要先说这一句：憋着、而且十五分钟里没说过。返回那句话或 ''。 */
+export function bedtimeBladderNote(stateDir, who, { askedAt = 0, now = Date.now(), cfg = BODY_FELT } = {}) {
+  if (now - (Number(askedAt) || 0) < BEDTIME_ASK_GAP_MS) return '';
+
+  try { return bedtimeBladderText(readPhysioNow(stateDir, who, { cfg })); } catch { return ''; }
+}
+
 /**
  * 这一觉睡得舒不舒服（2026-11-28）：{ discomfort 0～1, exhausted, inBed, spot }。
  * 没在床上（沙发、躺椅、桌边）、冷、热、疼、身上发僵都算不舒服；欠觉十小时以上、困到撑不住是累垮了（睡得死，叫也难叫醒）。
  */
 export function sleepComfortOf(stateDir, who, n = readPhysioNow(stateDir, who)) {
-  const root = path.resolve(stateDir, who === 'sister' ? '../..' : '..');
+  const root = rootFromStateDir(stateDir, who);
   let w = null;
 
   try { w = JSON.parse(fs.readFileSync(path.join(root, '共享', '家', `在哪-${who}.json`), 'utf8')); } catch { /* 读不到当在床上 */ }
@@ -386,7 +440,7 @@ export function createBodyFelt(stateDir, who, { cfg = BODY_FELT } = {}) {
 
       const id = `${key}|${sid}`;
       const t = told.get(id) ?? { lv: {}, at: {}, hurtAt: born - 6 * 3600e3 };
-      const parts = [...hurtParts(t, n), ...Object.entries(cur).map(([k, v]) => diffItem(t, k, v, now, cfg))].filter(Boolean);
+      const parts = [...hurtParts(t, n, now), ...Object.entries(cur).map(([k, v]) => diffItem(t, k, v, now, cfg))].filter(Boolean);
 
       told.set(id, t);
 

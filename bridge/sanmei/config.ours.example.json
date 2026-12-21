@@ -1,0 +1,27 @@
+{
+  "enabled": true,
+  "selfQQ": "10128",
+  "ownerQQ": "10111",
+  "sisterQQ": "10162",
+  "fishQQ": "10160",
+  "snowlumaConfigDir": "D:/SnowLuma/config",
+  "codexExe": "auto",
+  "model": "gpt-6.3-astra",
+  "effort": "medium",
+  "groups": {},
+  "limits": {
+    "maxCallsPerHour": 60,
+    "maxRepliesPerTurn": 3,
+    "siblingMaxRounds": 0,
+    "siblingRoundWindowMin": 10,
+    "debounceMs": 2000,
+    "debounceMaxMs": 5000
+  },
+  "rolloverTokens": 250000,
+  "defaultWakeMin": 240,
+  "engine": "appserver",
+  "afterglow": {
+    "_说明": "2026-12-16 余温（src/afterglow.js）跟大姐一样开着：换新会话带一次，当下整理时顺手记",
+    "mode": "on"
+  }
+}

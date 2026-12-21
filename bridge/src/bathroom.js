@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { addTrash, setHolding } from './trash.js';
+import { isMovedIn, isResident } from './residents.js'; // 2026-12-16 住户表
 import { takeForWash, backFromWash, piecesFromText, piecesText, changeUnder, SOUR_AFTER_H, useTowel, washLinen, loadClothes, saveClothes } from './clothes.js';
 import { HOME_DIR_NAME, HOUSE, roomName, goTo, readWhere, homeMoment, addRoomStuff, addHomeLineExtra, paceWords, hmHost, onStop, stopText, settleWhere, CUT_SHORT } from './home.js';
 
@@ -35,9 +36,42 @@ function writeJson(f, v) {
 
 const clip = (s, n) => String(s ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, n);
 const newId = () => `b${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
-const WHO_NAME = { fish: '妹妹', sister: '姐姐', owner: '老大' };
+const WHO_NAME = { fish: '妹妹', sister: '姐姐', sanmei: '三妹', owner: '老大' };
 const nameOf = (who) => WHO_NAME[who] || clip(who, 10) || '有人';
 const otherOf = (who) => (who === 'fish' ? 'sister' : 'fish');
+const PEOPLE = Object.freeze(['fish', 'sister', 'sanmei']); // 2026-12-16 三妹白珑入住：洗漱用品、上次洗澡这些按人记
+
+/** with 里写的是谁（可多个）。姐妹俩写「姐 / 妹」照旧是对方；写三妹 / 白珑是三妹；三妹写大姐 / 二姐。 */
+function withWhoOf(who, withWho) {
+  const out = new Set();
+
+  for (const w0 of Array.isArray(withWho) ? withWho : []) {
+    const w = String(w0);
+
+    if (PEOPLE.includes(w)) out.add(w);
+    else if (/三妹|白珑|sanmei/.test(w)) out.add('sanmei');
+    else if (/大姐/.test(w)) out.add('sister');
+    else if (/二姐/.test(w)) out.add('fish');
+    else if (/姐|妹|fish|sister/.test(w)) out.add(who === 'fish' || who === 'sister' ? otherOf(who) : /妹|鱼|fish/.test(w) ? 'fish' : 'sister');
+  }
+
+  out.delete(who);
+
+  return [...out];
+}
+
+/** add 时 owner 写的是谁（'' = 大家共用）。 */
+function ownerOfRaw(raw) {
+  const o = String(raw ?? '');
+
+  if (PEOPLE.includes(o)) return o;
+  if (/三妹|白珑|龙/.test(o)) return 'sanmei';
+  if (/二姐/.test(o)) return 'fish';
+  if (/姐/.test(o)) return 'sister';
+  if (/妹|鱼/.test(o)) return 'fish';
+
+  return '';
+}
 const r2 = (x) => Math.round(Number(x) * 100) / 100;
 
 /** 真时间：now（本机）- skew（跟 kitchen.js 一个读法）。 */
@@ -250,10 +284,25 @@ const SEED3 = [
   ['簸箕', '用具', 1, '个', 'mopSink', '', ''],
   ['水桶', '用具', 1, '个', 'mopSink', '', ''],
 ];
+// 2026-12-16 三妹白珑搬进来：她自己那一份（牙刷、漱口杯、毛巾浴巾、沐浴球、暖水袋、梳子、润唇膏），白的、淡紫的。只补一次（seedSanmeiAt）。
+const SEED_SANMEI = [
+  ['牙刷', '用具', 1, '支', 'wcSink', 'sanmei', '白色的'],
+  ['漱口杯', '用具', 1, '个', 'wcSink', 'sanmei', '白的，杯沿一圈淡紫'],
+  ['浴巾', '用具', 1, '条', 'towelRack', 'sanmei', '白色，滚淡紫边'],
+  ['洗脸毛巾', '用具', 1, '条', 'towelRack', 'sanmei', '白色'],
+  ['浴巾', '用具', 1, '条', 'wcTowel', 'sanmei', '白色，楼下这条'],
+  ['牙刷', '用具', 1, '支', 'bathBasin', 'sanmei', '白色，楼上这支'],
+  ['漱口杯', '用具', 1, '个', 'bathBasin', 'sanmei', '白的，楼上这只'],
+  ['沐浴球', '用具', 1, '个', 'showerShelf', 'sanmei', '淡紫的'],
+  ['梳子', '用具', 1, '把', 'wcCabinet', 'sanmei', '白的，贝母柄，亮晶晶'],
+  ['润唇膏', '用具', 1, '支', 'wcCabinet', 'sanmei', ''],
+  ['暖水袋', '用具', 1, '个', 'storageShelf', 'sanmei', '白绒套的，灌热水捂肚子、捂手'],
+];
 const seedItems = (list, rnow) => list.map(([name, kind, qty, unit, place, owner, note]) => ({ id: newId(), name, kind, qty, unit, full: qty, place, owner, note, by: 'owner', at: rnow }));
 
 // 用一次扣多少（没写的：按个数的扣 1，按量的扣 5）
-const USE_AMOUNT = [[/洗发/, 12], [/护发/, 10], [/沐浴/, 15], [/洗手液/, 2], [/牙膏/, 1], [/洗面/, 2], [/面霜|护手霜|防晒|身体乳/, 2], [/浴盐/, 30], [/卫生纸/, 0.03], [/棉签/, 2], [/洗衣液/, 40], [/柔顺/, 30]];
+// 12-19 药膏一支抹二十来回（原来按支扣，抹一次整支没了）
+const USE_AMOUNT = [[/药膏|软膏|乳膏|红花油|药酒/, 0.05], [/洗发/, 12], [/护发/, 10], [/沐浴/, 15], [/洗手液/, 2], [/牙膏/, 1], [/洗面/, 2], [/面霜|护手霜|防晒|身体乳/, 2], [/浴盐/, 30], [/卫生纸/, 0.03], [/棉签/, 2], [/洗衣液/, 40], [/柔顺/, 30]];
 const COUNT_UNITS = /^([片袋支个根粒颗贴包条卷瓶盒])$/;
 export function useAmountOf(item) {
   const hit = USE_AMOUNT.find(([re]) => re.test(item.name));
@@ -263,7 +312,7 @@ export function useAmountOf(item) {
   return COUNT_UNITS.test(item.unit) ? 1 : 5;
 }
 
-function emptyState() { return { v: 1, items: [], last: { fish: {}, sister: {} }, busy: {}, seededAt: 0 }; }
+function emptyState() { return { v: 1, items: [], last: { fish: {}, sister: {}, sanmei: {} }, busy: {}, seededAt: 0 }; }
 
 /** 读（第一次自动种）。 */
 export function loadBathroom(root, opts = {}) {
@@ -291,9 +340,15 @@ export function loadBathroom(root, opts = {}) {
     appendLog(root, { at: rnow, who: 'owner', kind: 'seed', text: '洗衣间并成了洗衣家政间，家政柜、拖把池边的挂钩上，打扫的家伙老大备齐了' });
   }
 
+  if (!s.seedSanmeiAt) { // 2026-12-16 三妹搬进来，她那一份只补一次；姐妹俩的东西一样不动
+    s.seedSanmeiAt = rnow;
+    s.items.push(...seedItems(SEED_SANMEI, rnow));
+    writeJson(stateFile(root), s);
+    appendLog(root, { at: rnow, who: 'owner', kind: 'seed', text: '三妹搬进来了：她的牙刷、漱口杯、浴巾毛巾、沐浴球、梳子、暖水袋老大备好了，白的、淡紫的那些是她的' });
+  }
+
   s.last ||= { fish: {}, sister: {} };
-  s.last.fish ||= {};
-  s.last.sister ||= {};
+  for (const w of PEOPLE) s.last[w] ||= {};
   s.busy ||= {};
 
   return s;
@@ -325,7 +380,8 @@ export function readBathroomLog(root, n = 20) {
 
 // ── 4. 找东西、扣东西 ─────────────────────────────────────────────────────
 const qtyText = (q, unit) => `${r2(q)}${unit ? ` ${unit}` : ''}`;
-const ownerTag = (it, viewer) => (it.owner ? (it.owner === viewer ? '（你的）' : `（${nameOf(it.owner)}的）`) : '');
+const SANMEI_CALL = { sister: '大姐', fish: '二姐' }; // 2026-12-16 三妹嘴里的两个姐姐
+const ownerTag = (it, viewer) => (it.owner ? (it.owner === viewer ? '（你的）' : `（${(viewer === 'sanmei' && SANMEI_CALL[it.owner]) || nameOf(it.owner)}的）`) : '');
 
 /** 按名字找：一模一样的先，再找带这几个字的；自己的优先，再共用的，最后对方的。 */
 function findItems(s, name, who, near = []) {
@@ -347,7 +403,7 @@ function findItems(s, name, who, near = []) {
 
 /** 扣一样：返回 { name, took, unit, left, missing, tool, short }。 */
 function take(s, name, who, amount = null, near = []) {
-  const found = findItems(s, name, who, near).filter((it) => it.owner !== otherOf(who) || it.kind !== '用具'); // 对方的牙刷、毛巾不拿
+  const found = findItems(s, name, who, near).filter((it) => !(isResident(it.owner) && it.owner !== who && it.kind === '用具')); // 别人的牙刷、毛巾不拿（2026-12-16 住户表：不再只认「对方」）
 
   if (found.length === 0) return { name: clip(name, 40), missing: true };
 
@@ -389,7 +445,7 @@ function isUpstairs(root, who, where) {
 }
 
 const SHOWER_NAME = { bath: '二楼淋浴间', wc: '一楼淋浴间' };
-const PACED_WHO = new Set(['fish', 'sister']);
+const PACED_WHO = Object.freeze({ has: (who) => isMovedIn(who) }); // 2026-12-16 住进家里的人（住户表）
 const isBathTag = (t, id) => t?.kind === 'bath' && (!id || t.id === id);
 
 /**
@@ -507,8 +563,9 @@ export function bath(root, who, { how = 'soak', hair = false, salt = false, minu
   const s = loadBathroom(root, opts);
   const soak = how !== 'shower';
   const mins = Math.max(3, Math.min(120, Number(minutes) || (soak ? 30 : 10)));
-  const other = otherOf(who);
-  const withOther = (Array.isArray(withWho) ? withWho : []).some((w) => /姐|妹|fish|sister/.test(String(w)));
+  const withList = withWhoOf(who, withWho);
+  const withOther = withList.length > 0;
+  const withName = withList.map((w) => nameOf(w)).join('、');
 
   if (soak && /一|楼下|down/i.test(String(where))) return { ok: false, text: '一楼只有淋浴，泡澡得上二楼（大浴缸在二楼湿区）。想在一楼洗就 how="shower"。' };
 
@@ -532,12 +589,12 @@ export function bath(root, who, { how = 'soak', hair = false, salt = false, minu
   s.last[who].bath = { at: rnow, how: soak ? 'soak' : 'shower', hair: Boolean(hair) };
 
   if (hair) s.last[who].hair = { at: rnow };
-  if (withOther) { s.last[other].bath = { at: rnow, how: soak ? 'soak' : 'shower', hair: Boolean(hair), with: who };
+  for (const other of withList) { (s.last[other] ||= {}).bath = { at: rnow, how: soak ? 'soak' : 'shower', hair: Boolean(hair), with: who };
 
  if (hair) s.last[other].hair = { at: rnow }; }
 
   save(root, s);
-  appendLog(root, { at: rnow, who, kind: 'bath', text: `${soak ? '泡澡' : '冲澡'}${hair ? '、洗头' : ''}${withOther ? `，跟${nameOf(other)}一起` : ''}，${mins} 分钟${note ? `（${clip(note, 60)}）` : ''}` });
+  appendLog(root, { at: rnow, who, kind: 'bath', text: `${soak ? '泡澡' : '冲澡'}${hair ? '、洗头' : ''}${withOther ? `，跟${withName}一起` : ''}，${mins} 分钟${note ? `（${clip(note, 60)}）` : ''}` });
 
   // 2026-11-28 老大「内衣裤袜子也是」：洗完换上干净的贴身衣物，换下来的进脏衣篓；干净的没了就换不了（外面那身她自己定换不换）
   // 2026-11-29 换之前记下原来那身（撂下没洗成的要换回去）
@@ -549,14 +606,14 @@ export function bath(root, who, { how = 'soak', hair = false, salt = false, minu
     changeText = `洗完${c.text}${useTowel(root, who, rnow)}`; // 2026-11-28 浴巾用一回
     under = { changed: c.changed, since: Number(before.since) || 0, sour: Boolean(before.sour), at: rnow, towel: true };
 
-    if (withOther) changeUnder(root, other, rnow);
+    for (const other of withList) changeUnder(root, other, rnow);
   } catch { /* 衣物记不上不影响洗澡 */ }
 
   const what = soak ? `在浴缸里泡澡${salt ? '（放了浴盐）' : ''}` : `在${SHOWER_NAME[key]}冲澡`;
   let moved = null;
 
   // 11-13 老大：姐姐泡 25 分钟澡 3 秒后就回屋了——洗澡手上占着 mins 分钟，没洗完再去别处就排在洗完以后（home.js goTo 的 busy）
-  const bathMoment = { kind: 'bath', extra: { how: soak ? 'soak' : 'shower', hair: Boolean(hair), minutes: mins, with: withOther ? other : '' } };
+  const bathMoment = { kind: 'bath', extra: { how: soak ? 'soak' : 'shower', hair: Boolean(hair), minutes: mins, with: withList[0] || '' } };
   // 2026-11-29 带 tag：撂下时（home action="stop" / 被抱走）由上面 onStop('bath') 收尾，牌子撤掉、没洗成的改回去
   const signId = newId();
   const tag = { kind: 'bath', key, id: signId, how: soak ? 'soak' : 'shower', mins, hair: Boolean(hair), rat: rnow, prev, used: used.filter((x) => x.took > 0 && x.item?.id).map((x) => ({ id: x.item.id, took: x.took })), under };
@@ -575,7 +632,7 @@ export function bath(root, who, { how = 'soak', hair = false, salt = false, minu
   const towelText = towel ? `浴巾在${PLACES[towel.place]?.name || '毛巾架'}上${towel.owner === who ? `（你的是${towel.note || '那条'}）` : ''}。` : '毛巾架上没有浴巾了。';
   const hairText = hair ? '头发长，洗完湿着会凉（吹风机在二楼洗手台下面的浴室柜里，bathroom use name="吹风机" 几分钟就吹干，不吹自己干要一个来小时）。' : '';
 
-  return { ok: true, text: `好，${soak ? `放了一缸热水${salt ? '、撒了浴盐' : ''}，泡 ${mins} 分钟` : `在${SHOWER_NAME[key]}冲 ${mins} 分钟`}${hair ? '，顺便洗头' : ''}${withOther ? `，跟${nameOf(other)}一起` : ''}。${key === 'bath' ? '湿区门口牌子翻到「有人」，洗手台和马桶间不耽误。' : '淋浴间玻璃门关上了，外头马桶洗手不耽误。'}${u ? `用了：${u}。` : ''}${towelText}${hairText}${changeText}${lowNote(used)}${paceNote(moved, mins, soak ? '泡' : '洗')}` };
+  return { ok: true, text: `好，${soak ? `放了一缸热水${salt ? '、撒了浴盐' : ''}，泡 ${mins} 分钟` : `在${SHOWER_NAME[key]}冲 ${mins} 分钟`}${hair ? '，顺便洗头' : ''}${withOther ? `，跟${withName}一起` : ''}。${key === 'bath' ? '湿区门口牌子翻到「有人」，洗手台和马桶间不耽误。' : '淋浴间玻璃门关上了，外头马桶洗手不耽误。'}${u ? `用了：${u}。` : ''}${towelText}${hairText}${changeText}${lowNote(used)}${paceNote(moved, mins, soak ? '泡' : '洗')}` };
 }
 
 /** 11-13 洗澡、刷牙这些要花真时间：告诉她得多久才完（走过去要走一会儿、前面的事还没做完也说）。 */
@@ -644,14 +701,39 @@ export function toilet(root, who, opts = {}) {
   s.last[who].toilet = { at: rnow };
   save(root, s);
 
-  let moved = null;
+  let moved = opts.moved || null; // 2026-12-08 home go 已经走过去了（goMaybeToilet），不再挪一遍
 
-  try { moved = goTo(root, who, up ? 'bath' : 'wc', { minutes: 4, why: '上厕所', now, auto: true, spot: up ? '马桶间' : '', busy: 4, busyWhat: '上厕所', tag: { kind: 'toilet' } }); } catch { /* 挪不了就算了 */ }
+  if (!opts.moved) try { moved = goTo(root, who, up ? 'bath' : 'wc', { minutes: 4, why: '上厕所', now, auto: true, spot: up ? '马桶间' : '', busy: 4, busyWhat: '上厕所', tag: { kind: 'toilet' } }); } catch { /* 挪不了就算了 */ }
 
   homeMoment(root, who, 'toilet', {});
   appendLog(root, { at: rnow, who, kind: 'toilet', text: '上厕所' });
 
   return { ok: true, text: `进了${up ? '二楼马桶间' : '一楼卫生间'}，${paceWords(moved, 4, '上', { now })}，出来顺手洗手。${lowNote(used)}`.trim() }; // 2026-11-21
+}
+
+// 2026-12-08 老大：「这么说了也是要有真的上厕所动作」——姐姐一下午五趟都只是 home go 去卫生间、嘴上说去上厕所，
+// 身体一直当她没去过，越憋越急越跑。走进卫生间（或二楼浴室）、text 里说了是去上厕所，就是真上了一次：清身体、扣纸和洗手液、记一笔。
+const TOILET_MEANT = /厕所|大号|小号|尿|拉肚|拉屎|拉稀|大便|小便|解手|蹲坑|马桶|方便一下|憋|肚子(?:不对|闹|疼|痛|不舒服|难受|咕噜|又)/;
+const TOILET_NOT = /不[是用想去]?上?厕所|不想?尿|不是去?[上拉]/;
+const TOILET_ROOMS = new Set(['wc', 'bath']);
+
+export function toiletMeant(room, text) {
+  const t = String(text || '');
+
+  return TOILET_ROOMS.has(room) && TOILET_MEANT.test(t) && !TOILET_NOT.test(t);
+}
+
+/**
+ * home 工具的 go（两边共用）：照常挪过去；去的是卫生间 / 浴室、又说了是去上厕所，就一趟走过去、真上一次（占 4 分钟）。
+ * 返回 goTo 的结果，多一个 toiletText（没上就是空）。
+ */
+export function goMaybeToilet(root, who, room, { minutes, why = '', now, skewMs } = {}) {
+  const potty = toiletMeant(room, why), at = now ?? Date.now();
+  const r = goTo(root, who, room, { minutes, why, now: at, ...(potty ? { busy: 4, busyWhat: '上厕所', spot: room === 'bath' ? '马桶间' : '', tag: { kind: 'toilet' } } : {}) });
+
+  if (!potty) return { ...r, toiletText: '' };
+
+  return { ...r, toiletText: toilet(root, who, { now: at, skewMs, where: room === 'bath' ? '二楼' : '一楼', moved: r }).text };
 }
 
 // 洗衣间（2026-11-08）：三台洗衣机、两台烘干机、一片晾衣区。洗好的放在机器里，要她们自己拿去烘或者晾，再收。
@@ -1135,7 +1217,7 @@ export function addItems(root, who, items = [], opts = {}) {
     const place = resolvePlace(raw.place) || defaultPlace(kind, name);
     const qty = Math.max(0, Number(raw.qty) || 1);
     const unit = clip(raw.unit, 6) || (kind === '用具' ? '个' : '');
-    const owner = ['fish', 'sister'].includes(raw.owner) ? raw.owner : /姐/.test(String(raw.owner || '')) ? 'sister' : /妹|鱼/.test(String(raw.owner || '')) ? 'fish' : '';
+    const owner = ownerOfRaw(raw.owner);
     const same = s.items.find((it) => it.name === name && it.place === place && it.unit === unit && it.owner === owner && it.kind !== '用具');
 
     if (same) { same.qty = r2(same.qty + qty); same.full = Math.max(same.full || 0, same.qty); }
@@ -1221,7 +1303,7 @@ export function bathroomSnapshot(root, now = Date.now(), opts = {}) {
   return {
     ok: true, realNow: rnow,
     places: PLACE_IDS.map((p) => ({ id: p, name: PLACES[p].name, room: PLACES[p].room, roomName: roomName(PLACES[p].room), items: s.items.filter((it) => it.place === p).map((it) => ({ name: it.name, kind: it.kind, qty: it.qty, unit: it.unit, full: it.full, owner: it.owner, note: it.note, low: LOW(it), empty: it.kind !== '用具' && it.qty <= 0 })) })),
-    last: { fish: s.last.fish, sister: s.last.sister },
+    last: { fish: s.last.fish, sister: s.last.sister, sanmei: s.last.sanmei || {} },
     busy: signAt(root, s, 'bath', now),
     busyWc: signAt(root, s, 'wc', now),
     laundry: { washers: s.laundry?.washers || [null, null, null], dryers: s.laundry?.dryers || [null, null], line: (s.laundry?.line || []).map((x) => ({ ...x, spot: spotOfEntry(x, false) })), roof: (s.laundry?.roof || []).map((x) => ({ ...x, spot: spotOfEntry(x, true) })), basket: s.laundry?.basket || [] },

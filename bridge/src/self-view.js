@@ -121,6 +121,9 @@ const BODY_RULES = Object.freeze([
   { k: 'sleepy', tiers: [[0.45, '有一点困'], [0.65, '挺困的'], [0.85, '困得快睁不开眼']] },
   { k: 'longingOwner', tiers: [[0.55, '有点想老大'], [0.75, '挺想老大的'], [0.9, '特别想老大']] },
   { k: 'longingSister', tiers: [[0.6, '有点想{sister}'], [0.8, '挺想{sister}的']] },
+  // 2026-12-16 想念按人拆开：家里新加的那一格（白珑的二姐、姐姐们的三妹），门槛照原来那格
+  { k: 'longingFish', tiers: [[0.6, '有点想{fish}'], [0.8, '挺想{fish}的']] },
+  { k: 'longingSanmei', tiers: [[0.6, '有点想{sanmei}'], [0.8, '挺想{sanmei}的']] },
   { k: 'guard', tiers: [[0.35, '有点拉不下脸先开口'], [0.6, '嘴有点硬，不太想先低头']] },
   { k: 'boredom', tiers: [[0.5, '有点闲'], [0.7, '闲得发慌']] },
   { k: 'curiosity', tiers: [[0.45, '有点好奇，想找点新鲜的'], [0.7, '好奇心冒得挺厉害']] },
@@ -132,8 +135,10 @@ const BODY_RULES = Object.freeze([
   { k: 'alert', tiers: [[0.35, '耳朵竖着，好像有人在叫']] }
 ]);
 
-/** 激素水平 → 一句身体的话。levels 为空返回「这会儿读不太出来」。 */
-export function bodyWords(levels, { sisterName = '姐妹', max = 4 } = {}) {
+/** 激素水平 → 一句身体的话。levels 为空返回「这会儿读不太出来」。peerNames：{ fish: '二姐', sanmei: '三妹' } 新加那格的叫法。 */
+export function bodyWords(levels, { sisterName = '姐妹', peerNames = {}, max = 4 } = {}) {
+  const names = { sister: sisterName, fish: '二姐', sanmei: '三妹', ...(peerNames || {}) };
+
   if (!levels || typeof levels !== 'object') return '身体：这会儿读不太出来。';
 
   const picks = [];
@@ -150,7 +155,7 @@ export function bodyWords(levels, { sisterName = '姐妹', max = 4 } = {}) {
 
     if (!said && r.lowBelow && v <= r.lowBelow[0]) { said = r.lowBelow[1]; over = r.lowBelow[0] - v; }
 
-    if (said) picks.push({ text: said.replace('{sister}', sisterName), over });
+    if (said) picks.push({ text: said.replace(/\{(sister|fish|sanmei)\}/, (_, k) => names[k]), over });
   }
 
   if (picks.length === 0) return '身体：没有哪里特别的感觉，平平稳稳的。';

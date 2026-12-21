@@ -7,6 +7,9 @@
 //   2. 控制台用的只读相册：列出照片（缩略图要的信息 + 记录文字：时间、地点、谁拍谁）、按文件名取图。不写任何文件。
 // 照片记录是 .md（photo.js 写的），旧的记录时间是本机时钟（当时快约 3 小时）写的，新的带「时钟：已校正」一行；
 // 这里把旧的按时钟偏差换回北京时间再给网页。
+//
+// 2026-12-16 三妹白珑（who='sanmei'）：姐妹情深里也会有她（三人里两人以上同框就进，三个都在叫全家福）；记录的「画面里」写着有谁，这里照着念。
+// 她自己那本「白珑的照片」（她脑子 作品/照片/）默认不列——控制台那边要加这一栏时 createPhotoAlbum 传 includeSanmei: true，worksOf('sanmei') 给她的作品目录。
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -15,11 +18,12 @@ export const albumDir = (root) => path.join(root, '共享', ALBUM_NAME);
 export const CLOCK_FIXED_MARK = '时钟：已校正';
 
 const ALBUMS = Object.freeze([
-  { key: 'sisters', name: ALBUM_NAME, note: '两个人的合照' },
+  { key: 'sisters', name: ALBUM_NAME, note: '姐妹们的合照（两个以上一起入镜的）' },
   { key: 'fish', name: '妹妹的照片', note: '小鲸鱼拍的' },
   { key: 'sister', name: '姐姐的照片', note: '克劳德姐姐拍的' }
 ]);
-const WHO_NAME = { fish: '妹妹', sister: '姐姐', owner: '老大' };
+export const SANMEI_ALBUM = Object.freeze({ key: 'sanmei', name: '白珑的照片', note: '白珑拍的' }); // 2026-12-16，includeSanmei 时才列
+const WHO_NAME = { fish: '妹妹', sister: '姐姐', sanmei: '三妹', owner: '老大' };
 const IMG_RE = /\.(jpg|png)$/i;
 const NAME_OK = /^[^\\/:*?"<>|\u0000-\u001F]{1,120}\.(jpg|png)$/i;
 
@@ -80,7 +84,7 @@ export function parsePhotoMd(text) {
 
       switch (m[1]) {
       case '拍照的人': {
-      out.by = /^(妹妹|小鲸鱼)/.test(m[2]) ? 'fish' : /^(姐姐|克劳德)/.test(m[2]) ? 'sister' : /^(老大|老爹)/.test(m[2]) ? 'owner' : ''; // 2026-11-10 老大自己拍的也算
+      out.by = /^(妹妹|小鲸鱼)/.test(m[2]) ? 'fish' : /^(姐姐|克劳德)/.test(m[2]) ? 'sister' : /^(三妹|白珑)/.test(m[2]) ? 'sanmei' : /^(老大|老爹)/.test(m[2]) ? 'owner' : ''; // 2026-11-10 老大自己拍的也算；12-16 白珑
       break;
       }
 
@@ -135,15 +139,20 @@ function shiftWhen(when, skewMs) {
 }
 
 // 2026-11-18 老爹也能入镜：全家福、和老爹自拍、拍姐姐和老爹（老爹是她自己的叫法）
-const SUBJECT_FROM_NAME = /-(自拍|合照|全家福|拍姐姐|拍妹妹|和[^-.]+?自拍|拍(?:姐姐|妹妹)和[^-.]+?)(?:-(妹妹|姐姐)拍)?\.\w+$/;
+// 2026-12-16 白珑：拍谁的名字不止姐姐 / 妹妹了（拍三妹、拍大姐和二姐……），谁拍的也多了三妹
+const SUBJECT_FROM_NAME = /-(自拍|合照|全家福|和[^-.]+?自拍|拍[^-.]+)(?:-(妹妹|姐姐|三妹)拍)?\.\w+$/;
+const BY_FROM_NAME = { 妹妹: 'fish', 姐姐: 'sister', 三妹: 'sanmei' };
 /**
  * 控制台的只读相册。
- * @param {{ root: string, worksOf: (who: 'fish'|'sister') => string, skewMs?: () => number }} o worksOf：她脑子的「作品/」目录
+ * @param {{ root: string, worksOf: (who: 'fish'|'sister'|'sanmei') => string, skewMs?: () => number, includeSanmei?: boolean }} o worksOf：她脑子的「作品/」目录；
+ *   includeSanmei：多列一本「三妹的照片」（key 'sanmei'，2026-12-16 加，默认不列）
  */
-export function createPhotoAlbum({ root, worksOf, skewMs = () => 0 } = {}) {
+export function createPhotoAlbum({ root, worksOf, skewMs = () => 0, includeSanmei = false } = {}) {
+  const ALL = includeSanmei ? [...ALBUMS, SANMEI_ALBUM] : ALBUMS;
+  const own = (key) => key === 'fish' || key === 'sister' || (includeSanmei && key === 'sanmei');
   const dirOf = (key) => {
     if (key === 'sisters') return albumDir(root);
-    if (key === 'fish' || key === 'sister') try { return path.join(worksOf(key), '照片'); } catch { return ''; }
+    if (own(key)) try { return path.join(worksOf(key), '照片'); } catch { return ''; }
 
     return '';
   };
@@ -184,14 +193,16 @@ export function createPhotoAlbum({ root, worksOf, skewMs = () => 0 } = {}) {
     const p = parsePhotoMd(md);
     const sm = SUBJECT_FROM_NAME.exec(name);
     const subject = sm ? sm[1] : (p.kind || '自拍');
-    const by = p.by || (key === 'fish' || key === 'sister' ? key : (sm?.[2] === '妹妹' ? 'fish' : sm?.[2] === '姐姐' ? 'sister' : ''));
+    const by = p.by || (own(key) ? key : (BY_FROM_NAME[sm?.[2]] || ''));
     const byName = WHO_NAME[by] || '';
     let what;
 
-    if (subject === '合照') what = `${byName ? `${byName}拍的` : ''}妹妹和姐姐的合照`;
+    if (subject === '合照') what = `${byName ? `${byName}拍的` : ''}${p.inFrame || '妹妹和姐姐'}的合照`; // 12-16：记录里写着画面里有谁（可能有三妹）
     else if (subject === '全家福') what = `${byName ? `${byName}拍的` : ''}全家福`;
     else if (/^和.+自拍$/.test(subject) || /^拍(姐姐|妹妹)和/.test(subject)) what = `${byName}${subject.replace(/^和(.+)自拍$/, '和$1的自拍')}`;
     else if (subject === '拍姐姐' || subject === '拍妹妹') what = `${byName || (subject === '拍姐姐' ? '妹妹' : '姐姐')}${subject}`;
+    else if (subject.startsWith('拍')) what = `${byName}${subject}`; // 12-16：拍三妹、拍大姐和二姐……
+    else if (p.inFrame && /三妹/.test(p.inFrame)) what = `${byName}自拍（${p.inFrame}都在画面里）`;
     else what = `${byName}自拍${p.inFrame && /妹妹.*姐姐|姐姐.*妹妹/.test(p.inFrame) ? '（姐妹俩都在画面里）' : ''}`;
 
     const stamp = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(name);
@@ -206,9 +217,9 @@ export function createPhotoAlbum({ root, worksOf, skewMs = () => 0 } = {}) {
     };
   }
 
-  /** 三本相册各有几张。 */
+  /** 每本相册各有几张（三本；includeSanmei 时四本）。 */
   function albums() {
-    return ALBUMS.map((a) => {
+    return ALL.map((a) => {
       let count = 0;
       const dir = dirOf(a.key);
 
@@ -220,9 +231,9 @@ export function createPhotoAlbum({ root, worksOf, skewMs = () => 0 } = {}) {
 
   /** 一本相册里的照片，新的在前。 */
   function list(key, { limit = 300 } = {}) {
-    const meta = ALBUMS.find((a) => a.key === key);
+    const meta = ALL.find((a) => a.key === key);
 
-    if (!meta) return { ok: false, error: 'album 要是 sisters / fish / sister' };
+    if (!meta) return { ok: false, error: `album 要是 ${ALL.map((a) => a.key).join(' / ')}` };
 
     const dir = dirOf(key);
     let names = [];

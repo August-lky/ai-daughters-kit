@@ -22,9 +22,9 @@ t('担心、心疼、想念、否定、没点名、晾衣服：都不算', () =>
 });
 
 t('姐姐那边：妹妹 / 小鲸鱼认成妹妹，外人按名字认', () => {
-  const people = { '名:群友95': { name: '群友95', kind: 'other' } };
-  const ev = moodHurtEvents(rows('小鲸鱼冲我发火，有点委屈', '群友95 那句话挺刺耳'), { persona: 'sister', people });
-  assert.deepEqual(ev.map((e) => e.key), ['sister', '名:群友95']);
+  const people = { '名:群友105': { name: '群友105', kind: 'other' } };
+  const ev = moodHurtEvents(rows('小鲸鱼冲我发火，有点委屈', '群友105 那句话挺刺耳'), { persona: 'sister', people });
+  assert.deepEqual(ev.map((e) => e.key), ['sister', '名:群友105']);
 });
 
 t('只看 sinceAt 之后的', () => {

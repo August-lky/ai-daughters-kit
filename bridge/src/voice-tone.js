@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { cochlea, dynamicsOf } from './auditory.js';
+import { isResident, others } from './residents.js';
 
 export const VOICE_TONE_VERSION = 1;
 const PAUSE_MIN = 0.25;
@@ -337,7 +338,8 @@ export const voiceIdOf = (key) => (key ? crypto.createHash('sha1').update(String
 // 只有她自己也收到了这段（同一个指纹）才会去读，不会多听到别的。占位出任何问题都退回自己听，不耽误她。
 const VOICE_CLAIM_STALE_MS = 4 * 60e3; // 听一段最多三分多钟（听写 120 秒 + 文件准备），占位比这老就当对方挂了
 const VOICE_WAIT_MS = 150e3;
-const otherEar = (who) => (who === 'sister' ? 'fish' : 'sister');
+// 2026-12-16 住户表：家里其他人的耳朵日志都找（白珑也在小房子里，同一段语音谁先听了都算）。不认识的 who 按老样子当妹妹，找姐姐那份。
+const otherEars = (who) => (isResident(who) ? others(who) : ['sister']);
 const claimFile = (root, id) => path.join(root, '共享', '耳朵', '.听着', `${id}.claim`);
 
 function claimVoice(root, id, staleMs, now) {
@@ -360,7 +362,18 @@ function claimVoice(root, id, staleMs, now) {
 export function sharedVoiceRow(root, who, key) {
   const id = voiceIdOf(key);
 
-  return id ? readVoiceLog(root, otherEar(who), 300).find((r) => r.id === id && !r.error && r.line) || null : null;
+  return id ? sharedVoiceHit(root, who, id)?.row || null : null;
+}
+
+/** 谁那份里有这一段：{ from, row }；都没有返回 null。 */
+function sharedVoiceHit(root, who, id) {
+  for (const from of otherEars(who)) {
+    const row = readVoiceLog(root, from, 300).find((r) => r.id === id && !r.error && r.line);
+
+    if (row) return { from, row };
+  }
+
+  return null;
 }
 
 /**
@@ -372,7 +385,9 @@ export async function hearShared(root, who, key, listen, {
 } = {}) {
   const id = voiceIdOf(key);
   const borrowed = (r) => {
-    recordVoice(root, who, { key, line: r.line, seconds: r.seconds, tone: { facts: r.facts, color: r.color, features: r.features }, sharedFrom: otherEar(who) });
+    const from = (id && sharedVoiceHit(root, who, id)?.from) || otherEars(who)[0];
+
+    recordVoice(root, who, { key, line: r.line, seconds: r.seconds, tone: { facts: r.facts, color: r.color, features: r.features }, sharedFrom: from });
 
     return r.line;
   };

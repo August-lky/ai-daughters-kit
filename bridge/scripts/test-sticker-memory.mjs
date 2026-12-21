@@ -84,7 +84,7 @@ await test('谁发的：只留显示名，QQ 号不存', () => {
   assert.equal(cleanStickerFrom('小王 123456789'), '小王');
   assert.equal(cleanStickerFrom('  老大 '), '老大');
   const book = emptyStickerBook();
-  observeSticker(book, `e:${EMOJI}`, { msgId: 1, from: '10228' });
+  observeSticker(book, `e:${EMOJI}`, { msgId: 1, from: '10253' });
   assert.equal(book.items[`e:${EMOJI}`].firstFrom, '');
 });
 
@@ -109,7 +109,7 @@ await test('上限：超过就按最近见到的时间淘汰最旧的（不是�
 // ── 表情库名字回填 ────────────────────────────────────────────────────────────
 await test('表情库：md5 / resId / id 对得上又没写过印象的，用备注当印象；她自己写过的优先', () => {
   const lib = [
-    { id: `10145_0_0_0_${MD5.toUpperCase()}_0_0`, resId: `10145_0_0_0_${MD5.toUpperCase()}_0_0`, md5: MD5.toUpperCase(), desc: '月村手毬疑惑' },
+    { id: `10160_0_0_0_${MD5.toUpperCase()}_0_0`, resId: `10160_0_0_0_${MD5.toUpperCase()}_0_0`, md5: MD5.toUpperCase(), desc: '月村手毬疑惑' },
     { id: EMOJI, resId: EMOJI, md5: '', desc: '', localNote: '狗头保命，开玩笑用' },
     { id: 'nothing', md5: '', desc: '' }
   ];

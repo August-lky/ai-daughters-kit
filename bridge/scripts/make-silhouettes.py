@@ -1,4 +1,4 @@
-# 做「人体总览页」用的两张剪影（public/body/fish-silhouette.png、sister-silhouette.png）。
+# 做「人体总览页」用的剪影（public/body/fish-silhouette.png、sister-silhouette.png、sanmei-silhouette.png）。
 # 2026-10-30 老大：用她们设定图里的剪影做人体，大脑放头部，各器官放对应位置。
 #
 # 用法（在仓库根目录）：python -X utf8 scripts/make-silhouettes.py [--preview 预览目录]
@@ -31,6 +31,11 @@ SOURCES = {
     'sister': dict(
         file=os.path.join(ROOT, 'sister', 'home', '人设', '设定图-全身三视图.jpg'),
         box=(262, 182, 642, 846), tol=14, seed=(190, 300), color=((255, 170, 100), (200, 90, 40)),
+    ),
+    # 2026-12-16 白珑（三妹）：三视图最左边的正面（带龙翼、龙尾），淡藤紫（控制台里她的颜色 #9d8fc4）
+    'sanmei': dict(
+        file=os.path.join(ROOT, 'sanmei', 'assets', 'three-view.webp'),
+        box=(0, 0, 420, 592), tol=14, seed=(210, 250), color=((190, 178, 225), (125, 108, 180)),
     ),
 }
 SS = 2          # 超采样倍数，边缘更顺

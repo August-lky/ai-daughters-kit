@@ -3,6 +3,7 @@
 // 语料是 scripts/build-voice-examples.mjs 挑的，只有句子，没有人名。state/voice-examples/off 存在就整个关掉。
 import fs from 'node:fs';
 import path from 'node:path';
+import { styleHint } from './style-learner.js';
 
 const SLOT_MS = 20 * 60e3; // 同一个会话 20 分钟换一批，不会每句话都变
 let cached = { file: '', mtime: 0, lines: [] };
@@ -62,9 +63,14 @@ export function pickExamples(lines, topic, seed, n = 5) {
   return picked.slice(0, n);
 }
 
-/** 叫醒时加的一行；没语料、被关掉就是空串。topic 是对方刚说的话，key 是哪个会话。 */
+/** 叫醒时加的一行；没语料、被关掉就是空串。topic 是对方刚说的话，key 是哪个会话。
+ * 2026-12-06 后面再带三条边聊边学到的「什么情况下怎么说」（src/style-learner.js，两人同一份，state/style-learned.off 单独关）。 */
 export function voiceExamplesLine(root, { topic = '', key = '', now = Date.now(), n = 5 } = {}) {
-  const ex = pickExamples(loadCorpus(root), String(topic).slice(-200), `${key}|${Math.floor(now / SLOT_MS)}`, n);
+  const seed = `${key}|${Math.floor(now / SLOT_MS)}`, about = String(topic).slice(-200);
+  const ex = pickExamples(loadCorpus(root), about, seed, n);
+  let st = '';
 
-  return ex.length > 0 ? `[别人平时聊天的样子，感受下语气就好，不用学着说，也不用提起：${ex.join(' ／ ')}]\n` : '';
+  try { st = styleHint(root, { topic: about, seed, now }); } catch { st = ''; }
+
+  return `${ex.length > 0 ? `[别人平时聊天的样子，感受下语气就好，不用学着说，也不用提起：${ex.join(' ／ ')}]\n` : ''}${st ? `[${st}]\n` : ''}`;
 }

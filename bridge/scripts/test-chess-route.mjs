@@ -160,7 +160,7 @@ const runTicks = (sim, from, to) => { for (let t = from; t <= to; t += 5000) sim
   assert.match(bridge, /TIMER_WAKE_REASONS = new Set\(\[[^\]]*'ownerHome', 'chess'(, 'family')?\]\)/, '繁忙时暂存的 ownerHome / chess 回合结束照样补排（不靠未读）');
   assert.ok(bridge.includes('recordChessFromStreamV2(key, frame.event)'), '桥接从 DSH 事件流里记她在哪个会话动的棋');
   assert.ok(sister.includes('planChessNotes') && sister.includes('chessNote') && sister.includes('chessHeard.set'), '姐姐那边同一套：攒、群里看得到就顺带');
-  assert.ok(mcpSister.includes("recordChessRoom(root, 'sister'"), '姐姐的 chess 工具记她在哪下的');
+  assert.ok(/recordChessRoom\(root, (?:'sister'|WHO)/.test(mcpSister), '姐姐的 chess 工具记她在哪下的');
   assert.equal(CHESS_NOTE_TIMING.quietMs, 20e3);
   ok('两边都按 chess-route 的规矩；不借 ownerHome；空的 ownerHome / chess 唤醒不发');
 }

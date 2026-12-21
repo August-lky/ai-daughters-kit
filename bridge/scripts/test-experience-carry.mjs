@@ -151,7 +151,7 @@ const before = { l1: md5(l1.paths.log), sc: md5(S.scenePaths(brainDir).log) };
   const since = Date.now() - 86_400e3;
   assert.deepEqual(C.recentFiles(d, since, (n) => n === 'session.v4.jsonl.zstd').map((f) => f.sid), ['session-a']);
   assert.deepEqual(C.recentFiles(d, since, (n) => n.endsWith('.jsonl')).map((f) => f.sid), ['b'], '太久没动的会话不读');
-  assert.equal(C.claudeProjectSlug(String.raw`E:\qq-bridge\sister\home`), 'E--qq-bridge-sister-home');
+  assert.equal(C.claudeProjectSlug(String.raw`D:\qq-bridge\sister\home`), 'D--qq-bridge-sister-home');
   ok('找存档：只读最近动过的会话、Claude 的目录写法');
 }
 

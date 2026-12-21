@@ -31,6 +31,8 @@
 //
 // 她自己约好的「下次醒 / 去睡了」、定时任务永远优先：这里只管没约定时的自发冲动，由调用方保证先后。
 
+import { nameOf as residentNameOf } from './residents.js'; // 2026-12-16 新加那格的默认叫法（三妹 / 二姐）
+
 const HOUR = 3600e3;
 const MIN = 60e3;
 const DAY = 24 * HOUR;
@@ -81,6 +83,55 @@ export const EVENTS = Object.freeze({
 /** 行为名。 */
 export const BEHAVIORS = Object.freeze(['ownerPing', 'sisterPing', 'groupChat', 'explore', 'journal', 'novel', 'post', 'sticker', 'peekOwner', 'nap']);
 
+// ── 2026-12-16 老大：想念按人拆开。每人除了想老大（longingOwner，不动），家里另外两位各一格 ────────────
+// slot = st.peers 里的键；sib = 那个人（fish / sister / sanmei）；longKey / ping / drive = 她那格的想念、找她的冲动、驱力。
+// 大姐、二姐原来那一格（slot 'sister'、longingSister、sisterPing、driveSister）就是另一位姐妹，键名、数值、参数都不动；新加的是想三妹。
+// 白珑原来那一格装着两位姐姐：拆成 slot 'sister'（大姐，沿用原来那格）和 slot 'fish'（二姐，从原来那格的值整份起步）。
+// seed：老状态里没有这一格时从哪儿起步——'copy' 整份抄原来那格、'half' 原来那格离基线那截的一半（新认识的人，保守些）。
+// 新的几格参数一律照原来那一格（性格 gain、互相影响、发生率、感受句的门槛），见 slotTpl。
+const slot = (o) => Object.freeze(o);
+export const PEER_SLOTS = Object.freeze({
+  fish: Object.freeze([
+    slot({ slot: 'sister', sib: 'sister', longKey: 'longingSister', ping: 'sisterPing', drive: 'driveSister' }),
+    slot({ slot: 'sanmei', sib: 'sanmei', longKey: 'longingSanmei', ping: 'sanmeiPing', drive: 'driveSanmei', seed: 'half' }),
+  ]),
+  sister: Object.freeze([
+    slot({ slot: 'sister', sib: 'fish', longKey: 'longingSister', ping: 'sisterPing', drive: 'driveSister' }),
+    slot({ slot: 'sanmei', sib: 'sanmei', longKey: 'longingSanmei', ping: 'sanmeiPing', drive: 'driveSanmei', seed: 'half' }),
+  ]),
+  sanmei: Object.freeze([
+    slot({ slot: 'sister', sib: 'sister', longKey: 'longingSister', ping: 'sisterPing', drive: 'driveSister' }),
+    slot({ slot: 'fish', sib: 'fish', longKey: 'longingFish', ping: 'fishPing', drive: 'driveFish', seed: 'copy' }),
+  ]),
+  default: Object.freeze([slot({ slot: 'sister', sib: '', longKey: 'longingSister', ping: 'sisterPing', drive: 'driveSister' })]),
+});
+/** 她家里那几格（按性格名；不认识的按 default，只有原来那一格）。 */
+export const peerSlotsOf = (persona) => PEER_SLOTS[persona] || PEER_SLOTS.default;
+/** 所有人加起来出现过的想念键（给 lv2 的变量表、控制台用）。 */
+export const ALL_LONG_KEYS = Object.freeze([...new Set(Object.values(PEER_SLOTS).flatMap((l) => l.map((s) => s.longKey)))]);
+/** 新加的几格照原来那一格的参数：想念键 → 'longingSister'、找人 → 'sisterPing'、驱力 → 'driveSister'。 */
+export const slotTpl = (k) => {
+  for (const l of Object.values(PEER_SLOTS)) for (const s of l) {
+    if (k === s.longKey) return 'longingSister';
+    if (k === s.ping) return 'sisterPing';
+    if (k === s.drive) return 'driveSister';
+  }
+
+  return k;
+};
+/** 想念键是哪一格（longingOwner → 'owner'）。 */
+export const slotOfLongKey = (k, persona) => (k === 'longingOwner' ? 'owner' : (peerSlotsOf(persona).find((s) => s.longKey === k) || PEER_SLOTS.default[0]).slot);
+/**
+ * 姐妹来消息 / 发给姐妹的事件是哪一格：ev.sib（那个人：fish / sister / sanmei），没写或认不出就是第一格（原来那一格，老行为）。
+ */
+export function slotOfEvent(persona, ev) {
+  const list = peerSlotsOf(persona);
+
+  return list.find((s) => ev?.sib && s.sib === ev.sib) || list[0];
+}
+/** 她这套性格的全部行为：原来那十样 + 新加的几格找人（排在后面，抽签另用一路随机数，不打乱原来那几样）。 */
+export const behaviorsOf = (persona) => [...BEHAVIORS, ...peerSlotsOf(persona).map((s) => s.ping).filter((b) => !BEHAVIORS.includes(b))];
+
 /**
  * 两人各一套性格参数（2026-10-29 主人：妹妹起伏大、恢复快；姐姐改成老大定的版本：对外人淡、对家里人反应强，见下面 sister 的说明）。
  * 靠影子记录校准——下面的数是第一版猜的，不是量出来的。
@@ -127,6 +178,25 @@ export const PERSONAS = {
     sense: { cold: 1.2, coquette: 2, comfort: 1.8, praise: 1.3 },
     source: { owner: 1.25, sister: 1.7, group: 0.45 }, // 乘在 appraisal.source 上：群友 0.35×0.45，妹妹 0.6×1.7，老大 1×1.25
     misc: { longingGrace: 0.6 },
+  },
+  // 2026-12-16 初值，往后看她自己：白珑（三妹）。以姐姐为底，按她的性格挪：
+  // - 骄傲自信：被夸、被认可（pride、sense.praise）来得明显，戒备（面子）略高；委屈来得慢一点；
+  // - 博学：好奇（curiositySlow、rate.curiosity）偏高，越学越想学；
+  // - 沉稳少急躁：压力、警觉冲得低、退得快，戒备之外整体起伏小；
+  // - 爱亮晶晶的东西：好奇里看见了喜欢的东西涨得多（interests 交给兴趣词表，这里只把 curiosityImpulse 略抬）。
+  // gain.longingSister 这一格的参数大姐、二姐两格共用（2026-12-16 想念按人拆开，见 PEER_SLOTS）。
+  sanmei: {
+    gain: {
+      stress: 0.85, curiosityImpulse: 1.1, curiositySlow: 1.3, longingOwner: 1.1, longingSister: 1, satisfaction: 1.1, alert: 0.9,
+      security: 1.1, boredom: 0.9, createUrge: 1.1, pride: 1.4, grievance: 0.9, guard: 1.2,
+    },
+    halfLife: {
+      stress: 0.8, curiosityImpulse: 1, satisfaction: 1.1, alert: 0.9, security: 1.1, boredom: 1, createUrge: 1, pride: 1.2,
+      grievance: 1, securityBase: 1.1, habit: 1,
+    },
+    rate: { longing: 1, boredom: 0.9, curiosity: 1.2, createUrge: 1 },
+    sense: { cold: 1.1, coquette: 0, comfort: 1.2, praise: 1.4 },
+    source: { owner: 1.2, sister: 1.1, group: 0.6 },
   },
 };
 
@@ -728,7 +798,7 @@ export function createState(cfg, arg = {}) {
     t: now,
     asleep: Boolean(asleep),
     sleepSince: asleep ? now : 0,
-    h: freshH(c),
+    h: { ...freshH(c), ...Object.fromEntries(peerSlotsOf(persona).map((s) => [s.longKey, c.longing.base])) },
     slow: { secBase: c.security.home }, // 安全感的慢变基线
     moodNeg: 0,
     moodPos: 0,
@@ -739,7 +809,7 @@ export function createState(cfg, arg = {}) {
     sun: null, // { rise, set } 本地钟点
     lastNovelty: now,
     hab: {}, // 适应：各类事件最近发生的「次数」（会衰减）
-    peers: { owner: freshPeer(), sister: freshPeer() },
+    peers: { owner: freshPeer(), ...Object.fromEntries(peerSlotsOf(persona).map((s) => [s.slot, freshPeer()])) },
     lastGroupSent: 0,
     lastExplored: 0,
     last: {}, // 各行为上次真的做了的时间
@@ -755,7 +825,7 @@ export function createState(cfg, arg = {}) {
 export function upgradeState(st, cfg, persona) {
   const c = cfgOf(cfg);
 
-  if (st.schema === SCHEMA && st.persona) return st;
+  if (st.schema === SCHEMA && st.persona && slotsReady(st)) return st;
 
   const fresh = freshH(c);
   st.v = 1;
@@ -779,6 +849,7 @@ export function upgradeState(st, cfg, persona) {
 
   for (const p of ['owner', 'sister']) st.peers[p] = { ...freshPeer(), ...st.peers[p] };
 
+  splitSlots(st, c);
   st.lastGroupSent = num(st.lastGroupSent);
   st.lastExplored = num(st.lastExplored);
   st.last = st.last || {};
@@ -788,8 +859,32 @@ export function upgradeState(st, cfg, persona) {
   return st;
 }
 
+/** 她这套性格的几格想念、来往记录都在了没有。 */
+const slotsReady = (st) => peerSlotsOf(st.persona).every((s) => Number.isFinite(st.h?.[s.longKey]) && st.peers?.[s.slot]);
+
+/**
+ * 2026-12-16 想念按人拆开：老状态里缺的那几格补上（见 PEER_SLOTS 的 seed）。原来那一格（slot 'sister'）一个数都不动。
+ * 'copy'：白珑的二姐那格 = 原来那格的值、来往记录整份抄（拆之前两位姐姐算在一起，两边都从原值起步）；
+ * 'half'：大姐、二姐的三妹那格 = 原来那格当前值的一半，来往记录从头记（新来的人，保守些；激素二代开着时下一拍就换成 lv2 那格加对齐数，lv2 那边是离基线那截的一半）。
+ */
+function splitSlots(st, c) {
+  const first = peerSlotsOf(st.persona)[0];
+
+  for (const s of peerSlotsOf(st.persona)) {
+    const from = st.h[first.longKey];
+
+    if (!Number.isFinite(st.h[s.longKey])) {
+      st.h[s.longKey] = !Number.isFinite(from) ? c.longing.base
+        : s.seed === 'copy' ? from
+          : from / 2;
+    }
+
+    if (!st.peers[s.slot]) st.peers[s.slot] = s.seed === 'copy' ? { ...freshPeer(), ...st.peers[first.slot] } : freshPeer();
+  }
+}
+
 /** 读状态前保证是 schema 2（老的拷一份补齐，不改传进来的）。 */
-const ensure = (state, c) => (state.schema === SCHEMA && state.persona ? state : upgradeState(structuredClone(state), c));
+const ensure = (state, c) => (state.schema === SCHEMA && state.persona && slotsReady(state) ? state : upgradeState(structuredClone(state), c));
 
 /** 推导出来给人看 / 给发生率用的水平（都在 0～1）。 */
 export function levels(state, cfg) {
@@ -819,6 +914,8 @@ export function levels(state, cfg) {
     focus: focusOf(st, c, true),
     driveOwner: driveOf(h.longingOwner, c),
     driveSister: driveOf(h.longingSister, c),
+    // 2026-12-16 想念按人拆开：新加的几格（三妹 / 二姐）各自的想念和驱力，键名见 PEER_SLOTS
+    ...Object.fromEntries(peerSlotsOf(st.persona).filter((s) => s.longKey !== 'longingSister').flatMap((s) => [[s.longKey, clamp01(h[s.longKey])], [s.drive, driveOf(h[s.longKey], c)]])),
   };
 }
 
@@ -864,7 +961,7 @@ function personaOf(st, c) {
   };
 
   return {
-    gain: (k) => pick(p.gain, k), hl: (k) => pick(p.halfLife, k), rate: (k) => pick(p.rate, k),
+    gain: (k) => pick(p.gain, slotTpl(k)), hl: (k) => pick(p.halfLife, k), rate: (k) => pick(p.rate, k),
     sense: (k) => (Number.isFinite(p.sense?.[k]) ? p.sense[k] : 1),
     src: (who) => (Number.isFinite(p.source?.[who]) ? p.source[who] : 1),
     misc: (k) => (Number.isFinite(p.misc?.[k]) ? p.misc[k] : 1)
@@ -888,11 +985,12 @@ function devs(st, c) {
     security: h.security - st.slow.secBase,
     longingOwner: h.longingOwner - c.longing.base,
     longingSister: h.longingSister - c.longing.base,
+    ...Object.fromEntries(peerSlotsOf(st.persona).filter((s) => s.longKey !== 'longingSister').map((s) => [s.longKey, h[s.longKey] - c.longing.base])),
   };
 }
 
 function gainMult(D, key, c) {
-  const row = c.couple.enabled ? c.couple.gain[key] : null;
+  const row = c.couple.enabled ? c.couple.gain[slotTpl(key)] : null;
 
   if (!row) return 1;
 
@@ -960,10 +1058,10 @@ function advanceOnce(st, to, c) {
   else h.sleepPressure += c.sleepy.awakePerHour * dtH;
 
   // 想念：对方开口后 graceMin 内不涨，之后每小时 +perHour（性格、满足、委屈会改涨速）
-  for (const [k, peer] of [['longingOwner', st.peers.owner], ['longingSister', st.peers.sister]]) {
+  for (const [k, peer] of [['longingOwner', st.peers.owner], ...peerSlotsOf(st.persona).map((s) => [s.longKey, st.peers[s.slot]])]) { // 2026-12-16 家里每位各一格
     const growFrom = Math.max(st.t, (peer.lastContact || 0) + c.longing.graceMin * P.misc('longingGrace') * MIN);
     const growH = Math.max(0, to - growFrom) / HOUR;
-    h[k] += c.longing.perHour * P.rate('longing') * G(k) * bondMulOf(st, k) * (k === 'longingOwner' ? 1 + CLING.longingBoost * Math.max(0, (Number(st.cling?.v) || 0) - clingThreshold(st, 'cling')) : 1) * growH * (st.asleep ? c.longing.asleepFactor : 1) + R(k) * awakeH;
+    h[k] += c.longing.perHour * P.rate('longing') * G(k) * bondMulOf(st, k, st.persona) * (k === 'longingOwner' ? 1 + CLING.longingBoost * Math.max(0, (Number(st.cling?.v) || 0) - clingThreshold(st, 'cling')) : 1) * growH * (st.asleep ? c.longing.asleepFactor : 1) + R(k) * awakeH;
   }
 
   // 好奇：缓升部分醒着慢慢涨（压力压住，无聊推高）；冲击部分 45 分钟半衰期回到 0
@@ -1218,10 +1316,11 @@ function applyEvent(st, ev, c) {
       break;
     }
 
-    case E.MSG_FROM_SISTER: {
+    case E.MSG_FROM_SISTER: { // 2026-12-16 ev.sib 是哪一位：只动她那一格的想念和来往（没写 = 原来那一格）
       const ap = apOf(ev);
-      rally(st.peers.sister, 'lastSent');
-      contact('sister', 'longingSister');
+      const s = slotOfEvent(st.persona, ev);
+      rally(st.peers[s.slot], 'lastSent');
+      contact(s.slot, s.longKey);
       feelAll(ap, 'sister');
       hushCheck(ev.text, ap);
       break;
@@ -1234,8 +1333,9 @@ function applyEvent(st, ev, c) {
     }
 
     case E.SENT_TO_SISTER: {
-      rally(st.peers.sister, 'lastContact');
-      sent(st.peers.sister, ev, c);
+      const s = slotOfEvent(st.persona, ev);
+      rally(st.peers[s.slot], 'lastContact');
+      sent(st.peers[s.slot], ev, c);
       break;
     }
 
@@ -1459,9 +1559,9 @@ function applyEvent(st, ev, c) {
 // 2026-11-26 老大「越亲近应该会越想撒娇吧」：亲近度（mind-shadow 的 亲近.json，hormone-feed 每 5 分钟递进 st.bondClose）进想念的涨速。
 // 亲近 0.5 不变，越亲涨得越快（1 → ×1.3），越生分越慢（0 → ×0.7）；没递进来就是 1。只动想念本身，撒不撒娇、怎么撒她自己定。
 export const BOND_LONGING = Object.freeze({ low: 0.7, span: 0.6, clingyLevel: 0.85, clingyClose: 0.8 });
-const bondPeerOf = (k) => (k === 'longingOwner' ? 'owner' : 'sister');
-export function bondMulOf(st, k) {
-  const close = Number(st?.bondClose?.[bondPeerOf(k)]);
+const bondPeerOf = (k, persona) => slotOfLongKey(k, persona); // 2026-12-16 每格认自己那个人的亲近（没递进来就是 1）
+export function bondMulOf(st, k, persona = st?.persona) {
+  const close = Number(st?.bondClose?.[bondPeerOf(k, persona)]);
 
   return Number.isFinite(close) ? BOND_LONGING.low + BOND_LONGING.span * Math.max(0, Math.min(1, close)) : 1;
 }
@@ -1679,12 +1779,15 @@ export function hazards(state, ctx = {}, cfg) {
     security: L.security - c.security.home,
   };
 
-  for (const name of BEHAVIORS) {
-    const hz = c.hazards[name];
+  const pingSlot = Object.fromEntries(peerSlotsOf(st.persona).map((s) => [s.ping, s])); // 2026-12-16 找家里哪一位，各算各的
+
+  for (const name of behaviorsOf(st.persona)) {
+    const hz = c.hazards[name] || c.hazards[slotTpl(name)];
 
     if (!hz) { put(name, 0, 'off'); continue; }
 
-    const longing = name === 'sisterPing' ? L.longingSister - c.longing.base : L.longingOwner - c.longing.base;
+    const ps = pingSlot[name];
+    const longing = ps ? L[ps.longKey] - c.longing.base : L.longingOwner - c.longing.base;
     let x = 0;
 
     for (const [k, wk] of Object.entries(hz.w || {})) x += wk * (k === 'longing' ? longing : (dev[k] ?? 0));
@@ -1692,10 +1795,10 @@ export function hazards(state, ctx = {}, cfg) {
     x = Math.min(x, c.hazardMaxLog);
     let f = 1;
     let why = '';
-    const ownPeer = name === 'ownerPing' ? st.peers.owner : name === 'sisterPing' ? st.peers.sister : null;
+    const ownPeer = name === 'ownerPing' ? st.peers.owner : ps ? st.peers[ps.slot] : null;
 
-    if (name === 'ownerPing' || name === 'sisterPing') {
-      const pf = peerFactor(name === 'ownerPing' ? st.peers.owner : st.peers.sister, hz, now, v[name]);
+    if (ownPeer) {
+      const pf = peerFactor(ownPeer, hz, now, v[name]);
       f = pf.f;
       why = pf.why;
     } else {
@@ -1715,7 +1818,7 @@ export function hazards(state, ctx = {}, cfg) {
 
     if (hz.drive && ownPeer) {
       const lastSent = Math.max(ownPeer.lastSent || 0, v[name]?.lastSent || 0);
-      const longLv = name === 'sisterPing' ? L.driveSister : L.driveOwner;
+      const longLv = ps ? L[ps.drive] : L.driveOwner;
 
       if (!(lastSent && now - lastSent < c.drive.driveCooldownMin * MIN)) driveLam = c.drive.maxPerMin * longLv;
     }
@@ -1734,18 +1837,28 @@ export function hazards(state, ctx = {}, cfg) {
   return out;
 }
 
-/** 用随机数抽一次：哪些行为「本来会触发」。 */
-export function roll(hz, rng) {
-  return BEHAVIORS.filter((b) => hz[b] && hz[b].p > 0 && rng() < hz[b].p);
+/**
+ * 用随机数抽一次：哪些行为「本来会触发」。
+ * 2026-12-16：原来那十样照旧用 rng、照原来的顺序抽（大姐二姐原来的抽签一个都不变）；新加的几格找人（hz 里多出来的）用 rngExtra 另抽，
+ * 不给 rngExtra 就只抽原来那十样（老调用方照旧）。
+ */
+export function roll(hz, rng, rngExtra = null) {
+  const extra = rngExtra ? Object.keys(hz || {}).filter((b) => !BEHAVIORS.includes(b)) : [];
+
+  return [
+    ...BEHAVIORS.filter((b) => hz[b] && hz[b].p > 0 && rng() < hz[b].p),
+    ...extra.filter((b) => hz[b] && hz[b].p > 0 && rngExtra() < hz[b].p),
+  ];
 }
 
 // ── 感受句 ──────────────────────────────────────────────────────────────────
 /**
  * 只在明显偏离基线时出最多两句家常话；带滞后（超过 on 才说，降到 off 以下才不说）。
- * prev：上一次的返回值（或 null）。opts.sisterName：「姐姐」/「妹妹」。
+ * prev：上一次的返回值（或 null）。opts.sisterName：「姐姐」/「妹妹」（原来那一格的叫法）；
+ * opts.peerNames：{ 格: 叫法 }（2026-12-16 想念按人拆开，新加的那格「想三妹」「想二姐」用；没给的格用 sisterName）。
  * 返回 { line, active, shown }。睡着时不说。不出现数字，不是命令，不提钱。
  */
-export function feltLine(state, prev, cfg, { sisterName = '姐妹' } = {}) {
+export function feltLine(state, prev, cfg, { sisterName = '姐妹', peerNames = {} } = {}) {
   const c = cfgOf(cfg);
 
   if (state.asleep) return { line: '', active: [], shown: [] };
@@ -1753,8 +1866,14 @@ export function feltLine(state, prev, cfg, { sisterName = '姐妹' } = {}) {
   const L = levels(state, c);
   const was = new Set(prev?.active || []);
   const wasShown = new Set(prev?.shown || []);
-  const keys = Object.keys(c.felt).filter((k) => k !== 'maxLines');
-  const maxLonging = Math.max(L.longingOwner, L.longingSister);
+  const slots = peerSlotsOf(state.persona);
+  const extra = slots.filter((s) => s.longKey !== 'longingSister');
+  // 新加的几格插在原来那格后面（感受句的门槛、说法照原来那一格）；原来那几格的顺序不变
+  const keys = Object.keys(c.felt).filter((k) => k !== 'maxLines').flatMap((k) => (k === 'longingSister' ? [k, ...extra.map((s) => s.longKey)] : [k]));
+  const feltOf = (k) => c.felt[k] || c.felt[slotTpl(k)];
+  // 原来那一格照旧用 sisterName；新加的那格没给叫法时按住户表（她嘴里的三妹 / 二姐），不会被叫成原来那位
+  const nameOfKey = (k) => { const s = slots.find((x) => x.longKey === k); return (s && peerNames?.[s.slot]) || (s && s !== slots[0] && residentNameOf(s.sib, state.persona)) || sisterName; };
+  const maxLonging = Math.max(L.longingOwner, ...slots.map((s) => L[s.longKey]).filter(Number.isFinite));
   const value = (k) => {
     if (k === 'securityLow') return 1 - L.security;
     if (k === 'guard') return maxLonging >= (c.felt.guard?.minLonging ?? 0) ? L.guard : 0; // 心里没惦记谁时，「拉不下脸先开口」没头没尾，不说
@@ -1764,7 +1883,7 @@ export function feltLine(state, prev, cfg, { sisterName = '姐妹' } = {}) {
   const active = [];
 
   for (const k of keys) {
-    const f = c.felt[k];
+    const f = feltOf(k);
 
     if (k === 'satisfaction' && !c.satisfaction.enabled) continue;
     if (k === 'alert' && !c.alert.enabled) continue;
@@ -1781,8 +1900,8 @@ export function feltLine(state, prev, cfg, { sisterName = '姐妹' } = {}) {
 
   active.sort((a, b) => b.score - a.score);
   const shown = active.slice(0, c.felt.maxLines).map((a) => a.k);
-  const clingy = (k) => c.felt[k].clingy && L[k] >= BOND_LONGING.clingyLevel && Number(state.bondClose?.[bondPeerOf(k)]) >= BOND_LONGING.clingyClose;
-  const line = shown.map((k) => `${(clingy(k) ? c.felt[k].clingy : c.felt[k].text).replace('{sister}', sisterName)}。`).join('');
+  const clingy = (k) => feltOf(k).clingy && L[k] >= BOND_LONGING.clingyLevel && Number(state.bondClose?.[bondPeerOf(k, state.persona)]) >= BOND_LONGING.clingyClose;
+  const line = shown.map((k) => `${(clingy(k) ? feltOf(k).clingy : feltOf(k).text).replace('{sister}', nameOfKey(k))}。`).join('');
 
   return { line, active: active.map((a) => a.k), shown };
 }

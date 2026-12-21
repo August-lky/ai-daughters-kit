@@ -58,7 +58,7 @@ const routeSegs = (ids) => EDGES.filter(([a, b]) => ids.has(a) && ids.has(b)).fl
   const F3 = LAYOUT.floors[3], chairs = watchRecliners(), solids = floorParts(3).filter((p) => p.tag && !IGNORE.test(p.tag) && !p.tag.startsWith('wall') && (p.s === 'box' || p.s === 'cyl') && p.at[1] < F3 + 2.2 && p.at[1] > F3 - 0.2);
   const tags = [...new Set(chairs.map((p) => p.tag))];
 
-  assert.deepEqual(tags.sort(), ['recliner:watchRoom:fish:back', 'recliner:watchRoom:fish:up', 'recliner:watchRoom:sister:back', 'recliner:watchRoom:sister:up']);
+  assert.deepEqual(tags.sort(), ['recliner:watchRoom:fish:back', 'recliner:watchRoom:fish:up', 'recliner:watchRoom:sanmei:back', 'recliner:watchRoom:sanmei:up', 'recliner:watchRoom:sister:back', 'recliner:watchRoom:sister:up']); // 12-16 三妹白珑也有一把
 
   for (const tag of tags) {
     const mine = chairs.filter((p) => p.tag === tag);
@@ -88,13 +88,13 @@ const routeSegs = (ids) => EDGES.filter(([a, b]) => ids.has(a) && ids.has(b)).fl
 
   assert.ok(floorParts(3).some((p) => p.tag === 'blanket'), '姐姐的毯子还在值班室');
   assert.ok(floorParts(3).some((p) => p.tag === 'watchSideTable'), '躺椅中间的小圆几');
-  ok('值班室：两把躺椅坐直、放倒都不插墙不插家具、不挡路；毯子、小圆几在');
+  ok('值班室：三把躺椅（12-16 加了三妹的）坐直、放倒都不插墙不插家具、不挡路；毯子、小圆几在');
 }
 
 { // 灯室：贴着玻璃，不碰转着的透镜，不挡上来的梯子口、去外廊的路
   const gy = LAYOUT.floors[4], P = lighthouseParts().filter((p) => p.tag?.startsWith('recliner:lamp') || p.tag === 'lampTable');
 
-  assert.equal(new Set(P.filter((p) => p.tag !== 'lampTable').map((p) => p.tag)).size, 4);
+  assert.equal(new Set(P.filter((p) => p.tag !== 'lampTable').map((p) => p.tag)).size, 4); // 12-16 三妹放不下第三把躺椅，给的是白懒人沙发（lampBeanbag）
 
   for (const p of P) {
     const [y0] = yRange(p);
@@ -131,6 +131,10 @@ const routeSegs = (ids) => EDGES.filter(([a, b]) => ids.has(a) && ids.has(b)).fl
   assert.equal(lamp.reclined, true); assert.equal(lamp.lying, false); assert.equal(lamp.through, 'glass');
   assert.deepEqual(reclineOf({ sister: { room: 'lamp', spot: '灯室的躺椅', lean: true }, fish: { room: 'watchRoom', spot: '值班室的躺椅' } }), { 'lamp:sister': true, 'watchRoom:fish': false });
   assert.deepEqual(reclineOf({ sister: { room: 'watchRoom', spot: '小桌边', lean: true } }), {}, '不在躺椅上的 lean 不算');
+  assert.deepEqual(reclineOf({ sanmei: { room: 'watchRoom', spot: '值班室的躺椅', lean: true } }), { 'watchRoom:sanmei': true }, '三妹那把也认');
+  { const c = placeOf({ room: 'watchRoom', spot: '值班室的躺椅', who: 'sanmei' }, 2, LAYOUT, { open: 3, rooms: ROOMS });
+
+    assert.deepEqual([c.at[0], c.at[2]], seat.seats.sanmei.slice(0, 2), '三妹坐她自己那把'); }
   ok('3D：一人一把，放倒了 / 睡着了半躺，灯室隔着玻璃看得见');
 }
 

@@ -32,7 +32,7 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
 
 {
   assert.deepEqual(spotIn('kitchen'), ROOMS.kitchen.spot.slice(0, 2));
-  assert.deepEqual(spotIn('kitchen', { spot: '长桌边' }), [8.254, 2.78]);
+  assert.deepEqual(spotIn('kitchen', { spot: '长桌边' }), [7.235, 0.6]); // 12-16 老大：长桌边就坐长凳（原来站在桌南头 [8.254, 2.78]）
   assert.deepEqual(spotIn('fishRoom', { doing: 'sleep' }), ROOMS.fishRoom.bed.slice(0, 2));
   assert.ok(spotIn('terrace'), '露台也有位置');
   assert.equal(spotIn('没这屋'), null);
@@ -47,7 +47,7 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
 
 {
   assert.match(walkText('kitchen', null, 'bath'), /穿过厨房门、北门、浴室的门，上了 18 级台阶，一共 \d+ 步/);
-  assert.match(walkText('reading', null, 'gallery'), /上了 [0-9]+ 级台阶/); // 2026-11-28 值班室上灯室改成旋转楼梯，不爬梯子了
+  assert.match(walkText('reading', null, 'gallery'), /坐电梯上了 2 层/); // 2026-12-19 装了直通电梯，读书层上外廊坐电梯
   assert.doesNotMatch(walkText('reading', null, 'gallery'), /梯子/);
   assert.match(walkText('sisterRoom', null, 'fishRoom'), /不关的门/);
   assert.equal(walkText('kitchen', null, 'kitchen'), '', '同屋不走');
@@ -56,7 +56,7 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
 }
 
 {
-  assert.match(relationText('kitchen', null, 'kitchen', { spot: '长桌边' }, '姐姐'), /跟你一屋，在你西南边 \d+ 步/);
+  assert.match(relationText('kitchen', null, 'kitchen', { spot: '长桌边' }, '姐姐'), /跟你一屋，在你西边 \d+ 步/); // 12-16 长桌边改坐长凳，在灶台正西（原来西南）
   assert.match(relationText('sisterRoom', null, 'fishRoom', null, '妹妹'), /就隔壁.*门开着，说话听得见/);
   assert.match(relationText('kitchen', null, 'sisterRoom', null, '姐姐'), /在楼上，隔 1 层，走过去 \d+ 步加 \d+ 级台阶；隔一层，喊一声听得见/);
   assert.match(relationText('fishroom', null, 'watchRoom', null, '姐姐'), /隔 3 层.*喊也听不见/);
@@ -106,7 +106,7 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
 
   assert.equal(r.room, 'fishroom', '别的屋的沙发也能去');
   assert.equal(r.seat, '弧形大沙发');
-  assert.match(r.walk, /下了 \d+ 级台阶/);
+  assert.match(r.walk, /坐电梯下了 1 层/); // 12-19 客厅下看鱼间（一层七米）坐直通电梯
   const w = readWhere(root, 'fish');
 
   assert.equal(w.spot, '弧形大沙发');

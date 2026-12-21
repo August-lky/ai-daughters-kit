@@ -51,6 +51,30 @@ const byStair = (x, y, z) => ({ at: [Math.round((x + STAIR.c[0] - STAIR_D[0]) * 
 const zt = STAIR_TOP_Z - 2.8, midY = (F[1] + F[2]) / 2, YARD = 2.18;
 const RS = ROOF_STAIR, ROOF_Y = F[2] + 3.34;
 const roofStairVia = Array.from({ length: 11 }, (_, i) => { const t = (i + 1) / 12; return [RS.x, Math.round((F[2] + (ROOF_Y - F[2]) * t) * 100) / 100, Math.round((RS.z0 + (RS.z1 - RS.z0) * t) * 100) / 100]; });
+// 2026-12-19 直通电梯（plan-design.js 的 LIFT）：每站三个点——井道里（eC，lift）、电梯门（eD，圆墙上）、门里一步（eI）；
+// 门正对着旋梯背后，进出都往东北拐（eJ）绕开旋梯，值班室再绕开上灯室的小旋梯（eK）。外廊那站从井道过一小段廊桥上外廊，沿外廊走到门口（gal）。
+const LIFT = DESIGN.LIFT;
+const pAz = (azDeg, r, y, extra = {}) => { const a = (azDeg * Math.PI) / 180;
+
+  return { at: [r2(Math.sin(a) * r), r2(y), r2(-Math.cos(a) * r)], out: false, ...extra }; };
+const LIFT_NODES = Object.fromEntries([
+  ...LIFT.stops.map((f) => [`eC${f}`, pAz(LIFT.az, LIFT.r, F[f], { out: true, lift: true })]),
+  ...[0, 1, 2, 3].map((f) => [`eD${f}`, pAz(LIFT.az, DESIGN.FLOOR_R[f] + DESIGN.WALL / 2, F[f])]),
+  ['eJ0', pAz(335, 3.9, F[0])],
+  ['eI1', pAz(322, 4.9, F[1])], ['eJ1', pAz(340, 3.9, F[1])],
+  ['eI2', pAz(322, 4.6, F[2])], ['eJ2', pAz(340, 3.9, F[2])],
+  ['eI3', pAz(326, 4.0, F[3])], ['eJ3', real(-0.9, F[3], -3.4)], ['eK3', real(2.3, F[3], -3)],
+  ['eD4', pAz(LIFT.az, 4.95, F[4], { out: true })], ['gA', pAz(300, 4.55, F[4], { out: true })], ['gB', pAz(260, 4.55, F[4], { out: true })], ['gC', pAz(225, 4.55, F[4], { out: true })]
+]);
+const LIFT_EDGES = [
+  ...LIFT.stops.slice(1).map((f, i) => [`eC${LIFT.stops[i]}`, `eC${f}`]),
+  ...LIFT.stops.map((f) => [`eC${f}`, `eD${f}`]),
+  ['eD0', 'eJ0'], ['eJ0', 'gy'],
+  ['eD1', 'eI1'], ['eI1', 'eJ1'], ['eJ1', 'lN'],
+  ['eD2', 'eI2'], ['eI2', 'eJ2'], ['eJ2', 'rN'],
+  ['eD3', 'eI3'], ['eI3', 'eJ3'], ['eJ3', 'st3'], ['eJ3', 'eK3'], ['eK3', 'lad'],
+  ['eD4', 'gA'], ['gA', 'gB'], ['gB', 'gC'], ['gC', 'gal']
+];
 // 岛上的路（terrain.js）：大约 8 米一个点，路口同名
 const PARK_NODES = {}, PARK_EDGES = [];
 
@@ -85,13 +109,14 @@ export const NODES = Object.freeze({
   sA: real(0.95, F[1], STAIR_TOP_Z + 0.05), sL: real(0, midY, zt - 1.2), sB: real(-0.95, F[2], STAIR_TOP_Z + 0.05),
   // 二层：读书层绕着暖柱走，北门进走廊，东门上露台
   st2: byStair(-1.8, F[2], -1.2), rNW: n(-1.5, F[2], -1.6), rW: n(-2.9, F[2], 0.2), rSW: n(-2.4, F[2], 2.45), rS: n(0, F[2], 3), rSE: n(2.9, F[2], 2.45), rE: n(3.05, F[2], 0), rN: n(0, F[2], -2.9),
-  dN: n(0, F[2], -5.1), dC: n(0, F[2], -5.75), cI: n(-0.2, F[2], -6.15), cW: n(-3, F[2], -6.3), dSis: n(-3, F[2], -7.6), sI: n(-3, F[2], -8.6), dFish: n(1.3, F[2], -7.6), fI: n(1.3, F[2], -8.6), mid: n(0, F[2], -10.1), dBath: n(2.2, F[2], -6.55), bI: n(3.1, F[2], -6.3), dBathW: n(3.6, F[2], -6.35), bW: n(3.98, F[2], -6), bS: n(3.95, F[2], -4.65), dBathT: n(2.95, F[2], -5.75), bT: n(2.7, F[2], -5.3),
+  dN: n(0, F[2], -5.1), dC: n(0, F[2], -5.75), cI: n(-0.2, F[2], -6.15), cW: n(-3, F[2], -6.3), dSis: n(-3, F[2], -7.6), sI: n(-3, F[2], -8.6), dFish: n(1.3, F[2], -8.6), fI: n(1.6, F[2], -9.4), aW: n(1.1, F[2], -8.1), aE: n(4.6, F[2], -8.1), dSm: n(5.2, F[2], -8.1), smI: n(6.4, F[2], -8.9), mid2: n(5.2, F[2], -9.4) /* 12-16 妹妹屋、三妹屋中间那道不关的门 */, /* 12-16 走廊拐过去到白珑门口 */ mid: n(0, F[2], -10.1), dBath: n(2.2, F[2], -6.55), bI: n(3.1, F[2], -6.3), dBathW: n(3.6, F[2], -6.35), bW: n(3.98, F[2], -6), bS: n(3.95, F[2], -4.65), dBathT: n(2.95, F[2], -5.75), bT: n(2.7, F[2], -5.3),
   tD: n(5.2, F[2], 0), tO: n(5.9, F[2], 0, true), tM: n(7.15, F[2], 0.08, true), tI: n(8, F[2], 0.6, true),
-  tN: real(RS.x, F[2], -2.6, true), rS0: real(RS.x, F[2], RS.z0, true), rS1: real(RS.x, ROOF_Y, RS.z1, true), rLand: real(RS.x, ROOF_Y, RS.landZ, true), rGap: real(6.4, ROOF_Y, RS.landZ, true), rf: real(RS.spot[0], ROOF_Y, RS.spot[1], true),
+  tN: real(RS.x, F[2], -2.6, true), rS0: real(RS.x, F[2], RS.z0, true), rS1: real(RS.x, ROOF_Y, RS.z1, true), rLand: real(RS.x, ROOF_Y, RS.landZ, true), rGap: real(10.85, ROOF_Y, RS.landZ, true), rf: real(RS.spot[0], ROOF_Y, RS.spot[1], true),
   // 值班室：暖柱往北拐，绕南边走到梯子
   st3: byStair(-1.8, F[3], -1.2), w1: n(-2.95, F[3], 0.6), wS: n(-2.8, F[3], 2.2), w2: n(0.2, F[3], 1.6) /* 11-12 往里挪：南墙边摆了躺椅 */, wE: n(2.95, F[3], 1.6), w3: n(3.05, F[3], 0.1), lad: n(lampStairFoot()[0], F[3], lampStairFoot()[1]), // 11-28 梯子换成旋转楼梯：从楼梯底下第一级旁边上
   // 灯室、外廊
-  la1: n(1.1, F[4] + 0.8, -1.75, true), la2: n(1.5, F[4] + 0.8, 0.8, true), gal: n(-1.5, F[4], 3.9, true)
+  la1: n(1.1, F[4] + 0.8, -1.75, true), la2: n(1.5, F[4] + 0.8, 0.8, true), gal: n(-1.5, F[4], 3.9, true),
+  ...LIFT_NODES
 });
 
 /** 路网的边：[a, b] 或 [a, b, a 到 b 中间的点]。 */
@@ -106,17 +131,18 @@ export const EDGES = Object.freeze([
   ['nh', 'sA'], ['sA', 'sL', [[0.95, midY, zt]]], ['sL', 'sB', [[-0.95, midY, zt]]], ['sB', 'cI'],
   ['st1', 'st2', helix(F[1], F[2], 200)],
   ['st2', 'rNW'], ['rNW', 'rW'], ['rNW', 'rN'], ['rW', 'rSW'], ['rSW', 'rS'], ['rS', 'rSE'], ['rSE', 'rE'], ['rE', 'rN'],
-  ['rN', 'dN'], ['dN', 'dC'], ['dC', 'cI'], ['cI', 'cW'], ['cW', 'dSis'], ['dSis', 'sI'], ['cI', 'dFish'], ['dFish', 'fI'], ['sI', 'mid'], ['fI', 'mid'], ['cI', 'dBath'], ['dBath', 'bI'], ['bI', 'dBathW'], ['dBathW', 'bW'], ['bW', 'bS'], ['bI', 'dBathT'], ['dBathT', 'bT'],
+  ['rN', 'dN'], ['dN', 'dC'], ['dC', 'cI'], ['cI', 'cW'], ['cW', 'dSis'], ['dSis', 'sI'], ['cI', 'aW'], ['aW', 'dFish'], ['dFish', 'fI'], ['aW', 'aE'], ['aE', 'dSm'], ['dSm', 'smI'], ['sI', 'mid'], ['fI', 'mid'], ['fI', 'mid2'], ['mid2', 'smI'], ['cI', 'dBath'], ['dBath', 'bI'], ['bI', 'dBathW'], ['dBathW', 'bW'], ['bW', 'bS'], ['bI', 'dBathT'], ['dBathT', 'bT'],
   ['rE', 'tD'], ['tD', 'tO'], ['tO', 'tM'], ['tM', 'tI'],
   ['tI', 'tN'], ['tN', 'rS0'], ['rS0', 'rS1', roofStairVia], ['rS1', 'rLand'], ['rLand', 'rGap'], ['rGap', 'rf'],
   ['st2', 'st3', helix(F[2], F[3], 330)],
-  ['st3', 'w1'], ['w1', 'wS'], ['wS', 'w2'], ['w2', 'wE'], ['wE', 'w3'], ['w3', 'lad'], ['lad', 'la1', lampHelix()], ['la1', 'la2'], ['la2', 'gal']
+  ['st3', 'w1'], ['w1', 'wS'], ['wS', 'w2'], ['w2', 'wE'], ['wE', 'w3'], ['w3', 'lad'], ['lad', 'la1', lampHelix()], ['la1', 'la2'], ['la2', 'gal'],
+  ...LIFT_EDGES
 ]);
 
 /** 每间屋算哪几个点（她从屋里哪儿出发、走到屋里哪儿，挑最近的那个进路网）。 */
 export const ROOM_NODES = Object.freeze({
   fishroom: ['fr', 'gy'], porch: ['po'], garden: ['gd'], pier: ['prE'], shore: ['so'], meadow: ['md', 'pd'], grove: ['gv'], lookout: ['lk'], beach: ['bc'], hall: ['hl'], wc: ['wcI', 'wcS'], living: ['lW', 'lSW', 'lS', 'lSE', 'lE', 'lNE', 'lN', 'lNW'], kitchen: ['kI', 'kS', 'kE', 'kT'], owner: ['oI'], northHall: ['nh'], storage: ['sto'], laundry: ['lau', 'lauA', 'lauW'], utility: ['utD', 'utW'],
-  reading: ['rW', 'rSW', 'rN', 'rE', 'rSE', 'rS', 'rNW'], corridor: ['cI', 'cW'], sisterRoom: ['sI'], fishRoom: ['fI'], middleDoor: ['mid'], bath: ['bI', 'bW', 'bS', 'bT'], terrace: ['tI'], rooftop: ['rf'],
+  reading: ['rW', 'rSW', 'rN', 'rE', 'rSE', 'rS', 'rNW'], corridor: ['cI', 'cW'], sisterRoom: ['sI'], fishRoom: ['fI'], sanmeiRoom: ['smI'], middleDoor: ['mid'], bath: ['bI', 'bW', 'bS', 'bT'], terrace: ['tI'], rooftop: ['rf'],
   watchRoom: ['w1', 'wS', 'w2', 'wE', 'w3'], lamp: ['la2', 'la1'] /* 11-19 去北边小躺床从梯子口直接过去，不穿透镜 */, gallery: ['gal']
 });
 const OUTSIDE = new Set(['park', 'porch', 'terrace', 'rooftop', 'lamp', 'gallery', 'garden', 'pier', 'shore', 'meadow', 'grove', 'lookout', 'beach']);
@@ -128,13 +154,27 @@ function chainLen(pts) { let s = 0;
 
  return s; }
 
+/**
+ * 挑路按「费不费劲」：爬楼梯每升降 1 米多算 2 米（腿上的劲）；电梯里上下几乎不费劲，进出电梯（等门、按键）各算 4 米。
+ * 这样隔一层（客厅到读书层）还是走旋梯，两层以上、看鱼间上下、去值班室外廊就坐电梯。
+ */
+const liftNode = (k) => Boolean(NODES[k]?.lift);
+function edgeCost(a, b, len) {
+  const dy = Math.abs(NODES[a].at[1] - NODES[b].at[1]);
+
+  if (liftNode(a) && liftNode(b)) return 0.4 * dy;
+  if (liftNode(a) || liftNode(b)) return len + 4;
+
+  return len + 2 * dy;
+}
+
 const ADJ = (() => {
   const m = new Map(Object.keys(NODES).map((k) => [k, []]));
 
   for (const [a, b, via = []] of EDGES) {
-    const len = chainLen([NODES[a].at, ...via, NODES[b].at]);
-    m.get(a).push({ to: b, via, len });
-    m.get(b).push({ to: a, via: [...via].reverse(), len });
+    const len = chainLen([NODES[a].at, ...via, NODES[b].at]), cost = edgeCost(a, b, len);
+    m.get(a).push({ to: b, via, len, cost });
+    m.get(b).push({ to: a, via: [...via].reverse(), len, cost });
   }
 
   return m;
@@ -154,7 +194,7 @@ function shortest(a, b) {
     if (cur === b) break;
 
     for (const e of ADJ.get(cur)) {
-      const d = best.get(cur) + e.len;
+      const d = best.get(cur) + e.cost;
 
       if (!best.has(e.to) || d < best.get(e.to)) { best.set(e.to, d); prev.set(e.to, { from: cur, via: e.via }); todo.add(e.to); }
     }
@@ -183,7 +223,7 @@ export function walkRoute(fromRoom, from, toRoom, to) {
     for (const { id, via } of shortest(a, b) || []) {
       for (const p of via) pts.push({ at: p, out: false });
 
-      pts.push({ at: NODES[id].at, out: NODES[id].out });
+      pts.push({ at: NODES[id].at, out: NODES[id].out, ...(NODES[id].lift ? { lift: true } : {}) });
     }
   } else if (a && a === b && fromRoom !== toRoom) pts.push({ at: NODES[a].at, out: NODES[a].out });
 

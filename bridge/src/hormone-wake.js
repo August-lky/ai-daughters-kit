@@ -4,12 +4,16 @@
 //   ownerPing 想找他了、sisterPing 想找姐妹、groupChat 想去群里看看、explore / journal / novel / post 想逛逛 / 写点东西 / 发条说说。
 // 她自己定的「下次醒」「去睡了」照旧最优先；睡着不叫；有人找她照旧马上叫。这里只做纯函数，叫醒在桥接和 sister.mjs 里。
 
-/** 叫她起来的那几样（sticker、peekOwner、nap 不单独叫醒）。 */
-export const WAKE_BEHAVIORS = Object.freeze(['ownerPing', 'sisterPing', 'groupChat', 'explore', 'journal', 'novel', 'post']);
+/** 叫她起来的那几样（sticker、peekOwner、nap 不单独叫醒）。2026-12-16 想念按人拆开：多了找二姐（白珑）、找三妹（大姐、二姐）。 */
+export const WAKE_BEHAVIORS = Object.freeze(['ownerPing', 'sisterPing', 'groupChat', 'explore', 'journal', 'novel', 'post', 'fishPing', 'sanmeiPing']);
+
+/** 找家里哪一位的那几样（sisterPing 是她原来那一格：小鲸鱼的姐姐、姐姐的妹妹、白珑的大姐）。 */
+export const PEER_PINGS = Object.freeze(['sisterPing', 'fishPing', 'sanmeiPing']);
 
 /** 「这会儿心里」的一句事实（不是命令）。 */
 const URGE_TEXT = Object.freeze({
   ownerPing: (o) => `想找${o}了`, sisterPing: (o, s) => `想找${s}了`, groupChat: () => '想去群里看看',
+  fishPing: (o, s, p) => `想找${p.fishPing || '二姐'}了`, sanmeiPing: (o, s, p) => `想找${p.sanmeiPing || '三妹'}了`,
   explore: () => '想出去逛逛、看点新鲜的', journal: () => '想写点什么', novel: () => '想接着写书', post: () => '想发条说说',
 });
 
@@ -18,9 +22,12 @@ export function wakeUrges(line) {
   return (Array.isArray(line?.would) ? line.would : []).filter((b) => WAKE_BEHAVIORS.includes(b));
 }
 
-/** 叫醒时给她的一句：「这会儿心里：想找老爹了；想去群里看看」。没有就 ''。 */
-export function urgeLine(urges, { owner = '老大', sister = '姐姐' } = {}) {
-  const parts = [...new Set(urges)].map((b) => URGE_TEXT[b]?.(owner, sister)).filter(Boolean);
+/**
+ * 叫醒时给她的一句：「这会儿心里：想找老爹了；想去群里看看」。没有就 ''。
+ * sister：原来那一格（sisterPing）怎么叫；peers：{ fishPing: '二姐', sanmeiPing: '三妹' } 新加的那格怎么叫（2026-12-16）。
+ */
+export function urgeLine(urges, { owner = '老大', sister = '姐姐', peers = {} } = {}) {
+  const parts = [...new Set(urges)].map((b) => URGE_TEXT[b]?.(owner, sister, peers || {})).filter(Boolean);
 
   return parts.length > 0 ? `这会儿心里：${parts.join('；')}。` : '';
 }

@@ -29,6 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBrains } from './brains.js';
+import { RESIDENTS, isResident, brainDirOf, stateDirOf } from './residents.js';
 import { createExperienceStore, parseChatLog } from './experience.js';
 import {
   FEELS, INNATE_CN, LEARNED_CN, SENSE_CN, isNegativeFeel, prefMult, signed,  applyLiking, bjMinute, causeNote, experienceSummary, innateMusic, innateSee, innateSmell,
@@ -41,11 +42,23 @@ const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const DOUYIN_DIR = path.join(os.homedir(), '.dsh', 'profiles', 'tauri', 'node_modules', 'dsh-douyin-browser-local', 'state');
 const FISH_MOOD = path.join(PROJECT_ROOT, '家', '小鲸鱼', '脑子', '最近', '心情.json'); // 2026-11-27 她自己记的心情（原来读心情插件）
 
-const SELF_NAME = { fish: '小鲸鱼', sister: '姐姐' };
-const PERSON_CN = { owner: '老大', fish: '小鲸鱼', sister: '姐姐' };
+const SELF_NAME = { fish: '小鲸鱼', sister: '姐姐', sanmei: '白珑' };
+const PERSON_CN = { owner: '老大', fish: '小鲸鱼', sister: '姐姐', sanmei: '三妹' }; // 2026-12-16 白珑：家里叫她三妹
+
+/**
+ * 她的脑子：小鲸鱼、姐姐走 brains.js；白珑不在 brains.json 里（住户表登记 sanmei/home/脑子），只拼这里用得到的几处。
+ * 她的聊天记录是 sanmei/state/chat.jsonl，不是按天的 md，herWords 先读不到（chatLogs 空着）。
+ */
+function brainFor(root, who) {
+  if (RESIDENTS[who]?.brainId) return createBrains(root).brainOf(RESIDENTS[who].brainId);
+
+  const dir = brainDirOf(root, who);
+
+  return { dir, days: path.join(dir, '日子'), mood: path.join(dir, '最近', '心情.json'), chatLogs: '' };
+}
 export const TOUCH_CN = Object.freeze({
   hug: '抱', kiss_cheek: '亲脸', kiss_forehead: '亲额头', pat_head: '摸头', hold_hand: '牵手', lean: '靠着', tuck: '掖被子', blanket: '盖毯子',
-  carry: '抱起来', poke: '戳', nudge: '推一推', shake: '摇醒', ruarua_tail: 'rua尾巴', other: '碰',
+  carry: '抱起来', poke: '戳', nudge: '推一推', shake: '摇醒', ruarua_tail: 'rua尾巴', ruarua_wings: 'rua翅膀', other: '碰',
 });
 const WAIT = { hear: 15 * MIN, smell: 10 * MIN, taste: 10 * MIN, touch: 10 * MIN };
 // 之后几分钟里她的话，哪些算在说这件事（程序只挑「像在说这件事」的句子，不判断说的是好是坏）
@@ -260,7 +273,7 @@ export function feelFromMoodSwing(timeline, from, to) {
 // ── 影子本体 ────────────────────────────────────────────────────────────────
 
 /**
- * opts：who 'fish' | 'sister'；root 项目根（找 共享/、她的脑子、workspace/）；stateDir；skewMs () => 本机快多少毫秒；
+ * opts：who 'fish' | 'sister' | 'sanmei'；root 项目根（找 共享/、她的脑子、workspace/）；stateDir；skewMs () => 本机快多少毫秒；
  * getContext () => { stress, pain }（当时的状态，给「跟不好的事连在一起」）；clock 测试注入；douyinDir / moodFile 可覆盖（测试给 null）；
  * experience false 不写经历流；report false 不写每天的报告（不给时：只有真项目根才写）；likesFile 换喜好文件（离线重放用）。
  */
@@ -268,14 +281,14 @@ export function createSensesShadow({
   who, root = PROJECT_ROOT, stateDir, skewMs = () => 0, getContext = () => ({}), clock = () => Date.now(), onError = () => {},
   douyinDir, moodFile, experience = true, report, enabled, likesFile: likesFileOpt,
 } = {}) {
-  if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (!isResident(who)) throw new Error(`who 只能是 fish、sister 或 sanmei：${who}`);
 
   const realRoot = path.resolve(root) === PROJECT_ROOT;
   const withReport = report ?? realRoot; // 临时目录（测试）里默认不写报告
   const cfg = readJson(path.join(stateDir, '..', 'config.json'), {})?.senses || {};
   const on = enabled ?? cfg.enabled !== false;
   const withExp = experience && cfg.experience !== false;
-  const brain = createBrains(root).brainOf(who === 'fish' ? 'whale' : 'sister');
+  const brain = brainFor(root, who);
   const selfName = SELF_NAME[who];
   const skew = () => { try { return Number(skewMs()) || 0; } catch { return 0; } };
 
@@ -315,7 +328,7 @@ export function createSensesShadow({
       const lo = bjMinute(fromReal);
       const hi = bjMinute(toReal);
       const shortHi = bjMinute(fromReal + shortWithinMs);
-      const names = fs.existsSync(brain.chatLogs) ? fs.readdirSync(brain.chatLogs) : [];
+      const names = brain.chatLogs && fs.existsSync(brain.chatLogs) ? fs.readdirSync(brain.chatLogs) : [];
 
       for (const day of days) {
         for (const f of names.filter((n) => n.startsWith(day) && n.endsWith('.md'))) {
@@ -604,15 +617,17 @@ export function renderSensesReport(day, byWho) {
 
 export const REPLAY_MARK = '<!-- 离线重放 -->';
 
-/** 读两个人那天的日志和喜好，重写 workspace/妈妈/五感影子/<日期>.md（离线重放那一节留着）。 */
+/** 读家里人那天的日志和喜好，重写 workspace/妈妈/五感影子/<日期>.md（离线重放那一节留着）。白珑只在她有五感日志时才进报告。 */
 export function writeDailyReport(root, day) {
-  const brains = createBrains(root);
   const byWho = {};
 
-  for (const [who, sd, bid] of [['fish', path.join(root, 'state'), 'whale'], ['sister', path.join(root, 'sister', 'state'), 'sister']]) {
-    const base = path.join(sd, `senses-${who}`);
+  for (const who of Object.keys(RESIDENTS)) {
+    const base = path.join(stateDirOf(root, who), `senses-${who}`);
+
+    if (who === 'sanmei' && !fs.existsSync(`${base}.jsonl`) && !fs.existsSync(`${base}.1.jsonl`)) continue;
+
     const rows = [...readJsonl(`${base}.1.jsonl`), ...readJsonl(`${base}.jsonl`)].filter((r) => r.day === day);
-    const lf = path.join(brains.brainOf(bid).dir, '感官', '喜好.jsonl');
+    const lf = path.join(brainFor(root, who).dir, '感官', '喜好.jsonl');
     const likeRows = [...readJsonl(lf.replace(/\.jsonl$/, '.1.jsonl')), ...readJsonl(lf)].filter((r) => r.day === day);
     byWho[who] = summarizeDay(rows, likeRows);
   }

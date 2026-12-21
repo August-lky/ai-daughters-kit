@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { takePhoto, buildPrompt, closetFile, readKey, usedToday, PhotoError, PHOTO_DEFAULTS, timeLine, lightOf, clockSkewMs, realNowMs, handsLine, bothInFrame, realWords } from '../src/photo.js';
 import { createPhotoAlbum, imageSize, parsePhotoMd } from '../src/photo-album.js';
 import { createDaughtersConsole } from '../src/daughters-console.js';
+import { goTo } from '../src/home.js';
 
 let passed = 0;
 const ok = (n) => { passed++; console.log(`✅ ${n}`); };
@@ -114,14 +115,16 @@ const fakeApiP = (png = pngOf(720, 1280)) => async (url, init) => { sentP = { ur
   const realMs = Date.UTC(2026, 10, 2, 7, 30);
   const localMs = realMs + H3;
   writeWeather(r1, { at: localMs });
-  const a = await takePhoto({ root: r1, who: 'fish', worksDir: w1, what: '在客厅喝茶' }, { fetchImpl: fakeApiP(), clock: () => localMs });
+  // 12-19：照片只在她身后有窗时才写外面（11-08 定的），客厅默认那个取景身后是墙；放到姐姐屋（身后是西窗）才看得到「外面」那句
+  goTo(r1, 'fish', 'sisterRoom', { now: localMs });
+  const a = await takePhoto({ root: r1, who: 'fish', worksDir: w1, what: '在屋里喝茶' }, { fetchImpl: fakeApiP(), clock: () => localMs });
   assert.match(sentP.body.prompt, /拍照这一刻是北京时间 15:30（下午；今天日出 06:10、日落 17:04；主人所在城市此刻晴，16℃）/, '提示词里写的是校正后的北京时间，不是本机时钟的 18:30');
   assert.doesNotMatch(sentP.body.prompt, /北京时间 18:30/);
   assert.match(sentP.body.prompt, /光线：下午的光偏暖偏黄/);
   assert.match(sentP.body.prompt, /场景：[^\n]*下午的太阳从客厅西窗斜进来/, '「外面」也按真实时间取（按本机 18:30 算已经日落、太阳那句是空的）');
   assert.doesNotMatch(sentP.body.prompt, /场景：[^\n]*灯亮着/);
   assert.match(path.basename(a.saved.file), /^20261102-1530-自拍\.png$/, '文件名是真实北京时间');
-  assert.match(fs.readFileSync(a.saved.file.replace(/\.png$/, '.md'), 'utf8'), /^# 自拍 2026-11-02 15:30\n[\s\S]*时钟：已校正\n$/);
+  assert.match(fs.readFileSync(a.saved.file.replace(/\.png$/, '.md'), 'utf8'), /^# 自拍 2026-11-02 15:30\n[\s\S]*时钟：已校正\n(画：[^\n]+\n)?$/); // 12-17 起末尾多一行用谁画的
 
   // 本机已经过了午夜（11-03 02:50），真实还是 11-02 23:50：每天限额按真实日子算，光线是深夜
   const real2 = Date.UTC(2026, 10, 2, 15, 50);
@@ -213,7 +216,7 @@ const fakeApiP = (png = pngOf(720, 1280)) => async (url, init) => { sentP = { ur
   assert.equal(got.album.file, path.join(adir, `${stampOf(t0)}-合照-妹妹拍.png`));
   assert.ok(fs.existsSync(got.album.file) && fs.existsSync(got.album.file.replace(/\.png$/, '.md')), '照片和记录一起进相册');
   const md = fs.readFileSync(got.album.file.replace(/\.png$/, '.md'), 'utf8');
-  assert.match(md, /^# 合照 2026-11-02 20:08\n\n拍照的人：妹妹（小鲸鱼）\n画面里：妹妹和姐姐\n\n画面：并排坐在透镜前，手牵着手\n\n在：[^\n]+\n时钟：已校正\n$/);
+  assert.match(md, /^# 合照 2026-11-02 20:08\n\n拍照的人：妹妹（小鲸鱼）\n画面里：妹妹和姐姐\n\n画面：并排坐在透镜前，手牵着手\n\n在：[^\n]+\n时钟：已校正\n(画：[^\n]+\n)?$/);
   assert.deepEqual(fs.readFileSync(got.album.file), fs.readFileSync(got.saved.file));
   const s2 = await takePhoto({ root: r4, who: 'sister', worksDir: ws, kind: 'together', scene: '灯室' }, { fetchImpl: fakeApiP(), now: t0 + 60e3 });
   assert.match(path.basename(s2.album.file), /^20261102-2009-合照-姐姐拍\.png$/);

@@ -12,8 +12,9 @@ import { createSea } from './sea.js';
 import { createLighthouse } from './lighthouse.js';
 import { createLand } from './land.js';
 import { createSeaLife } from './sealife.js';
-import { createPeople, NAMES } from './people.js';
-import { segment, banner, renderInfo, createTags, createPopup, createRoomTags, renderRoom } from './ui.js';
+import { createPeople, NAMES, RESIDENTS } from './people.js';
+import { segment, banner, renderInfo, createTags, createPopup, createRoomTags, renderRoom, createBubbles } from './ui.js';
+import { bubbleOf } from './acting.js'; // 12-19 聊天气泡
 import { createRooms } from './rooms3d.js';
 import { ROOMS, FLOOR_NAMES, roomAt, PANORAMA } from './interior.js';
 import { attachKeys, attachStick, moveDelta, stickMove } from './keys.js';
@@ -22,6 +23,7 @@ import { createWatch } from './watch.js';
 import { createFishWindow } from './fishwindow.js';
 import { LEVELS, createGovernor } from './quality.js';
 import { createLife } from './life3d.js';
+import { createLift } from './lift3d.js';
 
 const qs = new URLSearchParams(location.search);
 let token = '';
@@ -78,9 +80,10 @@ function setFreeLook(on) {
 
   if (on) controls.maxPolarAngle = Math.PI * 0.97;
 }
+
 /** 镜头是不是在屋子里面。剖开看某层时，只算这一层一人高以内（高处往下看的时候还是绕着转）。 */
 function cameraIndoors() {
-  const p = camera.position, open = rooms.state.open;
+  const p = camera.position, {open} = rooms.state;
 
   if (p.y > LAYOUT.floors[4] + 3.4) return false;
 
@@ -88,6 +91,7 @@ function cameraIndoors() {
 
   return (open == null || f === open) && Boolean(roomAt(f, p.x, p.z));
 }
+
 /** 每帧：进出屋子切换转法；在外面时，镜头不钻到地下的前提下尽量能抬头。 */
 function syncCamera() {
   land.group.visible = !(camera.position.y < LAYOUT.floors[0] + 4.7 && Math.hypot(camera.position.x, camera.position.z) < 7); // 人在看鱼间里时，岛和礁石收起来，窗外只有海
@@ -109,7 +113,10 @@ function syncCamera() {
 
   controls.maxPolarAngle = Math.max(Math.PI * 0.495, Math.min(Math.PI * 0.8, Math.acos(Math.max(-1, Math.min(1, (floor - controls.target.y) / d)))));
 }
+
 function goView(k) {
+  stopFollow(); // 换视角：不跟了
+
   if (rooms.state.open === 0) { openFloor('out'); segment(floorSeg, floorItems, 'out', openFloor); } // 看鱼间是封闭的，切到外面的视角先出来
 
   free.forced = false;
@@ -211,7 +218,9 @@ function syncSound() {
 }
 
 let snap = null, fetchedAt = 0, active = [];
-const roomName = (id) => snap?.house?.rooms?.[id]?.name || id;
+// 12-16 老大：3D 页上三间卧室按名字叫（她们自己嘴里还是姐姐屋、妹妹的屋、三妹的屋，不动 src/home.js）
+const ROOM_LABEL = Object.freeze({ sisterRoom: '克劳德的屋', fishRoom: '小鲸鱼的屋', sanmeiRoom: '白珑的屋' });
+const roomName = (id) => ROOM_LABEL[id] || snap?.house?.rooms?.[id]?.name || id;
 const whereText = (who) => { const w = snap?.where?.[who];
 
  return w?.room ? `${roomName(w.room)} · ${w.pose || w.text || ''}` : ''; };
@@ -231,7 +240,8 @@ const popup = createPopup(async (who, kind) => {
 
     for (const [kind, t] of [['pat_head', '摸摸头'], ['hug', '抱一下'], ['hold_hand', '牵手'], ['kiss_forehead', '亲亲额头'], ['lean', '靠着坐会儿']]) list.push([to(kind), t]);
 
-    if (who === 'fish') list.push([to('ruarua_tail'), 'ruarua 尾巴']);
+    if (who === 'fish' || who === 'sanmei') list.push([to('ruarua_tail'), 'ruarua 尾巴']);
+    if (who === 'sanmei') list.push([to('ruarua_wings'), 'ruarua 翅膀']); // 12-16 白珑有翅膀
 
     return list;
   },
@@ -244,27 +254,123 @@ const popup = createPopup(async (who, kind) => {
   }
 });
 // 立牌图也带不了令牌头：跟模块一样拼 ?token=（只在本机控制台用）
-const people = createPeople(scene, { onPick: (who) => (who === 'owner' ? openPanel({ panel: 'owner' }) : popup.open(who, whereText(who))), // 11-22 点老爹的立牌打开「老爹在家」
+// 2026-12-19 直通电梯会动（lift3d.js）：轿厢上下、每站对开门；走路的人到电梯门口问它能不能走
+const liftFx = createLift(scene);
+const people = createPeople(scene, { lift: liftFx, onPick: (who) => (who === 'owner' ? openPanel({ panel: 'owner' }) : popup.open(who, whereText(who))), // 11-22 点老爹的立牌打开「老爹在家」
   tokenQuery: token ? `?token=${encodeURIComponent(token)}` : '', figure: qs.get('figure') === 'chibi' ? 'chibi' : 'standee' });
-const tags = createTags((who) => (who === 'owner' ? openPanel({ panel: 'owner' }) : popup.open(who, whereText(who))));
+// 2026-12-16 老大：点名字不再弹人设图，切到她那层、镜头跟着她看她在干嘛；再点一次名字退出跟随。点她本人（3D 里的小人）还是弹卡，摸头抱抱在那儿
+const tags = createTags((who) => (who === 'owner' ? openPanel({ panel: 'owner' }) : toggleFollow(who)));
+const bubbles = createBubbles();
+const bubbleSeen = {}; // 每人最后那句页面头一回看到是什么时候（真实时间）：打字从那会儿开始打
+let bubbleT = 0;
+/** 一秒五回：照她最后一句和在不在聊，改气泡里的字（字没变 ui 那边不动 DOM）。 */
+/** 她最后那句页面头一回看到的时候（换了一句才重记）。 */
+function seenAtOf(who, said, now) {
+  const at = Number(said?.at) || 0;
+
+  if (!at) return 0;
+  if (bubbleSeen[who]?.at !== at) bubbleSeen[who] = { at, seen: now };
+
+  return bubbleSeen[who].seen;
+}
+function syncBubbles() {
+  const now = realNow();
+
+  for (const who of RESIDENTS) {
+    const wh = snap?.where?.[who], here = people.figs[who].visible || Boolean(people.state.places[who]);
+    bubbles.sync(who, here ? bubbleOf(wh, now, seenAtOf(who, wh?.said, now)) : null);
+  }
+}
+
+let follow = null, followLock = false;
+const followAt = new THREE.Vector3(), followD = new THREE.Vector3();
+/** 她现在在哪（世界坐标，取到胸口高）：小人看得见就用小人，看不见就用摆位。 */
+function followPos(who) {
+  const f = people.figs[who];
+
+  if (f?.visible) return f.getWorldPosition(followAt).add(followD.set(0, 0.9, 0));
+
+  const pl = people.state.places[who];
+
+  return pl?.at ? followAt.set(pl.at[0], pl.at[1] + 0.9, pl.at[2]) : null;
+}
+
+/** 她那间屋该剖开哪层：屋里是那一层，外面（菜地、码头、屋顶、灯室外廊……）就看外面。 */
+const floorKeyOf = (who) => { const f = ROOMS[snap?.where?.[who]?.room]?.floor;
+
+  return f != null && FLOOR_NAMES[f] ? String(f) : 'out'; };
+
+const openKey = () => (rooms.state.open == null ? 'out' : String(rooms.state.open));
+/** 切到她那层，镜头摆到她斜上方。 */
+function aimAt(who) {
+  const key = floorKeyOf(who);
+
+  if (key !== openKey() || key === 'out') { followLock = true; segment(floorSeg, floorItems, key, openFloor); openFloor(key); followLock = false; }
+
+  const p = followPos(who);
+
+  if (!p) return;
+
+  setFreeLook(false); free.forced = true; // 跟着她时一直绕着她转（镜头进了屋也不变成原地转头），退出跟随再放开
+  const dir = new THREE.Vector3().subVectors(camera.position, controls.target).normalize();
+
+  if (dir.y < 0.45) { dir.y = 0.45; dir.normalize(); }
+
+  controls.target.copy(p);
+  camera.position.copy(p).addScaledVector(dir, key === 'out' ? 9 : 6.5);
+  controls.update();
+}
+
+function stopFollow() { if (!follow) return;
+
+ follow = null; free.forced = false; tags.follow(null);
+
+ if (snap) renderInfo(snap, { active, realNow: realNow(), roomName, onWho: toggleFollow, following: follow }); }
+
+function toggleFollow(who) {
+  if (follow === who) { stopFollow();
+
+ return; }
+
+  follow = who;
+  tags.follow(who);
+  aimAt(who);
+
+  if (snap) renderInfo(snap, { active, realNow: realNow(), roomName, onWho: toggleFollow, following: follow });
+}
 
 const layout = { ...LAYOUT };
 
 // ── 屋里（第 2 步）：选一层就揭顶，看得见这层的屋子和家具；点屋子看里面有什么 ──
 // 2026-11-28 生活的动静（life3d.js）：洗衣机烘干机在转、衣服晾在哪、长桌上的菜、灶上的火、浴室热气、垃圾粉碎机、家具的小动画
 const lifeFx = createLife(scene);
-const rooms = createRooms(scene, { life: lifeFx });
+const rooms = createRooms(scene, { life: { skipPart: (f, p) => liftFx.skipPart(f, p) || lifeFx.skipPart(f, p), attachFloor: (...a) => { lifeFx.attachFloor(...a); liftFx.attachFloor(...a); } } });
 const fishWindow = createFishWindow(scene);
 rooms.clip(lighthouse.group);
+rooms.clip(liftFx.group);
 rooms.clip(scene.getObjectByName('land:near'));
 let roomOpen = '';
 // 悬浮栏（老爹在家、点家具浮出来的那些）跟屋子卡占同一块地方：开一个就收另一个
+/** 老爹在屋子卡上做一件事（热、喝留给他的茶和菜）：发给 home-act，回那句话，刷新快照。 */
+async function ownerAct(body) {
+  try {
+    const res = await fetch('/api/daughters/home-act', { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, confirm: true }) });
+    const j = await res.json();
+
+    return j.text || j.error || (j.ok ? '好了' : '没做成');
+  } catch (e) {
+    return `没做成：${e.message || e}`;
+  } finally {
+    lastData = performance.now();
+    load();
+  }
+}
 const panels = createPanels({ headers, getSnap: () => snap, reload: () => { lastData = performance.now(); load(); } });
 const showRoom = (id) => { roomOpen = id;
 
  if (id) panels.hide();
 
- renderRoom(snap, id); };
+ renderRoom(snap, id, ownerAct); };
 
 const openPanel = (it) => { showRoom(''); panels.open(it); };
 
@@ -273,6 +379,8 @@ const roomTags = createRoomTags(showRoom);
 const floorItems = [['out', '外面'], ...Object.entries(FLOOR_NAMES)];
 function openFloor(k) {
   const f = k === 'out' ? null : Number(k);
+
+  if (!followLock) stopFollow(); // 自己点了楼层：不跟了
 
   if (f != null && watch?.on) { watch.exit(); controls.enabled = true; controls.target.set(0, 9, 0); segment(camSeg, viewItems, '', goView); }
 
@@ -316,17 +424,17 @@ if (startView === 'watch') { controls.enabled = false; watch.enter(); }
 const realNow = () => (snap ? snap.realNow + (Date.now() - fetchedAt) : Date.now());
 const hostNow = () => (snap ? Number(snap.now ?? snap.bathroom?.now ?? fetchedAt) + (Date.now() - fetchedAt) : Date.now());
 /** 生活的动静要的：两个钟、剖开的哪层、风多大、下没下雨、画质最低档不放热气碎屑。 */
-const peopleAt = () => ['fish', 'sister', 'owner'].map((w) => people.figs[w]).filter((f) => f?.visible).map((f) => [f.position.x, f.position.y, f.position.z]); // 扫地机器人要躲的人
+const peopleAt = () => [...RESIDENTS, 'owner'].map((w) => people.figs[w]).filter((f) => f?.visible).map((f) => [f.position.x, f.position.y, f.position.z]); // 扫地机器人要躲的人
 const lifeCtx = () => ({ hostNow, realNow, open: rooms.state.open, wind: flags.wind, rain: flags.rain, lite: governor.state.level >= LEVELS.length - 1, people: peopleAt });
 function roomsLit() { // 夜里亮灯的屋：有人在、而且没在睡
   const out = new Set();
   const w = snap?.where || {};
 
-  for (const who of ['fish', 'sister', 'owner']) {
+  for (const who of [...RESIDENTS, 'owner']) {
     const x = w[who];
 
     if (!x?.room || x.doing === 'sleep' || x.asleep) continue;
-    if (x.room === 'middleDoor' || x.room === 'corridor') { out.add('sisterRoom'); out.add('fishRoom'); } else out.add(x.room);
+    if (x.room === 'middleDoor' || x.room === 'corridor') { out.add('sisterRoom'); out.add('fishRoom'); out.add('sanmeiRoom'); } else out.add(x.room); // 12-16 走廊尽头是三妹的屋
   }
 
   return out;
@@ -348,11 +456,13 @@ function applySnap() {
   scene.fog.density = fogDensity();
   sea.update(snap, { ...flags, wind: flags.wind + (active.some((e) => e.model === 'surf') ? 3 : 0) }, sky.state, scene.fog.density);
   const chairsIn = active.some((e) => e.model === 'chairsIn'); // 北风大：外廊的椅子搬进值班室
-  const recline = reclineOf(snap.where); // 2026-11-12 灯室、值班室的躺椅放没放倒
+  const recline = reclineOf(snap.where, ROOMS); // 2026-11-12 灯室、值班室的躺椅放没放倒（12-16 带上 ROOMS：话里认出坐躺椅也算，跟小人一致）
   lighthouse.update(snap, { roomsLit: roomsLit(), night, chairsIn, recline });
   rooms.setChairsIn(chairsIn);
   rooms.setRecline(recline);
   rooms.setGoods(snap.bathroom, snap.chessBoard);
+  { const sd = sky.state.sunDir; rooms.setRainbow(sd.y > 0.02 && sd.y < 0.6 && sd.x > 0.3 && !flags.rain && !flags.fog && flags.cloud < 60); } // 12-16 白珑的玻璃珠：晴天早上太阳在东边低处，西墙上有小彩虹
+
   lifeFx.update(snap, lifeCtx());
   fishWindow.update(active, rooms.state.open, c.light, { sunDir: sky.state.sunDir, cloud: flags.cloud, blocked: flags.blocked });
   land.update(snap, { active, night });
@@ -376,14 +486,19 @@ function applySnap() {
   watch.refresh(snap, active);
   // 2026-11-21 人在候潮：名牌写「候潮·海滩」（她在候潮的哪儿），不写家里那间屋
   const hereName = (w) => (w?.houchao ? `候潮·${w.houchao.place || w.houchao.placeId || ''}` : roomName(w?.room));
-  tags.set('fish', { name: NAMES.fish, room: hereName(snap.where?.fish), text: snap.where?.fish?.pose || snap.where?.fish?.text, inside: !people.state.places.fish?.visible });
-  tags.set('sister', { name: NAMES.sister, room: hereName(snap.where?.sister), text: snap.where?.sister?.pose || snap.where?.sister?.text, inside: !people.state.places.sister?.visible });
+  tags.set('fish', { name: NAMES.fish, room: hereName(snap.where?.fish), text: snap.where?.fish?.pose || snap.where?.fish?.text, inside: !people.state.places.fish?.visible, act: people.acting.fish });
+  tags.set('sister', { name: NAMES.sister, room: hereName(snap.where?.sister), text: snap.where?.sister?.pose || snap.where?.sister?.text, inside: !people.state.places.sister?.visible, act: people.acting.sister });
 
-  if (snap.where?.owner?.room) tags.set('owner', { name: NAMES.owner, room: roomName(snap.where.owner.room), text: '', inside: !people.figs.owner.visible });
+  if (snap.where?.sanmei) tags.set('sanmei', { name: NAMES.sanmei, room: hereName(snap.where.sanmei), text: snap.where.sanmei.pose || snap.where.sanmei.text, inside: !people.state.places.sanmei?.visible, act: people.acting.sanmei }); // 12-16 三妹白珑：快照里有她才挂名牌
 
-  renderInfo(snap, { active, realNow: realNow(), roomName });
+  if (snap.where?.owner?.room) tags.set('owner', { name: NAMES.owner, room: roomName(snap.where.owner.room), text: '', inside: !people.figs.owner.visible, act: people.acting.owner });
 
-  if (roomOpen) renderRoom(snap, roomOpen);
+  renderInfo(snap, { active, realNow: realNow(), roomName, onWho: toggleFollow, following: follow });
+
+  if (follow && !snap.where?.[follow]?.room) stopFollow(); // 她不在家了（白珑没快照之类）
+  else if (follow && floorKeyOf(follow) !== openKey()) aimAt(follow); // 她走到别的层去了：跟过去
+
+  if (roomOpen) renderRoom(snap, roomOpen, ownerAct);
 
   panels.refresh();
   roomTags.sync(rooms.labels(), roomName);
@@ -438,6 +553,12 @@ function frame() {
 
   if (watch.on) watch.tick(dt, held);
   else {
+    if (follow && (held.size > 0 || stick[0] || stick[1])) stopFollow(); // 自己挪镜头：不跟了
+
+    if (follow) { const p = followPos(follow); // 跟着她：看着的点慢慢追上她，镜头一起平移（转角度、远近照样能拖）
+
+      if (p) { followD.subVectors(p, controls.target).multiplyScalar(Math.min(1, dt * 4)); camera.position.add(followD); controls.target.add(followD); } }
+
     if (held.size > 0 || stick[0] || stick[1]) { // WASD、手机摇杆：镜头和它看着的点一起挪
       const fwd = new THREE.Vector3().subVectors(controls.target, camera.position);
       const d = new THREE.Vector3(...moveDelta(held, [fwd.x, fwd.z], fwd.length(), dt)).add(new THREE.Vector3(...stickMove(stick, [fwd.x, fwd.z], fwd.length(), dt)));
@@ -455,12 +576,21 @@ function frame() {
   life.tick(dt, t);
   fishWindow.tick(t, camera.position.y < LAYOUT.floors[1] && Math.hypot(camera.position.x, camera.position.z) < 8, camera.position.y);
   people.tick(dt, t, camera, { lite: governor.state.level >= LEVELS.length - 1 }); // 最低画质档：走路不压扁、不翻面动画
+  liftFx.tick(dt);
   lifeFx.tick(dt, t, lifeCtx());
   renderer.info.reset();
   renderer.render(scene, camera);
   calls = Math.max(calls * 0.9, renderer.info.render.calls); tris = renderer.info.render.triangles;
 
-  for (const who of ['fish', 'sister', 'owner']) tags.place(who, snap && (who !== 'owner' || snap.where?.owner?.room) ? project(people.tagAnchor(who, camera)) : null, !people.figs[who].visible);
+  for (const who of [...RESIDENTS, 'owner']) { const xy = snap && (who !== 'owner' || snap.where?.owner?.room) && (who !== 'sanmei' || snap.where?.sanmei) ? project(people.tagAnchor(who, camera)) : null;
+    tags.place(who, xy, !people.figs[who].visible);
+
+    if (who !== 'owner') bubbles.place(who, xy); }
+
+  bubbleT += dt;
+
+  if (bubbleT >= 0.2) { bubbleT = 0; syncBubbles(); }
+
   for (const r of rooms.labels()) roomTags.place(r.id, project(r.at));
 
   frames++; fpsT += dt;
@@ -528,7 +658,7 @@ function bench(n = 120, w = 1600, h = 900, ratio = 1.25) {
 
  if (watch.on) watch.tick(dt, held); else { syncCamera(); controls.update(); }
 
- sky.tick(dt, t, camera); sea.tick(dt, t); lighthouse.tick(dt, t, sea.uniforms); life.tick(dt, t); people.tick(dt, t, camera); renderer.info.reset(); renderer.render(scene, camera); maxCalls = Math.max(maxCalls, renderer.info.render.calls); maxTris = Math.max(maxTris, renderer.info.render.triangles); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
+ sky.tick(dt, t, camera); sea.tick(dt, t); lighthouse.tick(dt, t, sea.uniforms); life.tick(dt, t); people.tick(dt, t, camera); liftFx.tick(dt); renderer.info.reset(); renderer.render(scene, camera); maxCalls = Math.max(maxCalls, renderer.info.render.calls); maxTris = Math.max(maxTris, renderer.info.render.triangles); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); };
 
   for (let i = 0; i < 10; i++) one(1 / 60);
 
@@ -543,6 +673,6 @@ function bench(n = 120, w = 1600, h = 900, ratio = 1.25) {
   return { msPerFrame: Math.round(ms * 100) / 100, fpsCap: Math.round(1000 / ms), calls: maxCalls, triangles: maxTris, size: `${w}x${h}@${ratio}` };
 }
 
-globalThis.__home3d = { free, renderer, scene, camera, controls, goView, bench, applySnap, openFloor, showRoom, openPanel, rooms, people, life, lifeFx, watch, governor, stick, phone, fishWindow, sound, get snap() { return snap; }, get active() { return active; }, get flags() { return flags; }, fps: 0, BASE_Y, top: towerTop() };
+globalThis.__home3d = { free, renderer, scene, camera, controls, goView, bench, applySnap, openFloor, showRoom, openPanel, rooms, people, life, lifeFx, lift: liftFx, watch, governor, stick, phone, fishWindow, sound, get snap() { return snap; }, get active() { return active; }, get flags() { return flags; }, fps: 0, BASE_Y, top: towerTop() };
 lastData = performance.now();
 load().then(start);

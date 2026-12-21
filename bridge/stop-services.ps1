@@ -32,7 +32,7 @@ Stop-Match 'DSH' { $_.Name -eq 'deepseek-harness-desktop.exe' }
 $slPids = @(netstat -ano | Select-String ':(3001|5099)\s+.*LISTENING' | ForEach-Object { ($_.Line.Trim() -split '\s+')[-1] } | Select-Object -Unique)
 Stop-Match 'SnowLuma' { $slPids -contains [string]$_.ProcessId }
 
-Remove-Item 'E:\qq-bridge\state\bridge.lock' -Force -ErrorAction SilentlyContinue
+Remove-Item 'D:\qq-bridge\state\bridge.lock' -Force -ErrorAction SilentlyContinue
 Write-Host ''
 Write-Host '关好了。现在双击桌面「一键叫醒姐妹」（直接双击，不要用管理员身份）。'
 Write-Host '（本窗口 15 秒后自动关闭）'

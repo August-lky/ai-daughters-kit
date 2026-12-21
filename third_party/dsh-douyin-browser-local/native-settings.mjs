@@ -1,4 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { markDouyinUse } from './edge-lifecycle.mjs'; // 本机补丁 2026-12-07（ondemand）
+import { resolveRuntimePaths } from './runtime-paths.mjs';
 
 const PREFIX = '/api/douyin-browser';
 const send = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }); res.end(JSON.stringify(body)); };
@@ -33,7 +35,7 @@ export function createNativeSettingsRoute({ getController, getComments, getRepor
         case '/video/configure': value = controller.limits().savePolicy(input, { explicit: true }); break;
         case '/video/start': empty(input); if ((await getWatch()).state().running) throw Object.assign(new Error('请先停止自主观看，再开始新一轮。'), { status: 409 }); await controller.pauseForLimits?.(); value = controller.limits().markSession('dsh', { explicit: true }); break;
         case '/video/stop': empty(input); value = controller.limits().endSession({ explicit: true }); await controller.pauseForLimits?.(); break;
-        case '/browser/open': empty(input); value = await controller.openBrowser(); break;
+        case '/browser/open': empty(input); markDouyinUse(resolveRuntimePaths().stateDir, 'browser/open'); value = await controller.openBrowser(); break; // 本机补丁 2026-12-07（ondemand）：开浏览器也算在用，别刚开就被关
         case '/persona/configure': {
           if (Object.keys(input).some(key => !['content', 'expectedRevision'].includes(key))) throw Object.assign(new Error('人格设置只接收正文和读取版本。'), { status: 400 });
           if (active((await getWatch()).state()) || active((await getSpark()).state()) || getChat && active((await getChat()).state())) throw Object.assign(new Error('请先停止自主观看、自动问候和私信回复，再保存人格。'), { status: 409 });
@@ -81,7 +83,7 @@ export function createNativeSettingsRoute({ getController, getComments, getRepor
           if (active((await getWatch()).state()) || active((await getSpark()).state()) || getChat && active((await getChat()).state())) throw Object.assign(new Error('请先停止自主观看、自动问候和私信回复，再修改音频密钥。'), { status: 409 });
           value = await (await getMedia()).saveCredentials(input, { explicit: true }); break;
         }
-        // ⚠ 本机补丁（2026-11-21，routes）：新层（E:/qq-bridge/src/video-tools.js 的 pluginRelay）发私信、分享视频走这两条，转给插件自己的工具
+        // ⚠ 本机补丁（2026-11-21，routes）：新层（D:/qq-bridge/src/video-tools.js 的 pluginRelay）发私信、分享视频走这两条，转给插件自己的工具
         case '/tool/chat-send': {
           if (Object.keys(input).sort().join() !== 'message,recipientId' || typeof input.recipientId !== 'string' || typeof input.message !== 'string') throw Object.assign(new Error('只接受 recipientId 和 message。'), { status: 400 });
           value = await controller.execute('douyin_chat_send', { recipientId: input.recipientId, message: input.message }, { signal: AbortSignal.timeout(110_000) }); break;

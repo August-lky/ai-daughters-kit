@@ -44,13 +44,13 @@ assert.equal(mirrorText([{ to: '老大', text: '嗯' }]), '', '太少不照');
 {
   // 2026-12-02 跟上：工具调用日志会轮换，只留最近一天多，写死 10-25 早就取不到了。
   // 改成在日志里还剩的日子里挑妹妹说话最多的那天，姐姐也取同一天；真数据只读不写。没有真数据（比如公开仓库）就跳过这一组。
-  const TOOL_LOGS = ['E:/qq-bridge/state/tool-calls.jsonl.1', 'E:/qq-bridge/state/tool-calls.jsonl'];
+  const TOOL_LOGS = ['D:/qq-bridge/state/tool-calls.jsonl.1', 'D:/qq-bridge/state/tool-calls.jsonl'];
   let cfg = null;
-  try { cfg = JSON.parse(fs.readFileSync('E:/qq-bridge/config.json', 'utf8')); } catch { /* 没有 */ }
+  try { cfg = JSON.parse(fs.readFileSync('D:/qq-bridge/config.json', 'utf8')); } catch { /* 没有 */ }
   if (!cfg || !TOOL_LOGS.some((f) => fs.existsSync(f))) console.log('⏭ 真实数据：本机没有日志，跳过');
   else {
     let skewMs = 0;
-    try { skewMs = Number(JSON.parse(fs.readFileSync('E:/qq-bridge/state/clock-skew.json', 'utf8')).skewMs) || 0; } catch { /* 按 0 */ }
+    try { skewMs = Number(JSON.parse(fs.readFileSync('D:/qq-bridge/state/clock-skew.json', 'utf8')).skewMs) || 0; } catch { /* 按 0 */ }
     const opts = { ownerQQ: String(cfg.ownerQQ), houseGroups: cfg.houseGroups, knownPeople: cfg.knownPeople, skewMs };
     const days = new Set();
     for (const f of TOOL_LOGS) {
@@ -65,7 +65,7 @@ assert.equal(mirrorText([{ to: '老大', text: '嗯' }]), '', '太少不照');
     const sisterKeys = Object.keys(cfg.knownPeople || {}).map((q) => `private:${q}`);
     const talkedToSister = TOOL_LOGS.some((file) => { try { return sisterKeys.some((k) => fs.readFileSync(file, 'utf8').includes(`"key":"${k}"`)); } catch { return false; } });
     if (talkedToSister) assert.ok(ranked.some((r) => r.f.some((l) => l.to === '克劳德姐姐私聊')), '跟姐姐的私聊认得出');
-    const s = sisterLinesFromChatlog(fs, 'E:/qq-bridge/sister/聊天记录', day);
+    const s = sisterLinesFromChatlog(fs, 'D:/qq-bridge/sister/聊天记录', day);
     assert.ok(s.every((l) => !/^[（(]/.test(l.text)), '动作（括号开头）不算');
     ok(`真实数据（${day}）：姐姐 ${s.length} 句、妹妹 ${f.length} 句${talkedToSister ? '、跟姐姐的私聊认得出' : ''}`);
   }

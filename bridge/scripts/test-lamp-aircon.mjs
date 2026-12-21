@@ -165,7 +165,7 @@ const gy = LAYOUT.floors[4], all = lighthouseParts();
 
   for (const f of ['sister/qq-mcp.mjs', 'src/mcp-snowluma-safe.js']) { const t = fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 
-    assert.match(t, /'sit', 'aircon'/, `${f} 的 action 有 aircon`); assert.match(t, /homeAircon\(root, '(sister|fish)', text\)/, `${f} 接了 homeAircon`); }
+    assert.match(t, /'sit', 'aircon'/, `${f} 的 action 有 aircon`); assert.match(t, /homeAircon\(root, (?:'(sister|fish)'|WHO), text\)/, `${f} 接了 homeAircon`); }
 
   ok('家里：灯室原地睡躺到小躺床上；home sit 床沿 / 躺平；遥控器在灯室才按得到，开关调温、上限、看一眼；两姐妹都有');
 }

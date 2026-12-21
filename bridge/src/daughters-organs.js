@@ -135,10 +135,12 @@ const shortName = (label, id) => String(label || id || '').replace(/[（(].*$/, 
  * @param {number} [o.sleepCacheMs] 睡眠块两次去问记忆服务之间至少隔多久（强度要把整个脑子过一遍，别每分钟都算两次），默认 45 秒
  */
 export function createOrgans({ brains, stateDirOf, now = () => Date.now(), memoryPort = 3210, sleepCacheMs = 45e3 } = {}) {
-  const validWho = (who) => who === 'fish' || who === 'sister';
-  const brainIdOf = (who) => (who === 'fish' ? 'whale' : 'sister');
+  // 2026-12-16 白珑（sanmei）有身体了：身体、身体核心、神经、为什么、睡眠阶段读她 sanmei/state/ 里的同名文件；
+  // 她的脑子没进记忆服务，睡眠和梦里记忆服务那几样（强度、整理、梦）不去问，直接说没有（见 sleepCore）。
+  const validWho = (who) => who === 'fish' || who === 'sister' || who === 'sanmei';
+  const brainIdOf = (who) => (who === 'fish' ? 'whale' : who === 'sanmei' ? 'sanmei' : 'sister'); // 2026-12-16 白珑进了 brains.json，按她自己的问记忆服务
   const guard = (what, fn) => (who) => {
-    if (!validWho(who)) return { ok: false, reason: 'who 要是 fish 或 sister' };
+    if (!validWho(who)) return { ok: false, reason: 'who 要是 fish、sister 或 sanmei' };
 
     try { return maskDeep(fn(who)); } catch (error) { return unavailable(what, error); }
   };
@@ -217,7 +219,7 @@ export function createOrgans({ brains, stateDirOf, now = () => Date.now(), memor
     const topoNodes = new Map((Array.isArray(topo?.nodes) ? topo.nodes : []).filter((x) => x && x.id).map((x) => [String(x.id), x]));
     const topoMods = new Map((Array.isArray(topo?.modulators) ? topo.modulators : []).filter((x) => x && x.id).map((x) => [String(x.id), x]));
     const nodeName = (id) => (topoNodes.has(String(id)) ? shortName(topoNodes.get(String(id)).label, id) : (SPECIAL_NODE[id] || String(id ?? '?')));
-    const otherSister = who === 'fish' ? '姐姐' : '小鲸鱼';
+    const otherSister = who === 'fish' ? '姐姐' : who === 'sanmei' ? '大姐 / 二姐' : '小鲸鱼'; // 白珑的「姐妹」来源是两位姐姐（2026-12-16 起分得出是谁：看特征里的「人:大姐 / 人:二姐」；大姐二姐这边三妹来的也落在这一类，看「人:三妹」）
     const srcName = (s) => ({ owner: '老大', sister: otherSister, group: '群友' }[s] || String(s || ''));
     const updatedAt = Date.parse(j.at) || Number(j.t) || r.mtime;
     const mods = MOD_ORDER.filter((m) => j.mods && m in j.mods).map((m) => ({ id: m, name: topoMods.get(m)?.label || MOD_NAME[m], value: nd(j.mods[m]) }));
@@ -229,7 +231,7 @@ export function createOrgans({ brains, stateDirOf, now = () => Date.now(), memor
       .map((x) => ({ feat: text(x.feat, 40), to: String(x.to || ''), toName: nodeName(x.to), w: nd(x.w), n: nd(x.n, 0) }));
     const pulses = (Array.isArray(j.pulses) ? j.pulses : []).slice(-20).reverse().map((p) => ({
       from: String(p.f || ''), fromName: nodeName(p.f), to: String(p.t || ''), toName: nodeName(p.t), s: nd(p.s), sign: p.sg < 0 ? -1 : 1,
-      src: p.src ? srcName(p.src) : '', cond: Boolean(p.cond), at: nd(p.ar, 0)
+      src: p.pn ? String(p.pn).slice(0, 12) : p.src ? srcName(p.src) : '', /* 12-16 按人：三妹、大姐、二姐 */ cond: Boolean(p.cond), at: nd(p.ar, 0)
     }));
     const nodeAct = Object.entries(j.nodes).filter(([, x]) => x && Number.isFinite(+x.a)).map(([id, x]) => ({ id, a: nd(x.a), g: nd(x.g), inh: nd(x.inh) }));
     const top = [...nodeAct].sort((a, b) => b.a - a.a).slice(0, 8).map((x) => ({
@@ -396,8 +398,14 @@ export function createOrgans({ brains, stateDirOf, now = () => Date.now(), memor
     };
   }
 
-  /** 梦给她看过没有：妹妹记在 state/dreams-shown.json（一个 sleepId 数组），姐姐记在 sister-state.json 的 dreamsShown。 */
+  /** 梦给她看过没有：妹妹记在 state/dreams-shown.json（一个 sleepId 数组），姐姐记在 sister-state.json 的 dreamsShown，白珑记在 dream-note.json（{ sleepId, shown }）。 */
   function shownList(who) {
+    if (who === 'sanmei') { // 2026-12-16 sanmei/brain-tick.mjs 记的
+      const d = readJsonQuiet(path.join(stateDirOf(who), 'dream-note.json'));
+
+      return { known: Boolean(d), list: d?.shown && d.sleepId ? [String(d.sleepId)] : [] };
+    }
+
     const file = path.join(stateDirOf(who), who === 'fish' ? 'dreams-shown.json' : 'sister-state.json');
     const j = readJsonQuiet(file);
     const list = who === 'fish' ? j : j?.dreamsShown;
@@ -566,7 +574,7 @@ export function createOrgans({ brains, stateDirOf, now = () => Date.now(), memor
   }
 
   async function sleepCore(who) {
-    if (!validWho(who)) return { ok: false, reason: 'who 要是 fish 或 sister' };
+    if (!validWho(who)) return { ok: false, reason: 'who 要是 fish、sister 或 sanmei' };
 
     try {
       const hit = sleepCache.get(who);

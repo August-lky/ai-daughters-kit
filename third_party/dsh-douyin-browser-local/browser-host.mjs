@@ -18,7 +18,9 @@ try {
   context = await chromium.launchPersistentContext(profile, {
     channel: 'msedge', headless: false, viewport: null,
     ignoreDefaultArgs: ['--mute-audio'],
-    args: [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--autoplay-policy=no-user-gesture-required'],
+    // 本机补丁（2026-12-07，ondemand，备份 .bak-ondemand-1207）：老爹「不要让它总是显示在前台」。窗口开在屏幕外；
+    // 不最小化：最小化页面就不出画面（她看不见视频，frontIfStalled 还会把它拉回前台）。实测屏幕外照样出画面、能截图。
+    args: [`--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--autoplay-policy=no-user-gesture-required', '--window-position=-32000,-32000', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'],
   });
   writeState(true);
   console.log('专用抖音 Edge 已启动。');

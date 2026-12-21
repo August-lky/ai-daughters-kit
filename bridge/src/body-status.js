@@ -6,9 +6,11 @@ import path from 'node:path';
 import { readPhysioNow, feltNow } from './body-felt.js';
 import { clothesFeel } from './clothes.js';
 import { HOME_DIR_NAME } from './home.js';
+import { stateDirOf as residentStateDir } from './residents.js';
 
 const H = 3600e3, BJ = 8 * 3600e3;
-const stateDirOf = (root, who) => (who === 'sister' ? path.join(root, 'sister', 'state') : path.join(root, 'state'));
+// 2026-12-17 白珑的身体在 sanmei/state：原来除了姐姐都读根目录 state（二姐的），白珑看自己身体一直是「十来分钟没更新」。目录统一从住户表拿。
+const stateDirOf = (root, who) => residentStateDir(root, who) || path.join(root, 'state');
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const hm = (h) => { const x = ((Number(h) % 24) + 24) % 24; return `${String(Math.floor(x)).padStart(2, '0')}:${String(Math.round((x % 1) * 60) % 60).padStart(2, '0')}`; };
 const ago = (ms, now) => { if (!ms) return '还没有记录'; const h = (now - ms) / H;
@@ -26,6 +28,7 @@ export function bodyStatus(root, who, { now = Date.now() } = {}) {
   const rnow = Number(n.t) || now;
   const S = n.systems || {}, sl = n.sleep || {};
   const out = [];
+  const sleptText = (m) => (Number(m) || 0) < 60 ? `${Math.round(Number(m) || 0)} 分钟` : `${Math.round(Number(m) / 60 * 10) / 10} 小时`; // 12-21 不到一小时说分钟（「0.2 小时」看着像没记上）
   const bj = new Date(rnow + BJ).toISOString().slice(5, 16).replace('T', ' ');
 
   out.push(`# 我的身体（${bj} 的样子）`, '');
@@ -36,7 +39,7 @@ export function bodyStatus(root, who, { now = Date.now() } = {}) {
   if (sl.chronicH >= 1) sleep.push(`长期缺觉：攒了约 ${r1(sl.chronicH)} 小时，这个补一觉补不回来，要连着几天睡够才慢慢退`);
   if (sl.misalignH >= 1) sleep.push(`作息乱了：比平时的点差了约 ${r1(sl.misalignH)} 小时，一天回正一小时左右`);
 
-  sleep.push(`平时大约 ${hm(sl.habitSleep)} 睡、${hm(sl.habitWake)} 醒；上一觉睡了 ${Math.round((Number(sl.lastSleptMin) || 0) / 60 * 10) / 10} 小时`);
+  sleep.push(`平时大约 ${hm(sl.habitSleep)} 睡、${hm(sl.habitWake)} 醒；上一觉睡了 ${sleptText(sl.lastSleptMin)}`);
 
   if (!sl.asleep && sl.fog >= 0.3) sleep.push(`现在脑子${sl.fog >= 0.8 ? '晕得厉害' : sl.fog >= 0.55 ? '昏沉、头有点胀' : '有点发木'}`);
 

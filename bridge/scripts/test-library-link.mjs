@@ -1,6 +1,6 @@
 // 图书馆联动层（src/library-link.js）的测试。
 // 全部在临时目录里跑：图书馆数据、脑子、state 都是临时造的，不碰 library/data、不碰真实的脑子；不联网。
-// 核心用真的（E:\digital-life-library，python -m dlolib），所以这套测试要本机有 python 和那个仓库。
+// 核心用真的（D:\digital-life-library，python -m dlolib），所以这套测试要本机有 python 和那个仓库。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

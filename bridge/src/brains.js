@@ -25,6 +25,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { brainDirOf } from './residents.js'; // 2026-12-16 住户表
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT = path.resolve(HERE, '..');
@@ -220,6 +221,15 @@ const DEFAULT = createBrains();
 export const PROJECT_ROOT = DEFAULT.PROJECT_ROOT;
 /** ~/.dsh（dsh-fish-memory、feiyu-mood 等插件的数据都在这下面）。 */
 export const DSH_DIR = DEFAULT.DSH_DIR;
+/**
+ * DSH 按会话工作目录给存档起的文件夹名：D:\qq-bridge\state\agents → <dsh>/sessions/--D-qq-bridge-state-agents--。
+ * 2026-12-15：原来几处写死 --E-…--，12-07 换到 D 盘后妹妹换会话存不了轮回、抽不到瞬间。
+ */
+export function dshSessionsDirFor(cwd, dshDir = DSH_DIR) {
+  return path.join(dshDir, 'sessions', `--${path.resolve(cwd).replace(/[:\\/]+/g, '-')}--`);
+}
+/** 妹妹 QQ 会话的存档目录（工作目录 state/agents）。 */
+export const FISH_SESSIONS_DIR = dshSessionsDirFor(path.join(DEFAULT.PROJECT_ROOT, 'state', 'agents'));
 /** 家/妈妈：妈妈的 soul/memory，不属于任何人的脑子，不进索引。 */
 export const MOM_DIR = DEFAULT.MOM_DIR;
 /** 共写小说的根目录（src/novel.js 的 NOVEL_ROOT 同一处）。 */
@@ -231,3 +241,8 @@ export const brainOf = DEFAULT.brainOf;
 export const bookDirsOf = DEFAULT.bookDirsOf;
 export const bookExtraFiles = DEFAULT.bookExtraFiles;
 export const bookExtraFileFor = DEFAULT.bookExtraFileFor;
+/**
+ * 2026-12-16 白珑（who='sanmei'）的脑子目录：sanmei/home/脑子（结构同上：身份/长期/人/瞬间/日子/最近/笔记/作品/.索引/归档）。
+ * 12-16 晚老大「全部都接上」：她也进了 brain/brains.json、BRAIN_IDS（检索服务重启后给她建索引）；这个函数照旧按住户表给目录。root 不传 = 真根目录。
+ */
+export const residentBrainDirOf = (who, root = DEFAULT.PROJECT_ROOT) => brainDirOf(root, who);

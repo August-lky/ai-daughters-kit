@@ -29,7 +29,12 @@ export const LAUNDRY = Object.freeze({ x0: 1.8, x1: WING.x1, z0: WING.z0, z1: WI
 /** 2026-11-28 老大：家政间和洗衣间分开（干湿分离）——从洗衣间西边隔出一长条（真实约 1.3 × 4.9 米），北头湿区（拖把池）、南头干区（家政柜、吸尘器）。门开在东边那道隔墙上，进出走洗衣间。 */
 export const UTILITY = Object.freeze({ x0: LAUNDRY.x0, x1: 2.8, z0: -11.17, z1: -7.2 }); // 北墙往南让一点，别贴着洗衣间的洗衣池
 export const SISTER_ROOM = Object.freeze({ x0: WING.x0, x1: 0, z0: WING.z0, z1: -7.6 });
-export const FISH_ROOM = Object.freeze({ x0: 0, x1: WING.x1, z0: WING.z0, z1: -7.6 });
+// 2026-12-16 三妹白珑入住（三姐妹在小房子里自己定的：西头姐姐，往东妹妹，再往东白珑）：妹妹屋南边让出 1 米，走廊拐个弯往东一直通到白珑门口。
+export const FISH_ROOM = Object.freeze({ x0: 0, x1: WING.x1, z0: WING.z0, z1: -8.6 });
+/** 走廊往北拐出去的那一截（妹妹屋南边让出来的），东头是白珑屋的门。 */
+export const CORRIDOR_EAST = Object.freeze({ x0: 0, x1: WING.x1, z0: -8.6, z1: -7.6 });
+/** 白珑的屋：接在翼房二层东头（妹妹屋东边），楼下架空成廊子；上屋顶的楼梯挪到她屋子东边。 */
+export const SANMEI_ROOM = Object.freeze({ x0: WING.x1, x1: 8.5, z0: WING.z0, z1: -7.6 });
 export const CORRIDOR = Object.freeze({ x0: WING.x0, x1: 2.2, z0: -7.6, z1: WING.z1 });
 export const BATH = Object.freeze({ x0: 2.2, x1: WING.x1, z0: -7.6, z1: WING.z1 });
 // 2026-11-08 老大画红线的那块：翼房南墙、东墙延长线和塔的外皮围出来的角落，一层并进洗衣间，二层并进浴室。
@@ -54,6 +59,13 @@ export const OWNER_DOOR = Object.freeze({ z0: 1.05, z1: 1.95, h: 2.05 });
 export const PANORAMA = Object.freeze({ az0: 175, az1: 298, r: FLOOR_R[0], y0: 0.12, y1: 4.6 });
 /** 旋梯：西北角，上下对齐（看鱼间 → 客厅 → 读书层 → 值班室）。 */
 export const STAIR = Object.freeze({ c: Object.freeze([-2.6, -2]), r: 1.05 }); // 2026-11-08 往屋里挪：原来在看鱼间和值班室戳出圆墙
+/**
+ * 2026-12-19 老爹：大姐下楼走神崴了脚，「给家里装一部电梯吧」「装直通电梯」。
+ * 塔外西北贴着圆墙一根玻璃井道（塔里每层都摆满了，旋梯中柱太细；北边是翼房、西边是看鱼间的全景窗，西北这一角正好空着）。
+ * 五站：看鱼间、圆客厅、读书层、值班室、外廊（灯室从外廊进）。每层圆墙在 az 开一道电梯门，门外一小段廊桥接到井道（塔往上收，越高廊桥越长）。
+ * 井道不碰翼房南墙（z ≥ WING.z1）、不压塔身（里侧面在塔脚外皮外面），scripts/test-lift.mjs 查。
+ */
+export const LIFT = Object.freeze({ az: 318, r: 6.45, w: 1.35, d: 1.2, doorW: 0.9, stops: Object.freeze([0, 1, 2, 3, 4]) });
 /** 直楼梯第二跑走到二层的地方（z）：踩上走廊。 */
 export const STAIR_TOP_Z = -6.5;
 
@@ -98,12 +110,19 @@ export const WALLS = Object.freeze({
   ],
   2: [
     { a: [WING.x0, WING.z0], b: [WING.x1, WING.z0], h: 'full', c: plaster, gaps: [{ at: -2.75, w: 1.5, kind: 'win' }, { at: 2.75, w: 1.5, kind: 'win' }] },
-    { a: [WING.x1, WING.z0], b: [WING.x1, FISH_ROOM.z1], h: 'full', c: '#cfdcdc', gaps: [{ at: -9.9, w: 2.2, kind: 'win' }] }, // 她的屋东窗，早上太阳叫她起床
+    // 2026-12-16 妹妹屋原来的东窗那面墙，现在隔着白珑的屋；南头一道门是白珑屋的门（走廊拐过来的尽头）
+    { a: [WING.x1, WING.z0], b: [WING.x1, SANMEI_ROOM.z1], h: 'part', c: '#e9e4f0', gaps: [{ at: -9.4, w: 0.95, kind: 'door', always: true }, { at: -8.1, w: 0.9, kind: 'door' }] }, // 12-16 老大打通三姐妹的屋子：妹妹屋、三妹屋中间也是一道不关的门
+    // 白珑的屋：北窗、东窗（早上太阳先照到她）、南边一扇看得见露台和海的窗
+    { a: [SANMEI_ROOM.x0, WING.z0], b: [SANMEI_ROOM.x1, WING.z0], h: 'full', c: '#e9e4f0', gaps: [{ at: 6.85, w: 1.5, kind: 'win' }] },
+    { a: [SANMEI_ROOM.x1, WING.z0], b: [SANMEI_ROOM.x1, SANMEI_ROOM.z1], h: 'full', c: '#e9e4f0', gaps: [{ at: -9.9, w: 2.2, kind: 'win' }] },
+    { a: [SANMEI_ROOM.x0, SANMEI_ROOM.z1], b: [SANMEI_ROOM.x1, SANMEI_ROOM.z1], h: 'low', c: '#e9e4f0', gaps: [{ at: 7.3, w: 1.4, kind: 'win' }] },
     { a: [WING.x1, BATH.z0], b: [WING.x1, ANNEX.z1], h: 'full', c: cool, gaps: [{ at: -6.5, w: 1.4, kind: 'win', sill: 1.5, head: 2.5 }, { at: -4.75, w: 1, kind: 'win', sill: 1.5, head: 2.5 }] }, // 浴室东边的高窗：浴缸上头一扇、淋浴间一扇
     { a: [ringX(ANNEX.z1, 2), ANNEX.z1], b: [WING.x1, ANNEX.z1], h: 'full', c: cool },
     { a: [WING.x0, WING.z0], b: [WING.x0, WING.z1], h: 'low', c: '#f6f0e4', gaps: [{ at: -9.9, w: 2.2, kind: 'win' }] }, // 姐姐屋西窗
     { a: [0, WING.z0], b: [0, SISTER_ROOM.z1], h: 'part', c: '#f6f0e4', gaps: [{ at: -10.1, w: 1, kind: 'door', always: true }] }, // 两间卧室中间那道不关的门
-    { a: [WING.x0, SISTER_ROOM.z1], b: [WING.x1, SISTER_ROOM.z1], h: 'part', c: plaster, gaps: [{ at: -3, w: 0.95, kind: 'door' }, { at: 1.3, w: 0.95, kind: 'door' }] },
+    { a: [WING.x0, SISTER_ROOM.z1], b: [0, SISTER_ROOM.z1], h: 'part', c: plaster, gaps: [{ at: -3, w: 0.95, kind: 'door' }] },
+    { a: [BATH.x0, SISTER_ROOM.z1], b: [WING.x1, SISTER_ROOM.z1], h: 'part', c: cool }, // 浴室北墙（北边是拐过去的走廊）
+    { a: [0, FISH_ROOM.z1], b: [WING.x1, FISH_ROOM.z1], h: 'part', c: plaster, gaps: [{ at: 1.3, w: 0.95, kind: 'door' }] }, // 妹妹屋南墙，门开在拐过去的走廊上
     { a: [BATH.x0, BATH.z0], b: [BATH.x0, BATH.z1], h: 'part', c: cool, gaps: [{ at: -6.55, w: 0.9, kind: 'door' }] },
     { a: [BATH_SPLIT, BATH.z0], b: [BATH_SPLIT, ringZ(BATH_SPLIT, 2)], h: 'part', c: cool, gaps: [{ at: -6.35, w: 0.8, kind: 'door' }] }, // 三分离：这道墙西边洗手、马桶，东边湿区
     { a: [BATH_WC_X0, WING.z1], b: [BATH_WC_X0, ringZ(BATH_WC_X0, 2)], h: 'part', c: cool },
@@ -114,11 +133,11 @@ export const WALLS = Object.freeze({
 
 /** 塔的圆墙：每层开的门窗（az 方位角，w 宽，米）。 */
 export const RING = Object.freeze({
-  0: { gaps: [{ az: (PANORAMA.az0 + PANORAMA.az1) / 2, w: r2(((PANORAMA.az1 - PANORAMA.az0) * Math.PI * FLOOR_R[0]) / 180), kind: 'panorama' }], h: 4.75 },
+  0: { gaps: [{ az: (PANORAMA.az0 + PANORAMA.az1) / 2, w: r2(((PANORAMA.az1 - PANORAMA.az0) * Math.PI * FLOOR_R[0]) / 180), kind: 'panorama' }, { az: LIFT.az, w: LIFT.doorW, kind: 'door', tag: 'liftDoor' }], h: 4.75 },
   // 2026-11-08：东北边（az 45）那扇窗外面盖了红线那块，一、二层都封掉；其余的窗放大
-  1: { gaps: [{ az: 0, w: 1.4, kind: 'door' }, { az: 90, w: 1.5, kind: 'door' }, { az: 180, w: 1.5, kind: 'door', tag: 'frontDoor' }, { az: 270, w: 2.6, kind: 'win' }, { az: 165, w: 0.55, kind: 'win' }, { az: 195, w: 0.55, kind: 'win' }] },
-  2: { gaps: [{ az: 0, w: 1.4, kind: 'door' }, { az: 90, w: 1.2, kind: 'door', tag: 'terraceDoor' }, { az: 180, w: 3.6, kind: 'win' }, { az: 225, w: 1.8, kind: 'win' }] },
-  3: { gaps: [{ az: 250, w: 1.7, kind: 'win' }, { az: 90, w: 1.5, kind: 'win' }] }
+  1: { gaps: [{ az: 0, w: 1.4, kind: 'door' }, { az: 90, w: 1.5, kind: 'door' }, { az: 180, w: 1.5, kind: 'door', tag: 'frontDoor' }, { az: 270, w: 2.6, kind: 'win' }, { az: 165, w: 0.55, kind: 'win' }, { az: 195, w: 0.55, kind: 'win' }, { az: LIFT.az, w: LIFT.doorW, kind: 'door', tag: 'liftDoor' }] },
+  2: { gaps: [{ az: 0, w: 1.4, kind: 'door' }, { az: 90, w: 1.2, kind: 'door', tag: 'terraceDoor' }, { az: 180, w: 3.6, kind: 'win' }, { az: 225, w: 1.8, kind: 'win' }, { az: LIFT.az, w: LIFT.doorW, kind: 'door', tag: 'liftDoor' }] },
+  3: { gaps: [{ az: 250, w: 1.7, kind: 'win' }, { az: 90, w: 1.5, kind: 'win' }, { az: LIFT.az, w: LIFT.doorW, kind: 'door', tag: 'liftDoor' }] }
 });
 /** 圆墙哪一段整面高（默认镜头在西南）：从 az0 顺时针到 az1。 */
 export const RING_FULL = Object.freeze([-75, 140]);
@@ -142,8 +161,10 @@ export const DOORS = Object.freeze([
   { floor: 2, rooms: ['reading', 'terrace'], at: az(90, FLOOR_R[2] + 0.15), name: '露台门', w: 1.2 },
   { floor: 2, rooms: ['corridor', 'sisterRoom'], at: [-3, SISTER_ROOM.z1], name: '姐姐屋的门', w: 0.95 },
   { floor: 2, rooms: ['corridor', 'fishRoom'], at: [1.3, FISH_ROOM.z1], name: '妹妹屋的门', w: 0.95 },
+  { floor: 2, rooms: ['corridor', 'sanmeiRoom'], at: [SANMEI_ROOM.x0, -8.1], name: '三妹屋的门', w: 0.9 },
   { floor: 2, rooms: ['corridor', 'bath'], at: [BATH.x0, -6.55], name: '浴室的门', w: 0.9 },
-  { floor: 2, rooms: ['sisterRoom', 'fishRoom'], at: [0, -10.1], name: '不关的门', w: 1 }
+  { floor: 2, rooms: ['sisterRoom', 'fishRoom'], at: [0, -10.1], name: '不关的门', w: 1 },
+  { floor: 2, rooms: ['fishRoom', 'sanmeiRoom'], at: [WING.x1, -9.4], name: '妹妹屋和三妹屋中间那道不关的门', w: 0.95 } // 12-16
 ]);
 
 /** 窗：朝哪边、在哪间屋（给她们的话用）。 */
@@ -154,7 +175,9 @@ export const WINDOWS = Object.freeze([
   { room: 'owner', facing: '东', name: '东窗', at: [OWNER_ROOM.x1, 3.2] },
   { room: 'reading', facing: '南', name: '朝海的大窗', at: az(180, FLOOR_R[2]), note: '底下是窗台座，外面一扇风暴板' },
   { room: 'sisterRoom', facing: '西', name: '西窗', at: [WING.x0, -9.9], note: '傍晚太阳照进来' },
-  { room: 'fishRoom', facing: '东', name: '东窗', at: [WING.x1, -9.9], note: '早上太阳叫她起床' },
+  { room: 'sanmeiRoom', facing: '东', name: '东窗', at: [SANMEI_ROOM.x1, -9.9], note: '早上太阳先照进来' },
+  { room: 'sanmeiRoom', facing: '北', name: '北窗', at: [6.85, WING.z0] },
+  { room: 'sanmeiRoom', facing: '南', name: '南窗', at: [7.3, SANMEI_ROOM.z1], note: '看得见底下的露台和远处的海' },
   { room: 'bath', facing: '东', name: '浴缸上头的高窗', at: [WING.x1, -6.5] },
   { room: 'bath', facing: '东', name: '淋浴间的高窗', at: [WING.x1, -4.75] },
   { room: 'fishroom', facing: '西', name: '一整面弧形全景窗', at: az(236, FLOOR_R[0]), note: '从南边一直转到西北，泡在海面下，看得见鱼' },
@@ -181,7 +204,7 @@ const cx = KITCHEN.x1 - 0.33;
 export const FIXTURES = Object.freeze({
   living: {
     fire: { n: '壁炉', at: [0, 0] },
-    arcTable: { n: '弧形矮桌', at: [0, 2.35] },
+    arcTable: { n: '弧形矮桌', at: az(241, 2.35) }, // 12-16 绕火转到西边，门口空出来
     armchair: { n: '壁炉边的扶手椅', at: [3.1, -1.5] },
     sideboard: { n: '靠墙的矮柜', at: az(SIDEBOARD_AZ, FLOOR_R[1] - 0.35) },
     piano: { n: '立式钢琴', at: az(335, FLOOR_R[1] - 0.42) },
@@ -219,16 +242,18 @@ export const FIXTURES = Object.freeze({
     utilityCabinet: { n: '家政柜', at: [2.1, -9.56], world: [2.735, -10.7] }, cleanHooks: { n: '挂扫帚簸箕抹布的墙钩', at: [1.9, -8.71], world: [2.46, -9.6] },
     vacuum: { n: '吸尘器（插在充电座上）', at: [2.0, -8.10], world: [2.61, -8.8] }
   }, // 11-28 落地晾衣架：设计坐标，跟着晾衣区换算到真实的 (3.43, -5.33)
-  fishroom: { robotDock: { n: '扫地机器人的充电座', at: az(50, FLOOR_R[0] - 0.12) }, sofa: { n: '弧形大沙发', at: az(244, 2.7) }, table: { n: '沙发前的矮几', at: az(262, 3.55) }, lamp: { n: '小灯', at: az(160, 3.25) }, shelf: { n: '放鱼谱的小书架', at: az(115, FLOOR_R[0] - 0.3) }, desk: { n: '记看鱼日记的小桌', at: az(138, FLOOR_R[0] - 0.55) }, poufs: { n: '靠窗的两个懒人垫', at: az(192, 3.55) }, basket: { n: '毯子筐', at: az(186, 2.35) }, heater: { n: '小暖炉', at: az(12, FLOOR_R[0] - 0.75) }, spiral: { n: '旋梯', at: STAIR.c },
+  fishroom: { robotDock: { n: '扫地机器人的充电座', at: az(50, FLOOR_R[0] - 0.12) }, sofa: { n: '弧形大沙发', at: az(244, 2.7) }, table: { n: '沙发前的矮几', at: az(262, 3.55) }, lamp: { n: '小灯', at: az(160, 3.25) }, shelf: { n: '放鱼谱的小书架', at: az(115, FLOOR_R[0] - 0.3) }, desk: { n: '记看鱼日记的小桌', at: az(138, FLOOR_R[0] - 0.55) }, poufs: { n: '靠窗的三个懒人垫', at: az(192, 3.55) }, basket: { n: '毯子筐', at: az(186, 2.35) }, heater: { n: '小暖炉', at: az(12, FLOOR_R[0] - 0.75) }, spiral: { n: '旋梯', at: STAIR.c },
     // 2026-11-10 老大：锻炼区放看鱼间东边，跑步机朝着全景窗跑
     treadmill1: { n: '1号跑步机', at: az(62, 3.15) }, treadmill2: { n: '2号跑步机', at: az(92, 3.15) }, dumbbells: { n: '哑铃架', at: az(35, 3.9) }, gantry: { n: '龙门架', at: az(345, 3.8) }, mat: { n: '瑜伽垫', at: az(20, 2.2) } },
   reading: { robotDock: { n: '扫地机器人的充电座', at: az(300, FLOOR_R[2] - 0.12) }, warm: { n: '暖柱', at: [0, 0] }, seat: { n: '窗台座', at: az(180, FLOOR_R[2] - 0.48) }, shelves: { n: '书架', at: az(270, 3.7) }, spiral: { n: '旋梯', at: STAIR.c } },
   corridor: { wardrobe: { n: '走廊的矮柜', at: [-4.4, -7.28] }, stair: { n: '下楼的直楼梯口', at: [-0.95, -7.05] }, water: { n: '直饮水机', at: [-4.85, -6.12] } },
   sisterRoom: { bed: { n: '床', at: [-4.2, -10.9] }, wardrobe: { n: '衣柜', at: [-1.2, -11.75] }, desk: { n: '小书桌', at: [-4.3, -8.05] }, chair: { n: '晃晃椅', at: [-1.1, -8.7] } },
-  fishRoom: { bed: { n: '床', at: [4.2, -10.9] }, wardrobe: { n: '衣柜', at: [1.2, -11.75] }, shelf: { n: '放本子的小书架', at: [4.85, -8.22] } },
+  fishRoom: { bed: { n: '床', at: [4.2, -10.9] }, wardrobe: { n: '衣柜', at: [1.2, -11.75] }, shelf: { n: '放本子的小书架', at: [4.15, -8.8] } }, // 12-16 东墙开了通三妹屋的门，书架挪到南墙东头
+  // 2026-12-16 白珑的屋：先摆基本的（床、衣柜、书桌、一个放亮晶晶小东西的玻璃柜），往后她自己添
+  sanmeiRoom: { bed: { n: '床', at: [7.5, -10.9] }, wardrobe: { n: '衣柜', at: [6.15, -11.75] }, desk: { n: '小书桌', at: [7.75, -8.15] }, glassCase: { n: '放亮晶晶小东西的玻璃柜', at: [5.45, -10.75] } } /* 12-16 西墙开了通妹妹屋的门，玻璃柜往北挪 */,
   bath: { tub: { n: '大浴缸', at: [4.695, -6.5] }, shower: { n: '淋浴间', at: [4.66, -4.6] }, basin: { n: '两个盆的洗手台', at: [2.91, -7.25] }, cabinet: { n: '洗手台下面的浴室柜', at: [2.91, -7.2] }, toilet: { n: '马桶', at: [3.1, -5] }, rack: { n: '毛巾架', at: [3.72, -5] }, linen: { n: '布草柜', at: [4.84, -3.42] } },
   // 2026-11-12 老大：添一对能放倒半躺的躺椅（守灯时坐），橘的姐姐、蓝的妹妹，南墙边朝着暖柱；写日志的椅子挪到小桌北边
-  watchRoom: { table: { n: '小桌', at: az(235, 2.2) }, recliners: { n: '一对躺椅', at: az(180, 3.12) }, sideTable: { n: '躺椅中间的小圆几', at: az(180, 3.55) }, winder: { n: '给灯上发条的机关', at: az(110, 2) }, spiralUp: { n: '上灯室的旋转楼梯', at: [1.55, -1.85] }, robotDock: { n: '扫地机器人的充电座', at: az(340, FLOOR_R[3] - 0.12) }, spiral: { n: '旋梯', at: STAIR.c } }
+  watchRoom: { table: { n: '小桌', at: az(235, 2.2) }, recliners: { n: '三把躺椅', at: az(180, 3.12) }, sideTable: { n: '躺椅中间的小圆几', at: az(180, 3.55) }, winder: { n: '给灯上发条的机关', at: az(110, 2) }, spiralUp: { n: '上灯室的旋转楼梯', at: [1.55, -1.85] }, robotDock: { n: '扫地机器人的充电座', at: az(340, FLOOR_R[3] - 0.12) }, spiral: { n: '旋梯', at: STAIR.c } }
 });
 
 /**
@@ -236,27 +261,32 @@ export const FIXTURES = Object.freeze({
  * n 叫什么（也是写进「在哪」的 spot）、re 认哪些说法、at 坐在哪、face 脸朝哪（方位角）、h 座面多高、solo 只坐得下一个人。
  */
 const chessAt = FIXTURES.living.chess.at, pianoInner = az(335, FLOOR_R[1] - 0.42 - 0.92);
+// 2026-12-16 any：话里说了坐着 / 吃 / 喝 / 看书、没说坐哪，3D、拍照、她看到的四周就当她坐在这个座上（logic.js 的 indoorPick）；
+// see：只拿来认她那句话的字（home sit 认座位还是只用 re）
 export const SEATS = Object.freeze([
-  { room: 'fishroom', n: '弧形大沙发', re: /沙发/, at: az(244, 2.72), face: 245, h: 0.45 },
+  { room: 'fishroom', n: '弧形大沙发', re: /沙发/, at: az(244, 2.72), face: 245, h: 0.45, any: true },
   { room: 'fishroom', n: '靠窗的懒人垫', re: /懒人|垫子/, at: FIXTURES.fishroom.poufs.at, face: 235, h: 0.32 },
   { room: 'fishroom', n: '小桌边的圆凳', re: /圆凳|小桌|日记/, at: az(138, FLOOR_R[0] - 0.55 - 0.68), face: 138, h: 0.47, solo: true },
-  { room: 'living', n: '矮桌边的坐垫', re: /矮桌|坐垫/, at: az(204, 3.02), face: 24, h: 0.14 },
+  { room: 'living', n: '矮桌边的坐垫', re: /矮桌|坐垫|火边|炉边|烤火/, at: az(225, 3.02), face: 45, h: 0.14, any: true, seats: { sister: [...az(235.5, 3.02), 55.5], fish: [...az(246, 3.02), 66], sanmei: [...az(256.5, 3.02), 76.5] } }, // 12-16 一人一只：橘的姐姐、蓝的妹妹、白的三妹
   { room: 'living', n: '扶手椅', re: /扶手椅/, at: FIXTURES.living.armchair.at, face: 270, h: 0.5, solo: true },
   { room: 'living', n: '琴凳', re: /琴凳|钢琴/, at: pianoInner, face: 335, h: 0.5 },
   { room: 'living', n: '橘色圆凳', re: /橘色圆凳|棋桌北/, at: [chessAt[0], r2(chessAt[1] - 0.72)], face: 180, h: 0.46, solo: true },
   { room: 'living', n: '蓝色圆凳', re: /蓝色圆凳|棋桌南/, at: [chessAt[0], r2(chessAt[1] + 0.72)], face: 0, h: 0.46, solo: true },
-  { room: 'kitchen', n: '长桌的长凳', re: /长凳/, at: [6.68, 0.6], face: 90, h: 0.47 },
-  { room: 'reading', n: '朝海的窗台座', re: /窗台座/, at: [FIXTURES.reading.seat.at[0], r2(FIXTURES.reading.seat.at[1] - 0.05)], face: 180, h: 0.57 },
-  { room: 'reading', n: '读书的椅子', re: /读书.*椅|(?<![长露廊橘蓝色])椅子/, at: az(205, 2.1), face: 25, h: 0.5 },
-  { room: 'sisterRoom', n: '晃晃椅', re: /晃晃椅|摇椅/, at: FIXTURES.sisterRoom.chair.at, face: 180, h: 0.5, solo: true },
+  { room: 'living', n: '白色圆凳', re: /白色圆凳|棋桌东/, at: [r2(chessAt[0] + 0.72), chessAt[1]], face: 270, h: 0.46, solo: true }, // 12-16 三妹的，坐东边朝着窗
+  { room: 'kitchen', n: '长桌的长凳', re: /长凳|长桌/, at: [6.68, 0.6], face: 90, h: 0.47, any: true },
+  { room: 'reading', n: '朝海的窗台座', re: /窗台座/, at: [FIXTURES.reading.seat.at[0], r2(FIXTURES.reading.seat.at[1] - 0.05)], face: 180, h: 0.57, any: true },
+  { room: 'reading', n: '读书的椅子', re: /读书.*椅|(?<![长露廊橘蓝白色])椅子/, at: az(205, 2.1), face: 25, h: 0.5 },
+  { room: 'sisterRoom', n: '晃晃椅', re: /晃晃椅|摇椅/, at: FIXTURES.sisterRoom.chair.at, face: 180, h: 0.5, solo: true, any: true },
   { room: 'sisterRoom', n: '小书桌的椅子', re: /书桌/, at: [-4.5, -8.42], face: 180, h: 0.5, solo: true },
   { room: 'sisterRoom', n: '姐姐的床边', re: /床边/, at: [-3.75, -10.6], face: 90, h: 0.55 },
-  { room: 'fishRoom', n: '妹妹的床边', re: /床边/, at: [3.75, -10.6], face: 270, h: 0.55 },
-  { room: 'bath', n: '大浴缸里', re: /浴缸/, at: FIXTURES.bath.tub.at, face: 180, h: 0.12 },
-  { room: 'owner', n: '小桌边的椅子', re: /(?<![长露廊橘蓝色])椅子|小桌/, at: [FIXTURES.owner.table.at[0], r2(FIXTURES.owner.table.at[1] + 0.62)], face: 0, h: 0.5, solo: true },
-  { room: 'watchRoom', n: '值班室的椅子', re: /(?<![长露廊橘蓝色])椅子|小桌/, at: [-1.8, 0.42], face: 180, h: 0.55, solo: true },
+  { room: 'fishRoom', n: '妹妹的床边', re: /床边/, at: [3.75, -10.6], face: 270, h: 0.55, any: true },
+  { room: 'sanmeiRoom', n: '三妹的床边', re: /床边/, at: [7.05, -10.6], face: 270, h: 0.55 },
+  { room: 'sanmeiRoom', n: '小书桌的椅子', re: /书桌/, at: [7.55, -8.55], face: 180, h: 0.5, solo: true, any: true },
+  { room: 'bath', n: '大浴缸里', re: /浴缸/, see: /泡个?澡/, at: FIXTURES.bath.tub.at, face: 180, h: 0.12 },
+  { room: 'owner', n: '小桌边的椅子', re: /(?<![长露廊橘蓝白色])椅子|小桌/, at: [FIXTURES.owner.table.at[0], r2(FIXTURES.owner.table.at[1] + 0.62)], face: 0, h: 0.5, solo: true, any: true },
+  { room: 'watchRoom', n: '值班室的椅子', re: /(?<![长露廊橘蓝白色])椅子|小桌/, at: [-1.8, 0.42], face: 180, h: 0.55, solo: true },
   // 躺椅（2026-11-12）：一人一把，seats 是各坐各的那把 [x, z, 脸朝]；recline 能放倒（home sit 的 text 带「放倒」「半躺」）
-  { room: 'watchRoom', n: '值班室的躺椅', re: /躺椅|放倒|半躺/, at: az(180, 3.12), face: 0, h: 0.44, solo: true, recline: true, seats: { sister: [...az(197, 3.12), 17], fish: [...az(163, 3.12), 343] } }
+  { room: 'watchRoom', n: '值班室的躺椅', re: /躺椅|放倒|半躺/, see: /圆几/, at: az(180, 3.12), face: 0, h: 0.44, solo: true, recline: true, any: true, seats: { sister: [...az(197, 3.12), 17], fish: [...az(163, 3.12), 343], sanmei: [...az(142, 3.12), 302] } } // 12-16 三妹那把：142° 斜一点朝 302，放倒了才不压到油桶、不挡值班室的路（test-recliner 扫过）
 ]);
 
 /** 每间屋的量度（米），给她们的话用。圆屋子给 r，方屋子给 w（东西）、d（南北）。ceil 层高。 */
@@ -267,6 +297,6 @@ export const ROOM_SIZE = Object.freeze({
   hall: rect(HALL, 3.3), wc: { w: 3.7, d: 2.7, ceil: 3.3, area: 6, odd: true }, kitchen: rect(KITCHEN, 3.3), owner: rect(OWNER_ROOM, 3.3),
   storage: rect(STORAGE, 3.3), northHall: rect(NORTH_HALL, 3.3), laundry: { w: 3.4, d: 9.25, ceil: 3.3, area: 22, odd: true }, utility: rect(UTILITY, 3.3),
   reading: { r: FLOOR_R[2], ceil: r2(F[3] - F[2] - 0.12) },
-  corridor: rect(CORRIDOR, 3), sisterRoom: rect(SISTER_ROOM, 3), fishRoom: rect(FISH_ROOM, 3), bath: { w: 3.2, d: 4.65, ceil: 3, area: 12, odd: true },
+  corridor: rect(CORRIDOR, 3), sisterRoom: rect(SISTER_ROOM, 3), fishRoom: rect(FISH_ROOM, 3), sanmeiRoom: rect(SANMEI_ROOM, 3), bath: { w: 3.2, d: 4.65, ceil: 3, area: 12, odd: true },
   watchRoom: { r: FLOOR_R[3], ceil: r2(F[4] - F[3] - 0.3) }
 });

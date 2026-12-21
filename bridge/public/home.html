@@ -301,8 +301,11 @@ const hm = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(11, 16);
 // 厨房、海上的事、守灯日志、相册服务端已经换成真实时间，直接用 hm
 const hostShift = () => (data ? Number(data.now) - Number(data.realNow) || 0 : 0);
 const hostHm = (ms) => hm(Number(ms) - hostShift());
-const NAME = { fish: '妹妹', sister: '姐姐' };
-const COLOR = { fish: 'var(--fish)', sister: 'var(--sis)' };
+const NAME = { fish: '妹妹', sister: '姐姐', sanmei: '白珑' };
+const COLOR = { fish: 'var(--fish)', sister: 'var(--sis)', sanmei: '#9d8fc4' }; // 2026-12-16 白珑：淡藤紫（她屋里的墙色），白点在浅底上看不见
+const MARK = { fish: '妹', sister: '姐', sanmei: '三' };
+/** 家里住着的：白珑入住了才有她（接口 where 里有她才算）。 */
+const livesHere = () => ['fish', 'sister', ...(data && data.where && data.where.sanmei ? ['sanmei'] : [])];
 let data = null;
 
 // 平面上每间屋画在哪（照她们第四版的图）：[floor, shape, ...]
@@ -313,7 +316,8 @@ const PLAN = {
   hall:     [1, 'rect', 272, 345, 44, 38], wc: [1, 'rect', 316, 345, 28, 38], porch: [1, 'rect', 268, 383, 54, 26],
   reading:  [2, 'circle', 300, 235, 120],
   sisterRoom: [2, 'rect', 185, 20, 115, 75], fishRoom: [2, 'rect', 300, 20, 115, 75], middleDoor: [2, 'rect', 292, 40, 16, 34],
-  corridor: [2, 'rect', 185, 95, 230, 22], bath: [2, 'rect', 415, 20, 45, 97], terrace: [2, 'rect', 428, 175, 95, 120]
+  sanmeiRoom: [2, 'rect', 415, 20, 73, 75], // 2026-12-16 白珑的屋，接在妹妹屋东边
+  corridor: [2, 'rect', 185, 95, 230, 22], bath: [2, 'rect', 415, 95, 73, 30], terrace: [2, 'rect', 428, 175, 95, 120]
 };
 // 立面上各层的高度带（看鱼间在海面下）
 const BAND = { 0: [448, 500], 1: [370, 448], 2: [292, 370], 3: [214, 292], 4: [168, 214] };
@@ -342,12 +346,14 @@ function drawPlan(svgId, floor) {
   const win = floor === 1 ? [[180, 215, 180, 255], [520, 215, 520, 255], [244, 335, 254, 345], [356, 335, 346, 345]] : [[185, 40, 185, 75], [415, 40, 415, 75], [270, 352, 330, 352], [460, 40, 460, 60]];
   for (const [x1, y1, x2, y2] of win) svg.append(s('line', { x1, y1, x2, y2, stroke: '#7cc0e8', 'stroke-width': 6, 'stroke-linecap': 'round' }));
   // 她们俩
-  for (const who of ['fish', 'sister']) {
+  // 12-16 妹妹屋和三妹屋中间那道不关的门
+  if (floor === 2) svg.append(s('rect', { x: 407, y: 40, width: 16, height: 34, rx: 3, fill: 'var(--stripe)', stroke: 'var(--wall)', 'stroke-width': 1 }));
+  for (const who of livesHere()) {
     const w = data.where[who]; if (!w || !PLAN[w.room] || PLAN[w.room][0] !== floor) continue;
     const [, shape, ...g] = PLAN[w.room];
-    const x = (shape === 'circle' ? g[0] : g[0] + g[2] / 2) + (who === 'fish' ? -18 : 18), y = shape === 'circle' ? g[1] + 50 : g[1] + g[3] / 2 + 18;
+    const x = (shape === 'circle' ? g[0] : g[0] + g[2] / 2) + ({ fish: -24, sister: 24, sanmei: 0 })[who], y = shape === 'circle' ? g[1] + 50 : g[1] + g[3] / 2 + 18;
     svg.append(s('circle', { cx: x, cy: y, r: 11, fill: COLOR[who], stroke: '#fff', 'stroke-width': 2 }));
-    svg.append(s('text', { x, y: y + 4, 'text-anchor': 'middle', fill: '#fff', 'font-size': 10 }, who === 'fish' ? '妹' : '姐'));
+    svg.append(s('text', { x, y: y + 4, 'text-anchor': 'middle', fill: '#fff', 'font-size': 10 }, MARK[who]));
   }
 }
 
@@ -384,15 +390,15 @@ function drawElevation() {
   const inner = { 1: '圆客厅', 2: '读书层', 3: '值班室' };
   for (const [f, name] of Object.entries(inner)) { const [y1, y2] = BAND[f]; svg.append(s('text', { x: 170, y: y1 + 16, 'text-anchor': 'middle', 'font-size': 10, fill: '#7a7166' }, name)); }
   // 她们俩在哪：塔里一个大点，塔外挂一块牌子（妹妹在左、姐姐在右）
-  for (const who of ['fish', 'sister']) {
+  for (const who of livesHere()) { // 12-16 白珑：点在当中偏下，牌子挂右边姐姐那块底下
     const w = data.where[who]; const room = w && data.house.rooms[w.room]; if (!room) continue;
     const [y1, y2] = BAND[room.floor] || BAND[1];
-    const y = (y1 + y2) / 2 + 6, x = who === 'fish' ? 152 : 188;
+    const y = (y1 + y2) / 2 + 6 + (who === 'sanmei' ? 22 : 0), x = ({ fish: 152, sister: 188, sanmei: 170 })[who];
     svg.append(s('circle', { cx: x, cy: y, r: 13, fill: COLOR[who], stroke: '#fff', 'stroke-width': 2.5 }));
-    svg.append(s('text', { x, y: y + 4, 'text-anchor': 'middle', fill: '#fff', 'font-size': 12, 'font-weight': 700 }, who === 'fish' ? '妹' : '姐'));
+    svg.append(s('text', { x, y: y + 4, 'text-anchor': 'middle', fill: '#fff', 'font-size': 12, 'font-weight': 700 }, MARK[who]));
     const label = `${NAME[who]} · ${room.name}`, sub = w.text || '';
     const lx = who === 'fish' ? 4 : 236, tw = 80;
-    const ly = Math.max(60, Math.min(500, y - (who === 'fish' ? 34 : 18)));
+    const ly = Math.max(60, Math.min(500, y - (who === 'fish' ? 34 : who === 'sanmei' ? -22 : 18)));
     svg.append(s('rect', { x: lx, y: ly - 13, width: tw, height: 32, rx: 6, fill: 'var(--card)', stroke: COLOR[who], 'stroke-width': 1.5, opacity: 0.95 }));
     svg.append(s('text', { x: lx + tw / 2, y: ly, 'text-anchor': 'middle', 'font-size': 10, fill: 'var(--ink)', 'font-weight': 700 }, label.length > 9 ? label.slice(0, 9) : label));
     svg.append(s('text', { x: lx + tw / 2, y: ly + 13, 'text-anchor': 'middle', 'font-size': 10, fill: 'var(--muted)' }, sub.length > 8 ? sub.slice(0, 8) : sub));
@@ -419,7 +425,7 @@ function showRoom(id) {
 
 function render() {
   const who = clear($('#who'));
-  for (const k of ['fish', 'sister']) {
+  for (const k of livesHere()) {
     const w = data.where[k]; const room = w && data.house.rooms[w.room];
     const stale = !w || data.now - (w.at || 0) > 10 * 60e3;
     who.append(h('div', { class: 'who' }, h('span', { class: 'dot', style: `background:${COLOR[k]}` }),
@@ -592,14 +598,14 @@ function renderOwnerHome() {
   box.append(h('div', { class: 'oacts' }, addName, addQty, addUnit, addPlace,
     btn('添进厨房', () => ({ action: 'kitchen', kitchen: { action: 'add', items: [{ name: addName.value, qty: Number(addQty.value) || 1, unit: addUnit.value, place: addPlace.value }] } }))));
   const dish = oInput('做什么菜', 10), how = oInput('怎么做的（可不写）', 18);
-  const forFish = h('input', { type: 'checkbox' }), forSis = h('input', { type: 'checkbox' });
-  forFish.checked = true; forSis.checked = true;
-  box.append(h('div', { class: 'oacts' }, dish, how, h('label', {}, forFish, '给妹妹留'), h('label', {}, forSis, '给姐姐留'),
-    btn('做好摆长桌', () => ({ action: 'kitchen', kitchen: { action: 'cook', dish: dish.value, how: how.value, uses: [], with: [forFish.checked ? '妹妹' : '', forSis.checked ? '姐姐' : ''].filter(Boolean) } }))));
+  const forFish = h('input', { type: 'checkbox' }), forSis = h('input', { type: 'checkbox' }), forSan = h('input', { type: 'checkbox' }); // 12-16 白珑也留一份
+  forFish.checked = true; forSis.checked = true; forSan.checked = livesHere().includes('sanmei');
+  box.append(h('div', { class: 'oacts' }, dish, how, h('label', {}, forFish, '给妹妹留'), h('label', {}, forSis, '给姐姐留'), ...(livesHere().includes('sanmei') ? [h('label', {}, forSan, '给白珑留')] : []),
+    btn('做好摆长桌', () => ({ action: 'kitchen', kitchen: { action: 'cook', dish: dish.value, how: how.value, uses: [], with: [forFish.checked ? '妹妹' : '', forSis.checked ? '姐姐' : '', forSan.checked && livesHere().includes('sanmei') ? '三妹' : ''].filter(Boolean) } }))));
   const tins = (k.places || []).flatMap((g) => g.items.filter((it) => it.kind === '茶叶').map((it) => [it.name, it.name]));
   const teaSel = oSelect(tins.length ? tins : [['', '茶柜里没茶叶']]), treats = oInput('点心（可不写）', 14), teaRoom = oSelect(rooms, 'living');
   box.append(h('div', { class: 'oacts' }, teaSel, treats, teaRoom,
-    btn('泡一壶，叫她俩来喝', () => ({ action: 'kitchen', kitchen: { action: 'tea', tea: teaSel.value, treats: treats.value ? treats.value.split(/[、,，]/) : [], room: teaRoom.value, with: ['妹妹', '姐姐'] } }))));
+    btn(livesHere().includes('sanmei') ? '泡一壶，叫她们来喝' : '泡一壶，叫她俩来喝', () => ({ action: 'kitchen', kitchen: { action: 'tea', tea: teaSel.value, treats: treats.value ? treats.value.split(/[、,，]/) : [], room: teaRoom.value, with: ['妹妹', '姐姐', ...(livesHere().includes('sanmei') ? ['三妹'] : [])] } }))));
   const want = oInput(k.wants && k.wants.owner ? `你说过想吃：${k.wants.owner.text}` : '想吃什么，告诉她们', 18);
   box.append(h('div', { class: 'oacts' }, want, btn('说一声', () => ({ action: 'kitchen', kitchen: { action: 'want', text: want.value } }))));
   // 2026-11-11 洗漱补货：快用完 / 用完的一键补满（补到原来那么多，放回原处），也能随手添一样（只能添，跟 3D 里点家具「放进这儿」同一条路）
@@ -630,12 +636,12 @@ function renderOwnerHome() {
   box.append(h('div', { class: 'oacts' }, wl, btn('写上', () => ({ action: 'watchlog', text: wl.value }))));
   if (data.notes && data.notes.length) box.append(h('div', { class: 'small', text: `最近的字条：${data.notes.slice().reverse().map((n) => `${hostHm(n.at)} ${n.text}`).join('；')}` }));
   // 她们俩
-  sec('她们俩');
-  for (const w of ['fish', 'sister']) {
+  sec('她们');
+  for (const w of livesHere()) {
     const where = data.where && data.where[w];
     const row = h('div', { class: 'oacts' }, h('span', { class: 'dot', style: `background:${COLOR[w]}` }), h('b', { text: NAME[w] }), h('span', { class: 'small', text: where ? `${where.text || ''}` : '' }));
     if (where && where.doing === 'sleep') {
-      const own = w === 'fish' ? 'fishRoom' : 'sisterRoom';
+      const own = ({ fish: 'fishRoom', sister: 'sisterRoom', sanmei: 'sanmeiRoom' })[w];
       row.append(h('span', { class: 'small', text: `睡在${data.house.rooms[where.room]?.name || where.room}` }));
       if (where.room !== own) row.append(btn('抱回她屋里睡', { action: 'touch', to: w, kind: 'carry', room: own }));
       row.append(btn('盖条毯子', { action: 'touch', to: w, kind: 'blanket' }), btn('掖掖被子', { action: 'touch', to: w, kind: 'tuck' }));
@@ -643,6 +649,7 @@ function renderOwnerHome() {
     for (const [kind, t] of (where && where.acts) || []) row.append(btn(t, { action: 'touch', to: w, kind }));
     for (const [kind, t] of [['pat_head', '摸摸头'], ['kiss_forehead', '亲亲额头'], ['kiss_cheek', '亲亲脸'], ['hug', '抱一下'], ['hold_hand', '牵手'], ['lean', '靠着坐会儿']]) row.append(btn(t, { action: 'touch', to: w, kind }));
     if (w === 'fish') row.append(btn('ruarua 尾巴', { action: 'touch', to: w, kind: 'ruarua_tail' }));
+    if (w === 'sanmei') row.append(btn('ruarua 尾巴', { action: 'touch', to: w, kind: 'ruarua_tail' }), btn('ruarua 翅膀', { action: 'touch', to: w, kind: 'ruarua_wings' })); // 12-16 白珑有龙尾巴和翅膀
     box.append(row);
   }
 }
@@ -678,7 +685,7 @@ function renderBathroom() {
     const b = data && data.bathroom;
     if (!b || !Array.isArray(b.places)) { box.append(h('div', { class: 'small', text: '洗漱还没接上' })); return; }
     const when = (x) => (x && x.at ? new Date(x.at + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ') : '还没有过');
-    for (const w of ['fish', 'sister']) {
+    for (const w of livesHere()) {
       const L = (b.last && b.last[w]) || {};
       box.append(h('div', { class: 'who' }, h('span', { class: 'dot', style: 'background:' + COLOR[w] }),
         h('div', {}, h('b', { text: NAME[w] }), ' 洗澡 ' + when(L.bath) + '　洗头 ' + when(L.hair) + '　刷牙 ' + when(L.teeth) + '　洗脸 ' + when(L.face))));
@@ -702,7 +709,7 @@ function renderKitchen() {
     const grid = h('div', { class: 'kgrid' });
     // 两人今天想吃什么
     const wants = h('div', {});
-    for (const w of ['fish', 'sister']) {
+    for (const w of livesHere()) {
       const x = k.wants && k.wants[w];
       wants.append(h('div', { class: 'who' }, h('span', { class: 'dot', style: `background:${COLOR[w]}` }),
         h('div', {}, h('b', { text: NAME[w] }), ' ', x ? x.text : '还没说', x && !x.today ? h('span', { class: 'small', text: '（之前说的）' }) : null)));
@@ -725,7 +732,7 @@ function renderKitchen() {
     // 长桌上做好的
     const dishes = h('ul', { class: 'plain' });
     if (!k.dishes || !k.dishes.length) dishes.append(h('li', { class: 'small', text: '长桌上空着' }));
-    for (const d of k.dishes || []) dishes.append(h('li', {}, `${d.name}`, h('span', { class: 'small', text: `　${NAME[d.by] || d.by} ${hm(d.at)} 做的${d.portions > 1 ? `，${d.portions} 份` : ''}${d.placeName && d.placeName !== '长桌' ? `，在${d.placeName}` : ''}${d.with && d.with.length ? `，给${d.with.join('、')}留的` : ''}` })));
+    for (const d of k.dishes || []) dishes.append(h('li', {}, `${d.name}`, h('span', { class: 'small', text: `　${NAME[d.by] || d.by} ${hm(d.at)} 做的${d.portions > 1 ? `，${d.portions} ${d.unit || '份'}` : ''}${d.placeName && d.placeName !== '长桌' ? `，在${d.placeName}` : ''}${d.with && d.with.length ? `，给${d.with.join('、')}留的` : ''}` })));
     grid.append(kBlock('长桌上做好的', dishes));
     // 最近厨房里的事
     const log = h('ul', { class: 'plain' });
@@ -756,7 +763,7 @@ function renderKitchen() {
 }
 
 // ── 相册（2026-11-02）：姐妹情深（共享/姐妹情深/）+ 两人各自的照片。照片要带令牌头取，所以先 fetch 再用 blob 地址显示 ──
-const ALBUM_TABS = [['sisters', '姐妹情深'], ['fish', '妹妹的照片'], ['sister', '姐姐的照片']];
+const ALBUM_TABS = [['sisters', '姐妹情深'], ['fish', '妹妹的照片'], ['sister', '姐姐的照片'], ['sanmei', '白珑的照片']]; // 2026-12-16 白珑自己的那本（后端 photo-album.js 还不认得她时回空的一本「白珑还没有照片」）
 let albumKey = store.get('albumKey') || 'sisters';
 if (!ALBUM_TABS.some(([k]) => k === albumKey)) albumKey = 'sisters';
 let albumData = null;
@@ -809,7 +816,7 @@ function renderAlbum() {
   tabs.append(h('span', { class: 'small', text: note ? `${note}；点一张看大图和记录` : '' }));
   const grid = clear($('#thumbs'));
   const items = albumData?.items || [];
-  if (!items.length) grid.append(h('div', { class: 'small', text: albumKey === 'sisters' ? '还没有合照。两个人一起入镜的照片会自动放进来。' : '还没拍过照。' }));
+  if (!items.length) grid.append(h('div', { class: 'small', text: albumKey === 'sisters' ? '还没有合照。姐妹们两个以上一起入镜的照片会自动放进来。' : (albumData?.note || (albumKey === 'sanmei' ? '白珑还没有照片' : '还没拍过照。')) }));
   for (const it of items) {
     const box = h('div', { class: 'pic', text: '…' });
     const t = h('button', { class: 'thumb', type: 'button', title: it.text ? it.text.slice(0, 80) : '' }, box,
@@ -841,7 +848,7 @@ async function wardrobeBlob(who, file) {
 async function loadWardrobe() {
   const box = $('#wardrobe');
   const cols = [];
-  for (const [who, name] of [['fish', '妹妹'], ['sister', '姐姐']]) {
+  for (const [who, name] of [['fish', '妹妹'], ['sister', '姐姐'], ['sanmei', '白珑']]) { // 12-16 白珑的衣柜
     const col = h('div', {}, h('h3', { text: `${name}的衣柜` }));
     try {
       const res = await fetch(`/api/daughters/wardrobe?who=${who}`, { headers: tokenHeaders() });
@@ -913,7 +920,7 @@ setInterval(load, 15e3); setInterval(loadAlbum, 120e3); setInterval(loadWardrobe
 // 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
 (function () {
   'use strict';
-  const SITE = '她们俩';
+  const SITE = '她们仨';
   // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
   let path = '', view = '', hash = '';
   const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
@@ -972,7 +979,7 @@ setInterval(load, 15e3); setInterval(loadAlbum, 120e3); setInterval(loadWardrobe
       if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
     }
     for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
-    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    // 控制台左边栏的「她们仨」那一组（全站入口已经在顶栏了）
     for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
     for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
 

@@ -31,7 +31,7 @@ export const SPIN_MS = 4 * MIN;
 export function machineState(m, now) {
   if (!m || typeof m !== 'object') return { state: 'idle', who: '' };
 
-  const until = num(m.until, 0), who = m.who === 'fish' || m.who === 'sister' ? m.who : '';
+  const until = num(m.until, 0), who = m.who === 'fish' || m.who === 'sister' || m.who === 'sanmei' ? m.who : '';
 
   if (until <= now) return { state: 'done', who, sour: Boolean(m.sour) };
 
@@ -105,12 +105,12 @@ export function garmentsOf(m, max = 5) {
 /** 形状的宽、高（米），跟 life3d.js 的 CLOTH 一致：上沿挂在杆上往下垂。 */
 export const CLOTH_SIZE = Object.freeze({ big: [1.04, 1.45], towel: [0.52, 0.82], small: [0.3, 0.26], socks: [0.42, 0.37], top: [0.92, 0.72], longTop: [1.16, 0.76], pants: [0.5, 1], shorts: [0.52, 0.44], skirt: [0.74, 0.62], dress: [0.8, 1.05] });
 
-const TONES = Object.freeze({ fish: ['#3f7fb0', '#f4f4f0', '#7fb5d6', '#cfe0ec', '#2f5d7c', '#e8eef2'], sister: ['#e8833a', '#f6efe2', '#f3d9b8', '#d98a4e', '#fbf3e4', '#e8a06a'], '': ['#d9c7ad', '#e8e1d2', '#b7cbd8', '#c9bfe0'] });
-const BIG = Object.freeze({ fish: '#cfe0ec', sister: '#f6e3cf', '': '#f4efe4' });
+const TONES = Object.freeze({ fish: ['#3f7fb0', '#f4f4f0', '#7fb5d6', '#cfe0ec', '#2f5d7c', '#e8eef2'], sister: ['#e8833a', '#f6efe2', '#f3d9b8', '#d98a4e', '#fbf3e4', '#e8a06a'], sanmei: ['#f6f3fb', '#d9cdef', '#ece6f6', '#c9b8e8', '#fbfaff', '#b9a7d6'], '': ['#d9c7ad', '#e8e1d2', '#b7cbd8', '#c9bfe0'] });
+const BIG = Object.freeze({ fish: '#cfe0ec', sister: '#f6e3cf', sanmei: '#ece6f6', '': '#f4efe4' });
 
-/** 一件衣服什么颜色：妹妹蓝白、姐姐橘和奶白；闷馊了发黄发灰，淋过雨颜色深一点（湿的）。 */
+/** 一件衣服什么颜色：妹妹蓝白、姐姐橘和奶白、三妹白和淡紫；闷馊了发黄发灰，淋过雨颜色深一点（湿的）。 */
 export function garmentColor(g, i, m) {
-  const who = g.who === 'fish' || g.who === 'sister' ? g.who : '';
+  const who = g.who === 'fish' || g.who === 'sister' || g.who === 'sanmei' ? g.who : ''; // 12-16 三妹白珑：白和淡紫
   let c = g.kind === 'big' ? BIG[who] : TONES[who][(i + hashOf(m?.what || '')) % TONES[who].length];
 
   if (m?.sour) c = mixHex(c, '#a8a070', 0.3);

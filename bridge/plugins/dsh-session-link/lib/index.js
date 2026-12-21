@@ -17,7 +17,7 @@ function diag(msg) {
 }
 
 export function apply(ctx, config = {}) {
-  const tokenFile = config.tokenFile || 'E:/qq-bridge/state/session-link-token';
+  const tokenFile = config.tokenFile || 'D:/qq-bridge/state/session-link-token';
   const route = createSessionLinkRoute({ getAgent: (id) => ctx.agents.get(id), readToken: tokenReader(tokenFile), log: diag });
   ctx.effect(() => ctx.webServer.register(route));
   diag(`启动：令牌文件 ${tokenFile}`);

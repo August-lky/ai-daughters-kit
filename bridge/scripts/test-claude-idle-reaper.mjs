@@ -28,11 +28,11 @@ const REAL_MCP = [
   child(7, 'uvx.exe', 'uvx windows-mcp serve'),
   child(8, 'uvx.exe', 'uvx --from git+https://gitee.com/xt765/mcp_documents_reader --with mcp<2 mcp_documents_reader'),
   child(9, 'cmd.exe', String.raw`C:\Windows\system32\cmd.exe /d /s /c "npx ^"-y^" ^"metavr^" ^"mcp^" ^"server^""`),
-  child(10, 'relay_win.exe', String.raw`C:\x\.unity\relay\relay_win.exe --mcp --project-path E:\MyGame`),
+  child(10, 'relay_win.exe', String.raw`C:\x\.unity\relay\relay_win.exe --mcp --project-path D:\MyGame`),
   child(11, 'cmd.exe', 'cmd /c mcp-codebase-intelligence'),
 ];
 
-const goodEntry = (over = {}) => ({ pid: sessionProc.pid, sessionId: 'cli-1', cwd: String.raw`E:\x`, kind: 'interactive', entrypoint: 'claude-desktop', hostSessionId: SESSION, status: 'idle', statusUpdatedAt: NOW - 5 * HOURS, procStart: START, ...over });
+const goodEntry = (over = {}) => ({ pid: sessionProc.pid, sessionId: 'cli-1', cwd: String.raw`D:\x`, kind: 'interactive', entrypoint: 'claude-desktop', hostSessionId: SESSION, status: 'idle', statusUpdatedAt: NOW - 5 * HOURS, procStart: START, ...over });
 const goodMeta = (over = {}) => ({ title: '测试会话', lastActivityAt: NOW - 5 * HOURS, lastTurnEdgeAt: NOW - 5 * HOURS, ...over });
 const throwingKill = (pid) => { throw new Error(`这条用例不该结束进程：${pid}`); };
 
@@ -138,9 +138,9 @@ async function expectKeep(over, pattern) {
     { name: 'DSH Tauri.exe', cmd: 'x' }, { name: 'deepseek-harness-desktop.exe', cmd: 'x' }, { name: 'msedge.exe', cmd: '--remote-debugging-port=9227' },
     { name: 'msedge.exe', cmd: '--remote-debugging-port=9228' }, { name: 'QQ.exe', cmd: 'x' }, { name: 'QQEX.exe', cmd: 'x' }, { name: 'Unity.exe', cmd: 'x' },
     { name: 'Unity Hub.exe', cmd: 'x' }, { name: 'relay_win.exe', cmd: 'relay_win.exe --mcp' }, { name: 'node.exe', cmd: 'node src/bridge.js' },
-    { name: 'node.exe', cmd: String.raw`node E:\qq-bridge\src\bridge.js` }, { name: 'node.exe', cmd: 'node sister/sister.mjs' }, { name: 'node.exe', cmd: 'node sister/qq-mcp.mjs' },
-    { name: 'node.exe', cmd: String.raw`node C:\Users\x\.dsh\profiles\tauri\browser-host.mjs` }, { name: 'node.exe', cmd: String.raw`node E:\SnowLuma\index.mjs` },
-    { name: 'python.exe', cmd: 'python service.py' }, { name: 'python.exe', cmd: String.raw`python -X utf8 -m dlolib --home E:\qq-bridge\library` }, { name: 'python.exe', cmd: String.raw`python E:\qq-bridge\brain\meme_pinyin.py` },
+    { name: 'node.exe', cmd: String.raw`node D:\qq-bridge\src\bridge.js` }, { name: 'node.exe', cmd: 'node sister/sister.mjs' }, { name: 'node.exe', cmd: 'node sister/qq-mcp.mjs' },
+    { name: 'node.exe', cmd: String.raw`node C:\Users\x\.dsh\profiles\tauri\browser-host.mjs` }, { name: 'node.exe', cmd: String.raw`node D:\SnowLuma\index.mjs` },
+    { name: 'python.exe', cmd: 'python service.py' }, { name: 'python.exe', cmd: String.raw`python -X utf8 -m dlolib --home D:\qq-bridge\library` }, { name: 'python.exe', cmd: String.raw`python D:\qq-bridge\brain\meme_pinyin.py` },
   ]) {
     const named = { pid: 7, start: '1', ...proc };
     assert.equal(isNeverKill(named), true, `${proc.name} ${proc.cmd}`);
@@ -156,7 +156,7 @@ async function expectKeep(over, pattern) {
 {
   for (const bad of [
     child(20, 'msedge.exe', 'msedge --remote-debugging-port=9227'),
-    child(21, 'node.exe', String.raw`node E:\qq-bridge\src\bridge.js`),
+    child(21, 'node.exe', String.raw`node D:\qq-bridge\src\bridge.js`),
     child(22, 'python.exe', 'python service.py', REAL_MCP[0].pid),
     child(23, 'Unity.exe', 'Unity.exe -projectPath x', REAL_MCP[2].pid),
   ]) {

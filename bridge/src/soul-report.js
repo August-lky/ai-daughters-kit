@@ -60,7 +60,7 @@ export function lowerLayerMetrics({ brainDir, read }) {
 }
 
 /**
- * 跑一晚。root 项目根；brain：brains.js 的 brainOf 结果；who：'fish' | 'sister'；selfNames；chat 可为 null（不调模型，欲望这一步跳过）；
+ * 跑一晚。root 项目根；brain：brains.js 的 brainOf 结果（白珑没有，调用方给 { dir, momentsDir, chatLogs, pastLivesDir }）；who：'fish' | 'sister' | 'sanmei'；selfNames；chat 可为 null（不调模型，欲望这一步跳过）；
  * force 不看隔没隔 7 天；model 现在她用的模型；hostNow 本机毫秒；skewMs。dry 只算不写。绝不改她们写的东西。
  */
 export async function runSoulNight({ root, brain, who, selfNames, chat = null, force = false, model = '', by = '', hostNow = Date.now(), skewMs = 0, dry = false, bootSources = null, log = () => {} }) {
@@ -71,7 +71,8 @@ export async function runSoulNight({ root, brain, who, selfNames, chat = null, f
   const base = runBase({ brainDir: brain.dir, sources: baseSources(root, who), who, now: realNow, skewMs, dry });
   const chatDirs = [brain.chatLogs], lifeDirs = [brain.pastLivesDir];
   const birth = writeBirth({ brainDir: brain.dir, chatDirs, selfNames, relOf: rel, now: nowFn, dry });
-  const bs = bootSources || (who === 'sister' ? { sisterLog: path.join(root, 'sister', 'state', 'sister.log') } : { startsFile: path.join(root, 'state', 'starts-fish.jsonl'), healthFile: path.join(root, 'state', 'fish-health.json'), stateDir: path.join(root, 'state') });
+  // 2026-12-16 白珑：她的启动记录（sanmei/state 的日志）格式跟两人的不一样，还没接，不给就不扫开机（经历、感受照常）
+  const bs = bootSources || (who === 'sanmei' ? {} : who === 'sister' ? { sisterLog: path.join(root, 'sister', 'state', 'sister.log') } : { startsFile: path.join(root, 'state', 'starts-fish.jsonl'), healthFile: path.join(root, 'state', 'fish-health.json'), stateDir: path.join(root, 'state') });
   const events = scanLifeEvents({ brainDir: brain.dir, who, bootSources: bs, sessionDir: brain.pastLivesDir, model, device: deviceFingerprint(), skewMs, now: hostNow, dry, relOf: rel });
   const l1 = createExperienceStore(brain.dir, { now: nowFn });
   const stream = lifeStream(brain.dir, l1.current());

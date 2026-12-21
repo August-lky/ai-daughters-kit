@@ -6,7 +6,7 @@
 #       → 原来在刷就 /watch/start → 私信自动回复想开就核对心跳（douyin-chat.mjs ensure）→ 撤维护标记。
 # 用法：bash scripts/restart-dsh.sh [--edge | --bridge-only]
 #   --bridge-only：只重启桥接（只改了 src/ 时用），DSH 和自动刷都不动。
-ROOT=/e/qq-bridge
+ROOT=/d/qq-bridge
 F=~/.dsh/profiles/tauri/node_modules/dsh-douyin-browser-local/state/chat-events.jsonl
 LOG=$ROOT/bridge-run.log
 EDGE=0; [ "$1" = "--edge" ] && EDGE=1
@@ -16,7 +16,7 @@ if [ "$1" = "--bridge-only" ]; then
   OFF=$(stat -c %s "$LOG")
   powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | ? { \$_.CommandLine -like '*src/bridge.js*' } | % { Stop-Process -Id \$_.ProcessId -Force }"
   sleep 3
-  explorer.exe 'E:\qq-bridge\start-bridge-hidden.vbs'
+  explorer.exe 'D:\qq-bridge\start-bridge-hidden.vbs'
   for i in $(seq 1 60); do tail -c +$((OFF+1)) "$LOG" | grep -q "DSH 已就绪" && { echo "bridge up"; break; }; sleep 3; done
   for i in $(seq 1 30); do tail -c +$((OFF+1)) "$LOG" | grep -q "SnowLuma 已连接" && { echo "snowluma ok"; break; }; sleep 2; done
   node $ROOT/scripts/maintenance.mjs off
@@ -45,7 +45,7 @@ if netstat -ano | grep -qE '127.0.0.1:3080 .*LISTENING'; then
   powershell -NoProfile -Command "Stop-Process -Id $P -Force -EA SilentlyContinue"
   sleep 3
 fi
-explorer.exe 'E:\DSH Tauri\deepseek-harness-desktop.exe'
+explorer.exe 'D:\DSH Tauri\deepseek-harness-desktop.exe'
 for i in $(seq 1 80); do
   NEW=$(tail -n +$((N+1)) "$F" | grep -oE '"type":"service\.(started|start_failed)"' | tail -1)
   [ -n "$NEW" ] && break
@@ -54,13 +54,13 @@ for i in $(seq 1 80); do
   sleep 3
 done
 echo "douyin: ${NEW:-4 分钟没等到}"
-explorer.exe 'E:\qq-bridge\start-bridge-hidden.vbs'
+explorer.exe 'D:\qq-bridge\start-bridge-hidden.vbs'
 for i in $(seq 1 60); do tail -c +$((OFF+1)) "$LOG" | grep -q "DSH 已就绪" && { echo "bridge up"; break; }; sleep 3; done
 for i in $(seq 1 30); do tail -c +$((OFF+1)) "$LOG" | grep -q "SnowLuma 已连接" && { echo "snowluma ok"; break; }; sleep 2; done
 # （候潮岛那段 11-25 挪到拉起 DSH 之前了）
 
 # 2026-10-30 图书馆服务（127.0.0.1:3212，控制台的图书馆页用）：重启完 DSH 如果它没在听，就按 start-services.ps1 里 2.62 段同样的命令拉起来
-# （开源核心 E:\digital-life-library 的 serve，PYTHONPATH 指过去，数据 library\data，日志写 library\state\）。
+# （开源核心 D:\digital-life-library 的 serve，PYTHONPATH 指过去，数据 library\data，日志写 library\state\）。
 # 她们读书、查梗走各自的工具、不走这个服务，所以它起不来只影响控制台的图书馆页，不拦重启。
 # 经 WMI 创建进程（父进程不是这个脚本，不挂在调用者的进程树 / Job Object 下，调用者退出它还在）；python 用绝对路径（WMI 起的进程不带用户 PATH）。
 if netstat -ano | grep -qE ':3212 .*LISTENING'; then
@@ -71,9 +71,9 @@ else
   LIBRES=$(powershell -NoProfile -Command - <<'PS'
 $py = (Get-Command python -ErrorAction SilentlyContinue).Source
 if (-not $py) { Write-Output 'NOPY'; exit 0 }
-$cmd = 'cmd.exe /c "set PYTHONPATH=E:\digital-life-library&& set PYTHONUTF8=1&& "' + $py + '" -X utf8 -m dlolib --home E:\qq-bridge\library\data serve --port 3212 > E:\qq-bridge\library\state\library-run.log 2> E:\qq-bridge\library\state\library-err.log"'
+$cmd = 'cmd.exe /c "set PYTHONPATH=D:\digital-life-library&& set PYTHONUTF8=1&& "' + $py + '" -X utf8 -m dlolib --home D:\qq-bridge\library\data serve --port 3212 > D:\qq-bridge\library\state\library-run.log 2> D:\qq-bridge\library\state\library-err.log"'
 $si = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
-$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = 'E:\qq-bridge'; ProcessStartupInformation = $si }
+$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = 'D:\qq-bridge'; ProcessStartupInformation = $si }
 if ($r.ReturnValue -ne 0) { Write-Output ('CREATEFAIL ' + $r.ReturnValue) }
 PS
 )

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseChord, detectKey, jianpu, renderCard, spellFor, friendlyToolError, BILI_BLOCKED_HINT } from '../src/score.js';
 
-const BILI_WATCH = 'E:\\qq-bridge\\plugins-ext\\dsh-bili-whale\\tools\\commands\\bili-watch.mjs';
+const BILI_WATCH = 'D:\\qq-bridge\\plugins-ext\\dsh-bili-whale\\tools\\commands\\bili-watch.mjs';
 
 let passed = 0;
 const ok = (name) => { passed++; console.log(`✅ ${name}`); };

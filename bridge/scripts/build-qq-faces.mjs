@@ -3,7 +3,7 @@
 //   node scripts/build-qq-faces.mjs [QQ 系统表情目录.json] [QFace 的 face_config.json]
 //
 // 来源（只取「编号 → 名字」这种事实数据，不执行任何下载来的代码）：
-//   1. QQ 客户端自己的系统表情目录——SnowLuma 的 fetch_sys_faces 缓存到 E:/SnowLuma/data/sys-face-catalog.json
+//   1. QQ 客户端自己的系统表情目录——SnowLuma 的 fetch_sys_faces 缓存到 D:/SnowLuma/data/sys-face-catalog.json
 //      （QQ 官方下发的数据，含超级表情、新出的黄豆；默认读这个文件）。
 //   2. 可选：koishijs/QFace 的 public/assets/qq_emoji/face_config.json（MIT 许可），
 //      用来补上目录里已经下架、但老消息里仍然会出现的老表情（如 托脸 203、啵啵 214）。
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(HERE, '..', 'src', 'qq-faces.json');
-const catalogFile = process.argv[2] || 'E:/SnowLuma/data/sys-face-catalog.json';
+const catalogFile = process.argv[2] || 'D:/SnowLuma/data/sys-face-catalog.json';
 const qfaceFile = process.argv[3] || '';
 
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));

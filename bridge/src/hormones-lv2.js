@@ -30,7 +30,7 @@
 //
 // 这个文件只有纯函数：不读写文件、不碰网络。时间约定同 hormones.js（传进来的是真实毫秒）。
 
-import { circadian, DEFAULTS, EVENTS, PERSONAS, appraise, interestList, interestMatch, isHush, mergeCfg, weatherKind } from './hormones.js';
+import { circadian, DEFAULTS, EVENTS, PERSONAS, appraise, interestList, interestMatch, isHush, mergeCfg, weatherKind, peerSlotsOf, slotOfEvent, slotTpl } from './hormones.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -47,11 +47,18 @@ function deepFreeze(o) {
   return Object.freeze(o);
 }
 
-/** lv2 管的变量（跟老模型 h 里的同名）。 */
+/** lv2 管的变量（跟老模型 h 里的同名）。2026-12-16 想念按人拆开：末尾加想二姐（白珑）、想三妹（大姐、二姐），每人只用自己那几格（varsOf）。 */
 export const VARS = Object.freeze([
   'sleepPressure', 'longingOwner', 'longingSister', 'curiositySlow', 'curiosityImpulse', 'stress', 'satisfaction', 'alert',
-  'boredom', 'createUrge', 'pride', 'grievance', 'security',
+  'boredom', 'createUrge', 'pride', 'grievance', 'security', 'longingFish', 'longingSanmei',
 ]);
+const EXTRA_LONG = Object.freeze(['longingFish', 'longingSanmei']);
+/** 她这套性格用到的变量：原来那十三样 + 她自己家里多出来的那格想念（不是她的那格不出现）。 */
+export const varsOf = (persona) => {
+  const mine = new Set(peerSlotsOf(persona).map((s) => s.longKey));
+
+  return VARS.filter((v) => !EXTRA_LONG.includes(v) || mine.has(v));
+};
 
 const D = DEFAULTS;
 const AP = D.appraisal.effects;
@@ -70,6 +77,7 @@ export const LV2 = deepFreeze({
     sleepPressure: D.sleepy.base, longingOwner: D.longing.base, longingSister: D.longing.base, curiositySlow: D.curiosity.base,
     curiosityImpulse: 0, stress: D.stress.base, satisfaction: D.satisfaction.base, alert: D.alert.base, boredom: D.boredom.base,
     createUrge: D.createUrge.base, pride: D.pride.base, grievance: D.grievance.base, security: D.security.home,
+    longingFish: D.longing.base, longingSanmei: D.longing.base, // 2026-12-16 照原来那格
   },
   // 每个变量自己的时间尺度：rise = 一阶延迟的时间常数（分钟，0 = 立刻到），halfLife = 回落半衰期（分钟，沿用老模型）。
   // 峰值时间 ≈ ln(kr/kd)/(kr−kd)：压力约 30 分钟、委屈约 36 分钟、被在乎约 55 分钟、警觉约 2 分钟。
@@ -86,12 +94,15 @@ export const LV2 = deepFreeze({
     boredom: { rise: 5, halfLife: 120 }, // 解闷是暂时的：刷到新东西松一阵，过两小时又闲回来
     longingOwner: { rise: 2, halfLife: 60 },
     longingSister: { rise: 2, halfLife: 60 },
+    longingFish: { rise: 2, halfLife: 60 }, longingSanmei: { rise: 2, halfLife: 60 }, // 2026-12-16 照原来那格
     sleepPressure: { rise: 0, halfLife: D.sleepy.asleepHalfLifeMin },
   },
   // 时间本身也是原因（tonic）：没联系就想、醒着就困、闲着就无聊。perHour 沿用老模型的涨速；endHalfLife = 这段结束后（说上话了 / 睡着了）退得多快
   drive: {
     longingOwner: { perHour: D.longing.perHour, graceMin: D.longing.graceMin, endHalfLife: 15, rateKey: 'longing' },
     longingSister: { perHour: D.longing.perHour, graceMin: D.longing.graceMin, endHalfLife: 15, rateKey: 'longing' },
+    longingFish: { perHour: D.longing.perHour, graceMin: D.longing.graceMin, endHalfLife: 15, rateKey: 'longing' }, // 2026-12-16 照原来那格
+    longingSanmei: { perHour: D.longing.perHour, graceMin: D.longing.graceMin, endHalfLife: 15, rateKey: 'longing' },
     boredom: { perHour: D.boredom.perHour, awakeOnly: true, endHalfLife: D.boredom.asleepHalfLifeMin, rateKey: 'boredom' },
     curiositySlow: { perHour: D.curiosity.boredPerHour, awakeOnly: true, endHalfLife: 240, rateKey: 'curiosity' },
     sleepPressure: { perHour: D.sleepy.awakePerHour, awakeOnly: true, endHalfLife: D.sleepy.asleepHalfLifeMin },
@@ -133,6 +144,8 @@ export const LV2 = deepFreeze({
     // 所以连着几件事叠起来没那么高。攒到偏高时控制台的原因记录里看得见，不通过她的嘴，也不加上限。
     sister: { gain: { stress: 0.85 }, halfLife: { stress: 0.75 }, close: { owner: 0.9, sister: 1, group: 0.1 } },
     fish: {},
+    // 2026-12-16 初值，往后看她自己：白珑沉稳，压力一笔冲得低一点、退得快一点（比姐姐轻）；亲近先按姐姐那样对家里人近、对群里远。
+    sanmei: { gain: { stress: 0.9 }, halfLife: { stress: 0.8 }, close: { owner: 0.9, sister: 0.9, group: 0.15 } },
     default: {},
   },
 });
@@ -224,13 +237,13 @@ function personaOf(name, L) {
   };
 
   return {
-    gain: (k) => pick(p.gain, k) * pick(x.gain, k),
+    gain: (k) => pick(p.gain, slotTpl(k)) * pick(x.gain, slotTpl(k)), // 2026-12-16 新加的想念格照原来那格
     hl: (k) => pick(p.halfLife, k) * pick(x.halfLife, k),
     rate: (k) => pick(p.rate, k),
     sense: (k) => (Number.isFinite(p.sense?.[k]) ? p.sense[k] : 1),
     src: (who) => (Number.isFinite(p.source?.[who]) ? p.source[who] : 1),
     misc: (k) => (Number.isFinite(p.misc?.[k]) ? p.misc[k] : 1),
-    close: (who) => num(x.close?.[who], num(L.close[who], 0)),
+    close: (who) => num(x.close?.[who], num(L.close[who], who === 'fish' || who === 'sanmei' ? num(x.close?.sister, num(L.close.sister, 0)) : 0)), // 家里新加的那格照姐妹那格
   };
 }
 
@@ -630,7 +643,7 @@ export function createLv2State({ now = Date.now(), persona = 'default', asleep =
   const P = personaOf(persona, L);
   const st = {
     v: 1, persona: PERSONAS[persona] ? persona : 'default', t: now, seq: 0, causes: [], records: [], hab: {},
-    warmth: { level: 0, who: '', at: 0 }, peers: { owner: freshPeer(), sister: freshPeer() }, lastNovelty: now, weather: '',
+    warmth: { level: 0, who: '', at: 0 }, peers: { owner: freshPeer(), ...Object.fromEntries(peerSlotsOf(persona).map((s) => [s.slot, freshPeer()])) }, lastNovelty: now, weather: '',
     sleep: {
       asleep: Boolean(asleep), since: asleep ? now : 0, debtH: 0,
       log: (sleepLog || []).filter((e) => e && +e.wake > +e.sleep).map((e) => ({ sleep: +e.sleep, wake: +e.wake })).slice(-60),
@@ -638,7 +651,7 @@ export function createLv2State({ now = Date.now(), persona = 'default', asleep =
   };
 
   if (seed && typeof seed === 'object') {
-    for (const v of VARS) {
+    for (const v of varsOf(persona)) {
       const d = num(seed[v], L.base[v]) - L.base[v];
 
       if (Math.abs(d) < L.minAmp) continue;
@@ -650,7 +663,7 @@ export function createLv2State({ now = Date.now(), persona = 'default', asleep =
   }
 
   startTonic(st, L, P, 'longingOwner', now + L.drive.longingOwner.graceMin * P.misc('longingGrace') * MIN, 'start', 'owner');
-  startTonic(st, L, P, 'longingSister', now + L.drive.longingSister.graceMin * P.misc('longingGrace') * MIN, 'start', 'sister');
+  for (const s of peerSlotsOf(persona)) startTonic(st, L, P, s.longKey, now + L.drive[s.longKey].graceMin * P.misc('longingGrace') * MIN, 'start', s.slot);
 
   if (!st.sleep.asleep) for (const v of ['sleepPressure', 'boredom', 'curiositySlow']) startTonic(st, L, P, v, now, 'start');
 
@@ -658,7 +671,7 @@ export function createLv2State({ now = Date.now(), persona = 'default', asleep =
 }
 
 /** 状态文件读回来时补齐（缺的字段用默认，已有的不动）。 */
-export function upgradeLv2State(st) {
+export function upgradeLv2State(st, cfg) {
   if (!st || typeof st !== 'object' || st.v !== 1) return null;
 
   st.causes = Array.isArray(st.causes) ? st.causes : [];
@@ -671,8 +684,50 @@ export function upgradeLv2State(st) {
 
   st.sleep = { asleep: false, since: 0, debtH: 0, log: [], ...st.sleep };
   st.seq = num(st.seq, st.records.at(-1)?.id ?? 0);
+  splitLv2Slots(st, cfg);
 
   return st;
+}
+
+/**
+ * 2026-12-16 想念按人拆开：老状态里缺的那格补上（原来那格的原因一条都不动）。
+ * 'copy'（白珑的想二姐）：原来那格「想姐姐们」现在起作用的每个原因各抄一份挂到新格上 → 两格从同一个值起步，往后各走各的；
+ * 'half'（大姐、二姐的想三妹）：新开一段「没跟她说上话」的攒，起步攒下的量 = 原来那格离基线那截的一半（新来的人，保守些）。
+ * 各记一条 kind:'split' 的原因记录。已经有了就什么都不做。
+ */
+function splitLv2Slots(st, cfg) {
+  const slots = peerSlotsOf(st.persona);
+
+  if (slots.every((s) => st.peers[s.slot] && (s.longKey === slots[0].longKey || st.causes.some((c) => c.var === s.longKey) || st.split?.[s.longKey]))) return;
+
+  const L = lv2Cfg(cfg);
+  const P = personaOf(st.persona, L);
+  const first = slots[0];
+
+  for (const s of slots) {
+    if (s === first) continue;
+
+    st.split = st.split || {};
+
+    if (st.split[s.longKey] || st.causes.some((c) => c.var === s.longKey)) { if (!st.peers[s.slot]) st.peers[s.slot] = freshPeer(); continue; }
+
+    const before = rawLevel(st, first.longKey, st.t, L);
+    st.split[s.longKey] = st.t;
+
+    if (s.seed === 'copy') {
+      st.peers[s.slot] = { ...freshPeer(), ...st.peers[first.slot] };
+      const rec = pushRecord(st, L, { at: st.t, ev: 'split', path: 'split', var: s.longKey, kind: 'split', from: first.longKey, amp: r4(before - L.base[s.longKey]), before: r4(L.base[s.longKey]), after: r4(before), note: '想念按人拆开：从原来那份起步' });
+
+      for (const c of st.causes.filter((x) => x.var === first.longKey)) {
+        st.causes.push({ ...structuredClone(c), id: `${rec.id}-${c.id}`, rec: rec.id, var: s.longKey, path: String(c.path).replace(first.longKey, s.longKey), ...(c.type === 'tonic' ? { who: s.slot } : {}) });
+      }
+    } else {
+      st.peers[s.slot] = freshPeer();
+      const half = Math.max(0, before - L.base[first.longKey]) / 2;
+      const rec = pushRecord(st, L, { at: st.t, ev: 'split', path: `${s.longKey}-drive`, var: s.longKey, kind: 'split', from: st.t, amp: r4(half), before: r4(L.base[s.longKey]), after: r4(L.base[s.longKey] + half), note: '想念按人拆开：新加的这格从原来那份的一半起步' });
+      st.causes.push({ id: rec.id, rec: rec.id, type: 'tonic', var: s.longKey, path: `${s.longKey}-drive`, from: st.t + L.drive[s.longKey].graceMin * P.misc('longingGrace') * MIN, value: half, ended: 0, who: s.slot });
+    }
+  }
 }
 
 // ── 事件 ──────────────────────────────────────────────────────────────────
@@ -763,8 +818,9 @@ function applyEvent(st, ev, L, P) {
       break;
     }
 
-    case E.MSG_FROM_SISTER: {
-      contact('sister', 'longingSister', 'contactSister');
+    case E.MSG_FROM_SISTER: { // 2026-12-16 ev.sib 是哪一位：只动她那一格（没写 = 原来那一格）
+      const s = slotOfEvent(st.persona, ev);
+      contact(s.slot, s.longKey, 'contactSister');
       feelAll(apOf(), 'sister');
       break;
     }
@@ -775,7 +831,7 @@ function applyEvent(st, ev, L, P) {
     }
 
     case E.SENT_TO_SISTER: {
-      sentTo(st.peers.sister);
+      sentTo(st.peers[slotOfEvent(st.persona, ev).slot]);
       break;
     }
 
@@ -927,6 +983,7 @@ export function stepLv2(state, { now = Date.now(), events = [] } = {}, cfg) {
   const L = lv2Cfg(cfg);
   const st = structuredClone(state);
   const P = personaOf(st.persona, L);
+  splitLv2Slots(st, L); // 老状态缺了家里哪一格就补上（有了什么都不做）
   const end = Math.max(st.t, num(now, st.t));
   const evs = (events || [])
     .filter((e) => e && e.type)
@@ -955,7 +1012,7 @@ export function lv2Levels(state, cfg) {
   const out = {};
   const clamped = [];
 
-  for (const v of VARS) {
+  for (const v of varsOf(state.persona)) {
     const raw = rawLevel(state, v, state.t, L);
     out[v] = clamp01(raw);
 

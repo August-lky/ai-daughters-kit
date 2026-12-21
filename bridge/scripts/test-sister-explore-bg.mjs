@@ -174,7 +174,7 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
   assert.match(mcp, /if \(activity && myself\) lines\.push\(\(await explore\.list\(\{ activity, hint \}\)\)\.text\);/, '原来的三步留着');
   assert.match(mcp, /writeExploreRequest\(EXPLORE_REQUEST_FILE, \{ kind: activity, hint \}\)/);
   assert.equal(path.join('sister', 'state', 'explore-request.json'), path.relative(ROOT, path.join(ROOT, 'sister', 'state', 'explore-request.json')));
-  assert.match(mcp, /const EXPLORE_REQUEST_FILE = path\.join\(HERE, 'state', 'explore-request\.json'\)/);
+  assert.match(mcp, /const EXPLORE_REQUEST_FILE = path\.join\((?:HERE, 'state'|STATE_DIR), 'explore-request\.json'\)/);
   assert.match(sis, /const EXPLORE_REQUEST_FILE = path\.join\(STATE_DIR, 'explore-request\.json'\)/, '两边是同一个文件（sister/state/）');
   ok('接线：主程序取请求、她的账号和 Haiku、她的文件、逛完叫她；工具里 myself 留着三步');
 }

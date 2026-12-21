@@ -14,7 +14,7 @@
 // 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
 (function () {
   'use strict';
-  const SITE = '她们俩';
+  const SITE = '她们仨';
   // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
   let path = '', view = '', hash = '';
   const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
@@ -73,7 +73,7 @@
       if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
     }
     for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
-    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    // 控制台左边栏的「她们仨」那一组（全站入口已经在顶栏了）
     for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
     for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
 

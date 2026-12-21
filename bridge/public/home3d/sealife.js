@@ -184,20 +184,20 @@ export function createSeaLife(scene) {
   kiteLine.visible = false;
   kiteLine.frustumCulled = false;
   fun.add(kiteLine);
-  let riding = false, flying = false;
+  let riding = 0, flying = false; // riding：几个人在骑水上摩托（12-16 三台，一人骑一台）
 
-  /** 摩托系在水边：潮涨潮落跟着水线走，离沙滩总是几步路。 */
-  function mooring(deg) {
+  /** 摩托系在水边：潮涨潮落跟着水线走，离沙滩总是几步路。out：同一边第二台再往外挪几米。 */
+  function mooring(deg, out = 0) {
     for (let d = 34; d > -40; d -= 1) { const [x, z] = shorePoint(deg, d);
 
- if (groundY(x, z) < seaY - 0.28) return shorePoint(deg, d - 2); }
+ if (groundY(x, z) < seaY - 0.28) return shorePoint(deg, d - 2 - out); }
 
-    return shorePoint(deg, -40);
+    return shorePoint(deg, -40 - out);
   }
 
   /** 新数据：snap.outdoor（沙堡、篝火）、snap.where（谁在玩什么）。 */
   function updateFun(outdoor, where) {
-    for (const s of skis) [s.x, s.z] = mooring(s.deg);
+    for (const s of skis) [s.x, s.z] = mooring(s.deg, s.out);
 
     const list = outdoor?.castles || [], spots = new Set(Object.values(where || {}).map((w) => w?.spot));
 
@@ -206,7 +206,7 @@ export function createSeaLife(scene) {
  if (list[i]) m.scale.setScalar(0.7 + list[i].size * 0.45); }
 
     flame.visible = Boolean(outdoor?.fire);
-    riding = spots.has('水上摩托上');
+    riding = Object.values(where || {}).filter((w) => w?.spot === '水上摩托上').length;
     flying = spots.has('草地中间');
     kite.visible = flying; kiteLine.visible = flying;
   }
@@ -218,9 +218,9 @@ export function createSeaLife(scene) {
 
  b.position.set(f.cx + Math.cos(a) * f.r, f.h + Math.sin(t * 0.9 + f.ph) * 1.2, f.cz + Math.sin(a) * f.r); b.rotation.y = -a + (f.sp > 0 ? 0 : Math.PI); flap(b, t + f.ph, 9, 0.5); }
 
-    for (const [i, s] of skis.entries()) { const ride = riding && i === 0, a = t * 0.55, x = s.x + (ride ? Math.cos(a) * 16 - 16 : 0), z = s.z + (ride ? Math.sin(a) * 16 : 0); s.m.position.set(x, Math.max(seaY, groundY(x, z) + 0.05) + Math.sin(t * 1.1 + i) * 0.06, z);
+    for (const [i, s] of skis.entries()) { const ride = i < riding, a = t * 0.55 + i * 0.8, x = s.x + (ride ? Math.cos(a) * 16 - 16 : 0), z = s.z + (ride ? Math.sin(a) * 16 : 0); s.m.position.set(x, Math.max(seaY, groundY(x, z) + 0.05) + Math.sin(t * 1.1 + i) * 0.06, z);
 
- if (ride) s.m.rotation.y = -a; }
+ s.m.rotation.y = ride ? -a : s.yaw; } // 不骑了转回系着的朝向
 
     for (const m of buoys) m.position.y = Math.max(seaY + 0.1, groundY(m.position.x, m.position.z) + 0.3) + Math.sin(t + m.position.x) * 0.08;
 

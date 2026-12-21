@@ -21,7 +21,8 @@ import { lampClimate } from '../aircon.js'; // 2026-11-19 灯室迷你空调
 import path from 'node:path';
 import { eventsFromHormoneLine, readNewLines } from '../body-shadow.js';
 import { bjStamp } from '../hormone-shadow.js';
-import { HOUSE, ownerHere } from '../home.js';
+import { HOUSE, ownerHereRecent } from '../home.js';
+import { floorsBy } from '../home-space.js'; // 2026-12-19 直通电梯：坐电梯的那几层不算爬楼梯
 import { rainCoverOf } from '../raingear.js'; // 2026-11-28 打伞、穿雨衣、淋着
 import { createState, snapshot, step } from './core.js';
 import { nutritionOf } from './digestion.js'; // 2026-11-21 舌头营养回表用
@@ -29,6 +30,7 @@ import { COMMON as C, HORMONE_KEYS, MIND_IMPULSES, USUAL_CLO } from './params.js
 import { r1, r2, r3 } from './util.js';
 import { takeSides } from './acts.js'; // 2026-11-21 手上的事
 import { applyActSides } from '../act-sides.js';
+import { brainDirOf, firstOther, pairOf } from '../residents.js'; // 2026-12-16 住户表
 
 const MIN = 60e3;
 const HOME_DIR = path.join('共享', '家');
@@ -420,7 +422,7 @@ function pointOf(s) {
 }
 
 /**
- * opts：who 'fish' | 'sister'；root 项目根（找 共享/家）；stateDir state 目录；skewMs () => 本机快多少毫秒；
+ * opts：who 'fish' | 'sister' | 'sanmei'；root 项目根（找 共享/家）；stateDir state 目录；skewMs () => 本机快多少毫秒；
  * getLevels () => 激素心理量；isAsleep () => 睡着没；enabled false 时 tick 空操作；clock 测试注入；minGapMs 两拍至少隔多久；
  * maxEventAgeMs 更旧的行不算。
  */
@@ -428,7 +430,8 @@ export function createPhysioShadow({
   who, root, stateDir, skewMs = () => 0, getLevels = null, isAsleep = null, enabled = true, hormoneLog,
   maxBytes = 4 * 1024 * 1024, keepDays = 30, minGapMs = 55e3, maxEventAgeMs = 10 * MIN, maxSenseAgeMs = 30 * MIN, clock = () => Date.now(), onError = () => {}, autoToilet = true,
 } = {}) {
-  if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (who !== 'fish' && who !== 'sister' && who !== 'sanmei') throw new Error(`who 只能是 fish 或 sister（或 sanmei）：${who}`); // 2026-12-16 白珑也有身体
+  const closet = (f) => (who === 'fish' ? path.join(root, '家', '小鲸鱼', '脑子', '作品', '衣柜', f) : who === 'sister' ? path.join(root, 'sister', 'home', '脑子', '作品', '衣柜', f) : path.join(brainDirOf(root, who), '作品', '衣柜', f));
 
   const skew = () => { try { return Number(skewMs()) || 0; } catch { return 0; } };
 
@@ -449,10 +452,10 @@ export function createPhysioShadow({
     taste: path.join(root, '共享', '味道', `尝过-${who}.jsonl`), // 2026-11-10 吃得咸
     palate: path.join(root, '共享', '味道', `口味-${who}.json`), // 2026-11-21 爱不爱吃
     cooked: path.join(root, '共享', '味道', '做过的菜.json'), // 2026-11-21 谁做的
-    sibWhere: path.join(homeDir, `在哪-${who === 'fish' ? 'sister' : 'fish'}.json`), // 2026-11-21 跟姐妹在不在一间屋
+    sibWhere: path.join(homeDir, `在哪-${pairOf(who) || firstOther(who) || 'fish'}.json`), // 2026-11-21 跟姐妹在不在一间屋（2026-12-16 住户表；白珑没入住，她自己的「在哪」没有，算不上在一起）
     wash: path.join(homeDir, '洗漱日志.jsonl'), // 2026-11-10 刷牙
-    wardrobe: who === 'fish' ? path.join(root, '家', '小鲸鱼', '脑子', '作品', '衣柜', '衣柜.json') : path.join(root, 'sister', 'home', '脑子', '作品', '衣柜', '衣柜.json'), // 2026-11-10 穿什么
-    drawer: who === 'fish' ? path.join(root, '家', '小鲸鱼', '脑子', '作品', '衣柜', '抽屉.json') : path.join(root, 'sister', 'home', '脑子', '作品', '衣柜', '抽屉.json'), // 贴身穿的
+    wardrobe: closet('衣柜.json'), // 2026-11-10 穿什么
+    drawer: closet('抽屉.json'), // 贴身穿的
   };
   const stateFile = path.join(stateDir, `physio-${who}.json`);
   const logFile = path.join(stateDir, `physio-${who}.jsonl`);
@@ -594,7 +597,7 @@ export function createPhysioShadow({
         } catch (error) { onError(error); }
 
         env.clo = cloOf(warmthOfOutfit(wornItem(files.wardrobe)), warmthOfLayers(readJson(files.drawer)));
-        env.together = togetherOf(readJson(files.where), readJson(files.sibWhere), ownerHere(root, nowHost)); // 2026-11-21 active.js
+        env.together = togetherOf(readJson(files.where), readJson(files.sibWhere), ownerHereRecent(root, nowHost)); // 2026-11-21 active.js；12-02 在家不再过期，同屋陪着仍只算三个钟头内点过的
 
         if (env.isDay === undefined) { const hr = Number(bjStamp(realMs).hour); env.isDay = hr >= 7 && hr < 17; }
 
@@ -602,10 +605,15 @@ export function createPhysioShadow({
           const d = env.floor - sh.lastFloor;
           let carry = ''; // 2026-11-30 抱着东西上下楼（洗衣篮、垃圾袋、一摞碗）看不见脚下
           try { const h = readJson(path.join(root, '共享', '家', `手上-${who}.json`)); if (h && Number(h.until) > nowHost && /laundry|trash|dish/.test(String(h.kind || ''))) carry = String(h.what || '').slice(0, 12); } catch { /* 读不到当空手 */ }
-          events.push({ type: 'stairs', up: Math.max(0, d), down: Math.max(0, -d), ...(carry ? { carry } : {}) });
+          let n = Math.abs(d);
+
+          try { const by = sh.lastRoom ? floorsBy(sh.lastRoom, env.room) : null; if (by) n = by.stairs; } catch { /* 认不出照旧当走楼梯 */ }
+
+          if (n > 0) events.push({ type: 'stairs', up: d > 0 ? n : 0, down: d < 0 ? n : 0, ...(carry ? { carry } : {}) });
         }
 
         if (Number.isFinite(env.floor)) sh.lastFloor = env.floor;
+        if (env.room) sh.lastRoom = env.room;
 
         let levels = null;
 

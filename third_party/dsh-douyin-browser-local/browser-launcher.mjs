@@ -29,11 +29,27 @@ export async function newWindowPage(context) {
     if (!browser) return await context.newPage();
     const cdp = await browser.newBrowserCDPSession();
     const opened = context.waitForEvent('page', { timeout: 10_000 });
-    await cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true });
+    // 本机补丁（2026-12-03，备份 .bak-unhandled-1203）：下一行出错走 catch 时 opened 没人等，
+    // 浏览器随后被关掉它就成了没人接的报错，整个 DSH 跟着退出（12-03 停私信自动回复时撞上过）。
+    opened.catch(() => {});
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', newWindow: true });
     const page = await opened;
+    await parkWindow(cdp, targetId); // 本机补丁（2026-12-07，ondemand）：新窗口也放到屏幕外
     await cdp.detach().catch(() => {});
     return page;
   } catch { return await context.newPage(); }
+}
+
+// 本机补丁（2026-12-07，ondemand，备份 .bak-ondemand-1207）：老爹「抖音 Edge 不要总显示在前台」。
+// 窗口挪到屏幕外、保持普通状态（不最小化：最小化页面就不出画面）；只挪位置不改大小（压小了评论框会点不着）。查不到窗口就算了。
+export const OFFSCREEN = Object.freeze({ left: -32000, top: -32000 });
+export async function parkWindow(cdp, targetId) {
+  try {
+    const { windowId, bounds } = await cdp.send('Browser.getWindowForTarget', { targetId });
+    if (bounds?.windowState && bounds.windowState !== 'normal') await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+    if (bounds?.left !== OFFSCREEN.left || bounds?.top !== OFFSCREEN.top) await cdp.send('Browser.setWindowBounds', { windowId, bounds: { ...OFFSCREEN } });
+    return true;
+  } catch { return false; }
 }
 
 export async function connectDedicatedBrowser(endpoint, { signal, connect = (url, options) => chromium.connectOverCDP(url, options) } = {}) {

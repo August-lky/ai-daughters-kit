@@ -561,7 +561,7 @@ function mkShadow(dir, extra = {}) {
   assert.ok(bridge.includes("exitSleep('主人私聊来找她');"));
   assert.ok(sister.includes("const woke = live ? verdict?.wake === true : !gid && isOwner;"));
   assert.ok(sister.includes("if (asleep() && from === ownerId && !sleepWakeLive()) {"));
-  assert.ok(sister.includes('if (asleep()) { chatLog(from === fishId'));
+  assert.ok(sister.includes('if (asleep()) { chatLog(peerName(peer)')); // 12-16 三个人：按 peerName 记
 
   // 不往她们的提示里加东西：提示相关的几处没有 sleepStages / 睡眠阶段
   for (const re of [/const sleepLine = sleepState\.sleeping[\s\S]{0,900}?\n/, /async function buildWakePromptV2[\s\S]{0,400}/]) {

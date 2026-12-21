@@ -246,8 +246,8 @@ header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; 
       <h2>开一局</h2>
       <div class="acts">
         <label>下什么 <select id="newKind"><option value="chess">国际象棋</option><option value="xiangqi">中国象棋</option></select></label>
-        <label><span id="newWhiteLabel">白</span> <select id="newWhite"><option value="owner">我</option><option value="fish">小鲸鱼</option><option value="sister">克劳德姐姐</option></select></label>
-        <label>黑 <select id="newBlack"><option value="fish">小鲸鱼</option><option value="sister">克劳德姐姐</option><option value="owner">我</option></select></label>
+        <label><span id="newWhiteLabel">白</span> <select id="newWhite"><option value="owner">我</option><option value="fish">小鲸鱼</option><option value="sister">克劳德姐姐</option><option value="sanmei">白珑</option></select></label>
+        <label>黑 <select id="newBlack"><option value="fish">小鲸鱼</option><option value="sister">克劳德姐姐</option><option value="sanmei">白珑</option><option value="owner">我</option></select></label>
         <button id="startBtn" type="button">开局</button>
       </div>
       <div class="small">开了以后，先走的（白 / 象棋的红）要是她们，程序会告诉她一声；下不下、怎么走她自己定。</div>
@@ -470,7 +470,7 @@ setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
 // 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
 (function () {
   'use strict';
-  const SITE = '她们俩';
+  const SITE = '她们仨';
   // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
   let path = '', view = '', hash = '';
   const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
@@ -529,7 +529,7 @@ setInterval(() => { if (!document.hidden) void refresh(); }, 3000);
       if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
     }
     for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
-    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    // 控制台左边栏的「她们仨」那一组（全站入口已经在顶栏了）
     for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
     for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
 

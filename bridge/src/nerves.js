@@ -38,8 +38,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createBrains } from './brains.js';
+import { brainDirOf, rootFromStateDir } from './residents.js'; // 2026-12-16 住户表
 import { bjStamp } from './hormone-shadow.js';
-import { DEFAULTS as HORMONE_DEFAULTS, PERSONAS as HORMONE_PERSONAS, WORDS, appraise, interestList, mergeCfg } from './hormones.js';
+import { DEFAULTS as HORMONE_DEFAULTS, PERSONAS as HORMONE_PERSONAS, WORDS, appraise, interestList, mergeCfg, slotOfEvent } from './hormones.js';
 
 const SEC = 1e3;
 const MIN = 60e3;
@@ -426,6 +427,7 @@ export const HORMONE_REF = Object.freeze({
   stress: HD.stress.base, satisfaction: HD.satisfaction.base, alert: HD.alert.base, boredom: HD.boredom.base, createUrge: HD.createUrge.base,
   pride: HD.pride.base, grievance: HD.grievance.base, security: HD.security.home, curiosity: HD.curiosity.base, curiosityImpulse: 0,
   longingOwner: HD.longing.base, longingSister: HD.longing.base, sleepy: HD.sleepy.base, guard: 0, focus: 0,
+  longingFish: HD.longing.base, longingSanmei: HD.longing.base, // 2026-12-16 想念按人拆开（新加那格，基线同原来那格）
 });
 
 export const MODULATORS = Object.freeze({
@@ -498,6 +500,13 @@ export const NERVE_PERSONAS = Object.freeze({
     nodeGain: { heart: 1 },
     pfcInhibit: { owner: 0.7, sister: 0.35, group: 1.6 },
     hebb: { rate: 0.8, halfLifeDays: 30 },
+  }),
+  // 2026-12-16 初值，往后看她自己：白珑（三妹）。沉稳少急躁：心跳起伏小一点，前额叶压得住（对群里 ×1.3），对老大、姐姐们也压得住大半；
+  // 博学：学得快一点、记得也久（rate 1.1、28 天）。输入分量用 hormones 里她的 source。
+  sanmei: derivePersona('sanmei', {
+    nodeGain: { heart: 0.9 },
+    pfcInhibit: { owner: 0.9, sister: 0.8, group: 1.3 },
+    hebb: { rate: 1.1, halfLifeDays: 28 },
   }),
 });
 
@@ -774,7 +783,7 @@ const pulse = (st, ctx, at, from, to, s, sg, tag, em = at) => {
 function logPulse(st, ctx, p) {
   st.pulseSeq += 1;
   st.pulses.push({
-    n: st.pulseSeq, f: p.f, t: p.to, em: p.em, ar: p.at, s: r3(p.s), sg: p.sg, ...(p.tag?.from ? { src: p.tag.from } : {}), ...(p.tag?.cond ? { cond: true } : {}),
+    n: st.pulseSeq, f: p.f, t: p.to, em: p.em, ar: p.at, s: r3(p.s), sg: p.sg, ...(p.tag?.from ? { src: p.tag.from } : {}), ...(p.tag?.pn ? { pn: p.tag.pn } : {}), ...(p.tag?.cond ? { cond: true } : {}),
   });
 
   if (st.pulses.length > ctx.c.pulseLog) st.pulses.splice(0, st.pulses.length - ctx.c.pulseLog);
@@ -943,9 +952,12 @@ function applyInput(st, ctx, inp) {
       const from = ['owner', 'sister', 'group'].includes(inp.from) ? inp.from : 'group';
       const srcW = (HD.appraisal.source[from] ?? 0.35) * num(ctx.P.source?.[from], 1);
       const entry = inp.via === 'voice' ? 'cochlea' : 'retina';
+      // 2026-12-16 脉冲上记是谁（特征里的「人:三妹」这类），控制台按人显示；不影响算
+      const pn = String((inp.feats || []).find((f) => String(f).startsWith('人:')) || '').slice(2);
+      const pnTag = pn ? { pn } : {};
 
       if (inp.idle) { // 群里不是冲她来的：看一眼，不进学习
-        pulse(st, ctx, at, 'world', entry, c.stimulus.idle, 1, { from, safe: 0.8 }, at);
+        pulse(st, ctx, at, 'world', entry, c.stimulus.idle, 1, { from, safe: 0.8, ...pnTag }, at);
         break;
       }
 
@@ -958,7 +970,7 @@ function applyInput(st, ctx, inp) {
       const feats = [...new Set((inp.feats || []).map(String))].slice(0, c.learn.maxFeats);
       // 2026-11-10：家里人平常说话是安全的，心里动一下可以，不该一路走到肾上腺（原来和亲人聊天时皮质醇反而最高）；带刺的话照走
       const safe = from === 'group' ? 0 : clamp01(0.7 + 0.3 * warm) * (1 - clamp01(threat));
-      const tag = { sid, from, sal, threat, warm, safe };
+      const tag = { sid, from, sal, threat, warm, safe, ...pnTag };
       pulse(st, ctx, at, 'world', entry, s, 1, tag, at);
 
       if (num(inp.interest) > 0) pulse(st, ctx, at + c.stimulus.interestDelayMs, 'world', 'vta', c.stimulus.interestVta * clamp01(num(inp.interest)), 1, tag, at);
@@ -1164,14 +1176,19 @@ export function snapshotOf(st, ctx, { pulses = 60, inFlight = 30, learned = 20 }
 
 // ── 事件翻译：hormone-feed / hormone-shadow 已有的事件 → 神经网的输入 ─────────────
 const ALL_WORDS = [...new Set(Object.values(WORDS).flat())].sort((a, b) => b.length - a.length);
-const PEOPLE = { fish: { owner: '老大', sister: '姐姐', group: '群友' }, sister: { owner: '老大', sister: '妹妹', group: '群友' }, default: { owner: '老大', sister: '姐妹', group: '群友' } };
+// 2026-12-16 想念按人拆开：键是 hormones.js 的格名（sister 原来那一格；白珑的 fish 是二姐，姐姐们的 sanmei 是三妹）
+const PEOPLE = {
+  fish: { owner: '老大', sister: '姐姐', sanmei: '三妹', group: '群友' }, sister: { owner: '老大', sister: '妹妹', sanmei: '三妹', group: '群友' },
+  sanmei: { owner: '老大', sister: '大姐', fish: '二姐', group: '群友' }, default: { owner: '老大', sister: '姐妹', group: '群友' },
+};
 
 /**
  * 刺激特征（学习用）：谁说的（角色名，不存号码）、命中的口头禅（只取 hormones.js 固定词表里的词）、命中的兴趣话题（她自己的兴趣词表）。
- * 不留原文。返回 ['人:老大', '词:抱抱', '题:猫', …]。
+ * 不留原文。返回 ['人:老大', '词:抱抱', '题:猫', …]。sib：姐妹里是哪一位（2026-12-16，按她那一格叫；不给 = 原来那一格）。
  */
-export function stimulusFeatures({ who = 'default', from = 'group', text = '', interests = [] } = {}) {
-  const feats = [`人:${(PEOPLE[who] || PEOPLE.default)[from] || '群友'}`];
+export function stimulusFeatures({ who = 'default', from = 'group', sib = '', text = '', interests = [] } = {}) {
+  const key = from === 'sister' ? slotOfEvent(who, { sib }).slot : from;
+  const feats = [`人:${(PEOPLE[who] || PEOPLE.default)[key] || '群友'}`];
   const s = String(text ?? '').toLowerCase();
 
   if (s) {
@@ -1212,7 +1229,7 @@ export function eventInputs(ev, ctx, { interests = [], at } = {}) {
 
     return {
       kind: 'stimulus', at: t, from, via: ev.via === 'voice' ? 'voice' : 'text', threat, warm, interest: num(ap.interest),
-      feats: stimulusFeatures({ who, from, text: ev.text, interests }), ...extra,
+      feats: stimulusFeatures({ who, from, sib: ev.sib, text: ev.text, interests }), ...extra,
     };
   };
 
@@ -1398,7 +1415,12 @@ export function moodAppraisal(ev, last, at, { minGapMs = 30 * MIN, minDelta = 0.
 }
 
 export function defaultNerveLearnFile(who, stateDir) {
-  const root = who === 'sister' ? path.resolve(stateDir, '..', '..') : path.resolve(stateDir, '..');
+  const root = rootFromStateDir(stateDir, who); // 2026-12-16 姐姐、白珑的 state 都在两层下
+
+  // 2026-12-16 白珑的脑子还没进 brains.json：放她自己脑子目录的 .索引/ 下（目录不在就放 stateDir）
+  if (who === 'sanmei') { const idx = path.join(brainDirOf(root, who), '.索引');
+
+ return fs.existsSync(idx) ? path.join(idx, '神经.json') : path.join(stateDir, `nerves-${who}.learned.json`); }
 
   if (fs.existsSync(path.join(root, 'brain', 'brains.json'))) {
     try { return path.join(createBrains(root).brainOf(who === 'fish' ? 'whale' : 'sister').indexDir, '神经.json'); } catch { /* 读不到就放 stateDir */ }
@@ -1420,7 +1442,7 @@ export function createNerveShadow({
   isAsleep = () => {}, maxBytes = 5 * 1024 * 1024, keepDays = 30, minGapMs = 55e3, learnSaveMs = 10 * MIN, logPulses = 12, onError = () => {},
   physio = null, // 2026-11-05 接身体核心（src/nerves-physio.js 注入，避免互相 import）：{ attach(reg), read() → now, inputs(now, at), tonic(now, reg, 旧调质) }
 } = {}) {
-  if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (who !== 'fish' && who !== 'sister' && who !== 'sanmei') throw new Error(`who 只能是 fish 或 sister（或 sanmei）：${who}`); // 2026-12-16 白珑
 
   const ctx = makeContext({ who, cfg });
 

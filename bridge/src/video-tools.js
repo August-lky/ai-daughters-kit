@@ -25,7 +25,8 @@ import { DouyinPage, PageError } from './douyin/page.js';
 import { People } from './douyin/people.js';
 import { clearInboxPending, readInboxSeen, writeInboxSeen } from './douyin/inbox-watch.js'; // 引入时也接上叫醒那句「抖音上有几条新的互动」
 import { sisterRelay, dmContactOf, withChatTab, dmList, dmRead, dmShot, messageLine } from './douyin/sister-dm.js'; // 2026-11-21 姐姐的私信
-import { SISTER, edgeMemoryGB as sisterMemoryGB } from './douyin/sister-edge.js';
+import { SISTER, alive as edgeAlive, wakeEdge, edgeMemoryGB as sisterMemoryGB } from './douyin/sister-edge.js';
+import { markUse } from './douyin/edge-use.js'; // 2026-12-07 老爹：抖音 Edge 用了才开、闲了就关
 import { edgeMemoryGB as fishMemoryGB } from './douyin-page-watchdog.js';
 import { watchDetail } from './douyin/watch.js';
 import { CREATOR_ORIGIN, VISIBILITY, postWork } from './douyin/post.js';
@@ -37,6 +38,21 @@ import { viewImage } from './image-view.js'; // 2026-11-30 看图文作品的图
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PLUGIN_STATE = path.join(os.homedir(), '.dsh', 'profiles', 'tauri', 'node_modules', 'dsh-douyin-browser-local', 'state');
 export const PLUGIN_SETTINGS = 'http://127.0.0.1:3080/api/douyin-browser';
+/**
+ * 2026-12-07 老爹：「刷抖音了才打开」。要用的时候 Edge 没开着就先叫起来：
+ * 姐姐的由这边起（wakeEdge，私信窗口和刷视频窗口都挂上）；妹妹的归 DSH 插件管，请插件开（/browser/open），等调试口通。
+ */
+export async function wakeDouyinEdge({ who, port, settingsUrl = PLUGIN_SETTINGS, aliveImpl = edgeAlive, wakeSister = wakeEdge, fetchImpl = fetch, waitMs = 30_000 } = {}) {
+  if (!port || await aliveImpl(port)) return { started: false };
+  if (who === 'sister') return wakeSister({ port });
+
+  const s0 = await (await fetchImpl(`${settingsUrl}/state`, { signal: AbortSignal.timeout(10_000) })).json();
+  await fetchImpl(`${settingsUrl}/browser/open`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-douyin-settings-token': s0.token }, body: '{}', signal: AbortSignal.timeout(90_000) });
+  for (let waited = 0; waited < waitMs; waited += 1000) { if (await aliveImpl(port)) return { started: true }; await new Promise((resolve) => { setTimeout(resolve, 1000); }); }
+
+  return { started: false };
+}
+
 const TAB_NAMES = { fish: 'deepseek-douyin-dsh', sister: SISTER.windows.watch }; // 方案-抖音重做第十四节：换上后直接用刷视频那个窗口
 const VIDEO_EXT = /\.(?:mp4|webm|mov|mkv|avi|flv|m4v)$/i;
 const MAX_SECONDS = 300;
@@ -408,6 +424,9 @@ export function createVideoTools({
   stateDir = path.join(root, 'state', 'video-tools'), peopleFile = path.join(root, 'state', 'douyin-people.json'), logFile = path.join(root, 'logs', 'video-tools.jsonl'), biliLog = path.join(root, 'state', 'bili-watch.jsonl'),
   connect = Browser.connect, fetchBuffer, watchImpl = videoWatch, runBili = realRunBili, note = noteLook, waitScale = 1, idleMs = 5 * 60_000, now = () => Date.now(), lockWaitMs = 120_000,
   doctorDeps = {}, creatorOrigin = CREATOR_ORIGIN, postImpl = postWork, postTab = POST_TAB[who],
+  // 只有真连浏览器时才去叫 Edge（测试换了 connect 就不碰真窗口）
+  wake = connect === Browser.connect ? () => wakeDouyinEdge({ who, port }) : async () => ({ started: false }),
+  useFile = who === 'fish' ? path.join(pluginState, 'last-use.json') : path.join(stateDir, `last-use-${who}.json`),
 }) {
   if (!['fish', 'sister'].includes(who)) throw new TypeError('who 只能是 fish 或 sister。');
 
@@ -512,13 +531,19 @@ export function createVideoTools({
       await dropPage();
     }
 
+    await wake().catch(() => {}); // 没开就叫起来；叫不起来下面照常说连不上
+
     page = await DouyinPage.open({ port, name: tabName, newWindow: !followPlugin, origin, connect, waitScale, now, chatPriorityFile: who === 'fish' && !followPlugin ? path.join(pluginState, 'chat-priority.json') : '' }); // 2026-11-12：妹妹 social 档用自己的页签，不跟私信抢同一个页签，不用让（原来她一边跟老爹私信一边评论，每次干等到 3 分钟） // 妹妹 social 档开后台页签，不多弹一个窗口
 
     return page;
   }
 
+  // 2026-12-07：姐姐看私信也算用抖音；Edge 没开先叫起来
+  const chatTab = async (fn) => { markUse(useFile, 'dm'); await wake().catch(() => {}); return withChatTab(port, fn); };
+
   /** 页面操作：一个人同一时刻只做一件事、先让私信。不重试：写的动作点了就不再点。 */
   const withPage = (task) => withFileLock(lockFile, async () => {
+    markUse(useFile, 'video-tools');
     const p = await currentPage();
 
     await p.yieldToChat();
@@ -996,7 +1021,7 @@ export function createVideoTools({
 
         if (!contact) return say(reason, 'not-allowed');
 
-        const r = await withChatTab(port, async (tab, readers) => {
+        const r = await chatTab(async (tab, readers) => {
           try { return await dmRead(tab, readers, contact, { limit: Math.min(50, Math.max(1, Number(limit) || 20)) }); } catch (error) { return { error: `${contact.label}的会话没打开：${String(error?.message ?? error).slice(0, 80)}` }; }
         });
 
@@ -1008,7 +1033,7 @@ export function createVideoTools({
         return say(`跟${contact.label}（${contact.nickname}）的私信，最近 ${r.messages.length} 条（旧→新）：\n${r.messages.map((m) => messageLine(m, m.n, contact.label)).join('\n')}`);
       }
 
-      const r = await withChatTab(port, (tab) => dmList(tab, config));
+      const r = await chatTab((tab) => dmList(tab, config));
 
       if (r.error) return say(r.error, 'no-window');
 
@@ -1023,7 +1048,7 @@ export function createVideoTools({
 
       if (!contact) return say(reason, 'not-allowed');
 
-      const r = await withChatTab(port, async (tab, readers) => {
+      const r = await chatTab(async (tab, readers) => {
         try { return await dmShot(tab, readers, contact, Number(message)); } catch (error) { return { error: `没看成：${String(error?.message ?? error).slice(0, 80)}` }; }
       });
 

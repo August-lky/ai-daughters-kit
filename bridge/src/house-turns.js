@@ -4,9 +4,11 @@
 // 现在两边各写一个小文件说自己在干嘛：idle 闲着 / pending 要开口了（在攒消息）/ thinking 正在想、正在发。
 //   · 等：对方正在想就等它发完；两边都要开口时，先排上的先说（一样早妹妹先）。最多等 maxWait，不会互相卡死。
 //   · 交错：对方这句是在它开始想之后、你又说了话的情况下发来的，就标一句「她想这句时还没看到你后来说的「…」」。
-// 只给事实，不替她们判断；她们自己看着办。两人共用这一个文件（姐姐 sister/sister.mjs，妹妹 src/bridge.js）。
+// 只给事实，不替她们判断；她们自己看着办。三人共用这一个文件（姐姐 sister/sister.mjs，妹妹 src/bridge.js，白珑 sanmei/sanmei.mjs）。
+// 2026-12-16 白珑入住：每人一个状态文件（白珑写 sanmei/state/house-turn-sanmei.json），到点看「别人里有谁正往外发 / 先排上了」。
 import fs from 'node:fs';
 import path from 'node:path';
+import { isResident, nameOf, others as othersOf, stateDirOf } from './residents.js';
 
 const STATES = new Set(['idle', 'pending', 'thinking']);
 // 状态比这还老就当对方挂了（进程崩了没来得及写 idle）：一轮想加发最长也就两三分钟
@@ -14,8 +16,9 @@ export const HOUSE_TURN_STALE_MS = 3 * 60e3;
 // 对方想完这么久之后才到的，不算那一轮发的
 const AFTER_END_MS = 8000;
 
-export const houseTurnFile = (root, who) => (who === 'sister'
-  ? path.join(root, 'sister', 'state', 'house-turn-sister.json')
+// 住户表里的人各写各的 state 目录（妹妹 state/、姐姐 sister/state/、白珑 sanmei/state/）；不认识的按妹妹（老行为）
+export const houseTurnFile = (root, who) => (isResident(who) && who !== 'fish'
+  ? path.join(stateDirOf(root, who), `house-turn-${who}.json`)
   : path.join(root, 'state', 'house-turn-fish.json'));
 
 /** 自己这边的记录。set(state) 只在变了时写；noteSent(text) 记自己刚发的一句（最近 8 句）。 */
@@ -99,6 +102,61 @@ export function shouldYield({ mySince = 0, other = null, tieYield = false, tieMs
   if (Math.abs(o - m) <= tieMs) return tieYield;
 
   return o < m;
+}
+
+// 2026-12-16 三个人：一样早时的先后（原来「一样早妹妹先、姐姐让」照旧，白珑排在两个姐姐后面）。她们商量了想换就改这个顺序。
+export const HOUSE_TIE_ORDER = Object.freeze(['fish', 'sister', 'sanmei']);
+const tieRank = (who) => { const i = HOUSE_TIE_ORDER.indexOf(who);
+
+ return i < 0 ? HOUSE_TIE_ORDER.length : i; };
+
+/** 小房子里别的人此刻在干嘛：[{ who, t }]（住户表里已入住的其他人；读不到的跳过）。 */
+export function readOtherHouseTurns(root, me, opts = {}) {
+  return othersOf(me).map((who) => ({ who, t: readHouseTurn(houseTurnFile(root, who), opts) })).filter((x) => x.t);
+}
+
+/** 别人里有没有正往外发的：返回 { who, t } 或 null（妹妹的回复检查用）。 */
+export function sendingOther(list, now = Date.now(), sendingMs = HOUSE_SENDING_MS) {
+  return (Array.isArray(list) ? list : []).find((x) => x?.t && isSending(x.t, now, sendingMs)) || null;
+}
+
+/**
+ * 三个人时我要不要先让：返回该让的那个 { who, t, sending } 或 null。
+ * 有人正往外发 → 让她；没有就看排着的（包括我）：最早排上的那个往后 tieMs 以内都算一样早，一样早的按 HOUSE_TIE_ORDER 谁先。
+ * 两个人时跟 shouldYield 结果一样；三个人时也只有一个人「不用让」，不会绕成一圈互相等（两两比的一样早不传递，所以不两两比）。
+ * 只是在想、没往外发的不让（11-09 老大：不用严格一来一回）。
+ */
+export function yieldToWhom({ me = '', mySince = 0, others: list = [], tieMs = HOUSE_TIE_MS, now = Date.now(), sendingMs = HOUSE_SENDING_MS } = {}) {
+  const live = (Array.isArray(list) ? list : []).filter((x) => x?.t && x.who !== me);
+  const sending = sendingOther(live, now, sendingMs);
+
+  if (sending) return { who: sending.who, t: sending.t, sending: true };
+
+  const queue = [{ who: me, since: Number(mySince || 0), t: null }, ...live.filter((x) => x.t.state === 'pending').map((x) => ({ who: x.who, since: Number(x.t.since || 0), t: x.t }))];
+
+  if (queue.length < 2) return null;
+
+  const first = Math.min(...queue.map((q) => q.since));
+  const winner = queue.filter((q) => q.since - first <= tieMs).sort((a, b) => tieRank(a.who) - tieRank(b.who) || a.since - b.since)[0];
+
+  return winner.who === me ? null : { who: winner.who, t: winner.t, sending: false };
+}
+
+/**
+ * 一个人的小房子座位（白珑用；姐妹俩各自的程序里是老写法）：自己写、看别人、交错标注都包在一起。
+ * seat.yieldTo(mySince) 返回该让的人或 null；seat.crossNoteFor(fromWho) 给那人这句配交错标注。
+ */
+export function createHouseSeat({ root, who, now = () => Date.now() } = {}) {
+  const ht = createHouseTurn({ file: houseTurnFile(root, who), now });
+
+  return {
+    ...ht,
+    others: () => readOtherHouseTurns(root, who, { now: now() }),
+    yieldTo: (mySince) => yieldToWhom({ me: who, mySince, others: readOtherHouseTurns(root, who, { now: now() }), now: now() }),
+    crossNoteFor: (fromWho, arrivedAt = now()) => (isResident(fromWho) && fromWho !== who
+      ? crossNote({ other: readHouseTurn(houseTurnFile(root, fromWho), { now: arrivedAt }), mySent: ht.get().sent, arrivedAt, name: nameOf(fromWho, who) })
+      : ''),
+  };
 }
 
 // 2026-11-13 老大「姐姐的引用回复总是引用错」：「想之前最后一句」常常不是她在接的那句（11-13 晚小房子 5 条引错 3 条：

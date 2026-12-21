@@ -11,10 +11,9 @@
 
 import fs from 'node:fs';
 import {
-  loadSlang, saveSlang, upsertSlangEntry, buildExtractionPrompt, buildResearchPrompt, parseExtractionJson, parseResearchJson, SLANG_STATUS
+  loadSlang, saveSlang, upsertSlangEntry, buildExtractionPrompt, buildResearchPrompt, parseExtractionJson, parseResearchJson, SLANG_STATUS,
+  knownSlangEntries, slangListText, buildSlangContext, loadSurf, researchDue, createResearchBudget
 } from './slang-learner.js';
-
-const clean = (s) => String(s ?? '').replaceAll(/\[CQ:/gi, '[CQ：').replaceAll(/[<>]/g, '').replaceAll(/\s+/g, ' ').trim();
 
 /** 合并几份词库：同一个词次数相加，解释取有的那份（自己的优先）。 */
 export function mergeSlangStores(...lists) {
@@ -30,6 +29,8 @@ export function mergeSlangStores(...lists) {
 
       had.count += Number(e.count) || 0;
 
+      if (String(e.updatedAt ?? '') > String(had.updatedAt ?? '')) had.updatedAt = e.updatedAt; // 「最近碰到」取两边较新的
+
       if (!had.meaning && e.meaning) Object.assign(had, { meaning: e.meaning, usage: e.usage, example: e.example, lastInferenceCount: e.lastInferenceCount });
       if (e.status === SLANG_STATUS.CONFIRMED) had.status = SLANG_STATUS.CONFIRMED;
     }
@@ -38,30 +39,17 @@ export function mergeSlangStores(...lists) {
   return [...map.values()];
 }
 
-/** 能给她看的：确认过的，或者考究时确认了意思的。按出现次数排，最多 max 条。 */
-export function knownSlang(entries, max = 8) {
-  return (entries || [])
-    .filter((e) => e?.content && e.meaning && e.status !== SLANG_STATUS.REJECTED && (e.status === SLANG_STATUS.CONFIRMED || Number(e.lastInferenceCount) > 0))
-    .sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0))
-    .slice(0, Math.max(1, Math.min(30, Number(max) || 8)));
-}
+/** 能给她看的：查过意思的、不是家里自己的叫法，按最近碰到排，最多 max 条。2026-12-03 跟妹妹合成一套（slang-learner.js）。 */
+export const knownSlang = (entries, max = 12) => knownSlangEntries(entries, max);
 
-/** 黑话表正文；一条都没有返回 ''。 */
-export function slangBlockText(entries, max = 8) {
-  const list = knownSlang(entries, max);
-
-  if (list.length === 0) return '';
-
-  const lines = list.map((e) => `- ${clean(e.content)}：${clean(e.meaning)}${e.usage ? `（${clean(e.usage).slice(0, 60)}）` : ''}`);
-
-  return `[群里常见的说法（群里出现过、查过意思的；知道就好，用不用、学不学你自己定）]\n${lines.join('\n')}\n`;
-}
+/** 群里说法那一段；一条都没有返回 ''。 */
+export const slangBlockText = (entries, max = 12) => slangListText(knownSlangEntries(entries, max));
 
 /**
  * file：她自己的词库；also：只读的别的词库（妹妹的 state/slang.json）。
  * ask(prompt) → 模型输出文字（抽候选）；research(prompt) → 模型输出文字（联网考究）。都可以抛错，抛了就下次再来。
  */
-export function createSlangLoop({ file, also = [], ask, research, cfg = {}, now = Date.now, log = () => {} } = {}) {
+export function createSlangLoop({ file, also = [], surfFile = '', ask, research, cfg = {}, now = Date.now, log = () => {} } = {}) {
   let entries = [];
   let writable = true;
 
@@ -72,8 +60,9 @@ export function createSlangLoop({ file, also = [], ask, research, cfg = {}, now 
   const researching = new Set();
   let chain = Promise.resolve();
   const min = () => Math.max(1, Number(cfg.extractMinMessages ?? 10));
-  const thresholds = () => (Array.isArray(cfg.inferenceThresholds) ? cfg.inferenceThresholds.map(Number).filter(Boolean) : [2, 4, 8]);
-  const save = () => { if (writable) try { entries = saveSlang(file, entries).entries; } catch (error) { log(`⚠️ 黑话库没存上：${error?.message ?? error}`); } };
+  const thresholds = () => (Array.isArray(cfg.inferenceThresholds) ? cfg.inferenceThresholds.map(Number).filter(Boolean) : [1, 3, 8]);
+  const budget = createResearchBudget(cfg.researchPerDay ?? 40, now); // 2026-12-03 第一次见就查，每天有上限
+  const save = () => { if (writable) try { entries = saveSlang(file, entries, { nowMs: now() }).entries; } catch (error) { log(`⚠️ 黑话库没存上：${error?.message ?? error}`); } };
 
   const queue = (fn) => { chain = chain.then(fn).catch((error) => log(`黑话学习出错：${error?.message ?? error}`));
 
@@ -126,14 +115,16 @@ export function createSlangLoop({ file, also = [], ask, research, cfg = {}, now 
       const evidence = src ? [{ key, sender: src.sender, text: src.text, time: src.time }] : [];
       const r = upsertSlangEntry(entries, item.content, { evidence, countIncrement: 1 });
 
-      if (r.entry && r.entry.status === SLANG_STATUS.CANDIDATE && thresholds().includes(r.entry.count) && r.entry.count > (Number(r.entry.lastInferenceCount) || 0)) due.push(r.entry);
+      if (researchDue(r.entry, thresholds())) due.push(r.entry);
     }
 
     if (items.length > 0) save();
 
     log(`黑话抽取：${key} ${items.length} 个候选`);
 
-    if (due.length > 0 && cfg.autoResearch !== false) await runResearch(due);
+    const go = cfg.autoResearch === false ? [] : budget.take(due);
+
+    if (go.length > 0) await runResearch(go);
   }
 
   return {
@@ -160,11 +151,11 @@ export function createSlangLoop({ file, also = [], ask, research, cfg = {}, now 
     /** 等排着的学完（测试 / 退出前用）。 */
     idle: () => chain,
     entries: () => entries,
-    /** 她学的 + 别的词库（只读）合并后的黑话表正文。 */
-    block(max = cfg.injectMax ?? 8) {
+    /** 网上这几天在玩的 + 她学的和别的词库（只读）合并后的群里说法。nowMs 传校正过的钟（本机钟快）。 */
+    block(max = cfg.injectMax ?? 12, { nowMs = now() } = {}) {
       const others = also.map((f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return []; } });
 
-      return slangBlockText(mergeSlangStores(entries, ...others), max);
+      return buildSlangContext(mergeSlangStores(entries, ...others), max, { surf: surfFile ? loadSurf(surfFile) : [], nowMs });
     }
   };
 }

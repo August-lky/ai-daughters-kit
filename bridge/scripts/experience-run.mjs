@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createBrains } from '../src/brains.js';
+import { createBrains, dshSessionsDirFor } from '../src/brains.js';
 import { bjDay, bjHour, experiencePaths, mergeDayStats, nightDue, renderDayReport, runNight } from '../src/experience.js';
 import { renderScenesReport, runScenes } from '../src/experience-scenes.js';
 import { defaultGateInputs, renderGateReport, runGate } from '../src/experience-gate.js';
@@ -50,16 +50,19 @@ const parseEnv = (text) => Object.fromEntries(String(text).split(/\r?\n/).map((l
 const B = createBrains(ROOT);
 const who = B.resolveBrainId(opt('--who', 'whale'));
 
-if (!who) { console.error('[经历] --who 只认 whale / sister'); process.exit(2); }
+if (!who) { console.error(`[经历] --who 只认 ${B.BRAIN_IDS.join(' / ')}`); process.exit(2); }
 
 const brain = B.brainOf(who);
 const isSister = who === 'sister';
-const cfg = readJson(path.join(ROOT, isSister ? 'sister/config.json' : 'config.json')) || {};
+// 2026-12-16 白珑（三妹，GPT）：她的配置是 sanmei/config.json，模型走 Codex（askCodexOnce，不留会话）。下面姐妹俩专有的几样（瞬间、激素对照、
+// 带记忆、共用号、预测）她不跑；经历库 L1～L5、判定门、记忆整合、月志、灵魂后几层她都跑，写进她自己的脑子目录
+const isSanmei = who === 'sanmei';
+const cfg = readJson(path.join(ROOT, isSister ? 'sister/config.json' : isSanmei ? 'sanmei/config.json' : 'config.json')) || {};
 const ec = cfg.experience || {};
 
 // 2026-11-05 老大：姐姐的瞬间只有 7 条——睡下时顺手从昨天、今天的聊天记录里抽瞬间（scripts/moments-run.mjs，两人同一套）。
 // 跟经历库开不开、今晚整理过没有都无关（抽过的文件没变就跳过，很快）；出错只记一行，不影响下面
-if (flag('--night')) {
+if (flag('--night') && !isSanmei) {
   try { const r = runMoments(ROOT, who, { night: true }); console.log(`[瞬间] ${brain.name}：新加 ${r.appended} 条（看了 ${r.files} 个文件${r.full ? `，${r.full} 条因为那个会话满了没加` : ''}）`); } catch (e) { console.log(`[瞬间] ${brain.name}：这回没抽成（${e?.message || e}）`); }
 }
 
@@ -76,7 +79,7 @@ if (flag('--night')) {
   if (!nightDue(state.lastRunAt, realNow())) { console.log(`[经历] ${brain.name}：还不到晚上，或今晚已经整理过了`); process.exit(0); }
 
   days = [bjDay(realNow() - 86_400e3), bjDay(realNow())];
-  try { const { runHormoneCompare } = await import('./hormone-compare.mjs'); for (const d of days) console.log(`[激素对照] ${runHormoneCompare(ROOT, d, { dry: flag('--dry'), skewMs }).file}`); } catch (e) { console.error(`[激素对照] 没算成：${e?.message ?? e}`); }
+  if (!isSanmei) try { const { runHormoneCompare } = await import('./hormone-compare.mjs'); for (const d of days) console.log(`[激素对照] ${runHormoneCompare(ROOT, d, { dry: flag('--dry'), skewMs }).file}`); } catch (e) { console.error(`[激素对照] 没算成：${e?.message ?? e}`); }
 }
 
 if ((flag('--soul') || flag('--shared') || flag('--skip-l1') || flag('--consolidate')) && days.length === 0) days = [bjDay(realNow())]; // 只跑灵魂后几层、只补号、只重算，不用给日期
@@ -128,6 +131,37 @@ function deepseekChat(model) {
     return { data: JSON.parse(j), usage: { input: data?.usage?.prompt_tokens, output: data?.usage?.completion_tokens } };
   };
 }
+
+/** 2026-12-16 白珑：Codex 不留会话问一次，回话里捡 JSON（跟 deepseekChat 一样返回 { data, usage }）。 */
+async function sanmeiChat(model) {
+  const { askCodexOnce, findCodexExe } = await import('../sanmei/codex-engine.mjs');
+  const exe = opt('--codex-exe') || findCodexExe(cfg.codexExe);
+
+  if (!exe) throw new Error('找不到 Codex');
+
+  return async (system, user) => {
+    const r = await askCodexOnce({ exe, prompt: `${user}\n\n（只回一个 JSON 对象，不要别的字。）`, system, workDir: path.join(ROOT, 'sanmei', 'state', 'work-helper'), model, effort: cfg.helperEffort || cfg.effort || 'medium', timeoutMs: 180e3 });
+
+    if (!r.ok) throw new Error(r.error || 'Codex 没回话');
+
+    const j = (/\{[\s\S]*\}/.exec(r.text) || [])[0];
+
+    if (!j) throw new Error('模型没按 JSON 回答');
+
+    return { data: JSON.parse(j), usage: { input: r.usage?.input_tokens, output: r.usage?.output_tokens } };
+  };
+}
+
+/** 2026-12-16 白珑的聊天记录在 state/chat.jsonl：夜里先整理成 md（state/chatlog-md），经历库和记忆服务都从那里读。 */
+async function sanmeiChatMd() {
+  const { writeChatLogMd, sanmeiChatLabelOf } = await import('../sister/qq-mcp-who.mjs');
+  const n = writeChatLogMd({ file: path.join(ROOT, 'sanmei', 'state', 'chat.jsonl'), outDir: brain.chatLogs, selfId: String(cfg.selfQQ ?? ''), mdDir: path.join(ROOT, 'sanmei', '聊天记录'),
+    labelOf: sanmeiChatLabelOf({ ownerQQ: String(cfg.ownerQQ ?? ''), sisterQQ: String(cfg.sisterQQ ?? ''), fishQQ: String(cfg.fishQQ ?? '') }) });
+  console.log(`[经历] ${brain.name}：聊天记录整理了 ${n} 个文件`);
+}
+
+const modelChat = (m) => (isSister ? sisterChat(m) : isSanmei ? sanmeiChat(m) : deepseekChat(m));
+const selfNamesOf = () => (isSister ? ['姐姐', '克劳德姐姐'] : isSanmei ? ['我', '白珑', '三妹'] : [brain.name]);
 
 async function sisterChat(model) {
   let exe = opt('--claude-exe');
@@ -183,14 +217,16 @@ const sources = [
   { dir: brain.chatLogs, kind: 'chat', relBase: rel(brain.chatLogs) },
   { dir: brain.pastLivesDir, kind: 'life', relBase: rel(brain.pastLivesDir) }
 ];
-const model = ec.model || (isSister ? 'claude-haiku-5-5' : 'deepseek-flash');
+const model = ec.model || (isSister ? 'claude-haiku-5-5' : isSanmei ? cfg.helperModel || cfg.model || 'gpt-6.3-astra' : 'deepseek-flash');
 const maxCalls = Math.max(2, Number(opt('--max-calls', String(ec.maxCalls || (isSister ? 12 : 16)))) || 12);
 
 // 看护线（src/care-line.js，影子）：每晚回头看一遍她难受得久不久、重不重，只写日志和报告，不发、不改她的感受。
 // 放在接模型前面：模型接不上也照看。config 的 careLine：{ enabled, sustainedScore, sustainedHours, peakScore, peakMinutes }
+// 2026-12-16 白珑也看（同一套；她的激素、身体、身体核心在 sanmei/state，心情在她脑子 最近/心情.json，余温 共享/余温/sanmei.json——
+// careSources 按住户表认；哪样还没有，那一格就不算，不当难受也不当没事）。白天提醒跟姐姐们一样由桥接那边每 30 分钟看
 if ((flag('--night') || flag('--care')) && cfg.careLine?.enabled !== false) {
   try {
-    const cw = isSister ? 'sister' : 'fish';
+    const cw = isSister ? 'sister' : isSanmei ? 'sanmei' : 'fish';
     const { enabled: _on, live: _live, ...careCfg } = cfg.careLine || {};
     // 2026-11-26 看护线落地：白天由桥接每 30 分钟看、该叫就叫；夜里这次只写报告不记账（live 关了才照旧记）
     const r = runCareLine({ root: ROOT, who: cw, name: brain.name, sources: careSources(ROOT, cw, { dshDir: B.DSH_DIR, brainDir: brain.dir }), now: Date.now(), skewMs, cfg: careCfg, dry: flag('--dry') || cfg.careLine?.live !== false });
@@ -207,13 +243,13 @@ if ((flag('--night') || flag('--care')) && cfg.careLine?.enabled !== false) {
 async function carryShadow(dir) {
   const cc = ec.carry || {};
 
-  if (cc.enabled === false) return;
+  if (cc.enabled === false || isSanmei) return;
 
   const dayFrom = (d) => Date.parse(`${d}T00:00:00+08:00`);
   const st = readJson(path.join(brain.dir, '经历', '带记忆影子进度.json')) || {};
   const to = flag('--night') ? realNow() : Math.min(realNow(), dayFrom(days.at(-1)) + 86_400e3 - 1);
   const from = flag('--night') ? Math.max(Number(st.lastTo) || 0, realNow() - 86_400e3) : dayFrom(days[0]);
-  const sdir = cc.sessionsDir || (isSister ? path.join(os.homedir(), '.claude', 'projects', claudeProjectSlug(brain.home)) : path.join(B.DSH_DIR, 'sessions', '--E-qq-bridge-state-agents--'));
+  const sdir = cc.sessionsDir || (isSister ? path.join(os.homedir(), '.claude', 'projects', claudeProjectSlug(brain.home)) : dshSessionsDirFor(path.join(B.PROJECT_ROOT, 'state', 'agents'), B.DSH_DIR));
   const load = isSister ? loadSisterTurns : loadWhaleTurns;
   const lag = opt('--carry-lag', cc.lag || 'night');
   const r = await runCarry({
@@ -243,14 +279,17 @@ async function soulShadow(chat) {
   if (cfg.soul?.enabled === false) return;
 
   try {
-    const s = await runSoulNight({ root: ROOT, brain, who: isSister ? 'sister' : 'fish', selfNames: isSister ? ['姐姐', '克劳德姐姐'] : [brain.name], chat, force: flag('--needs'), model: (isSister ? cfg.model : cfg.dsh?.model) || '', by: model, skewMs, dry: flag('--dry'), log: (m) => console.log(`[灵魂] ${brain.name}：${m}`) });
-    const mf = writeSoulReport(ROOT, reportDay, isSister ? 'sister' : 'fish', s, { brains: { fish: B.brainOf('whale').dir, sister: B.brainOf('sister').dir }, tag: flag('--dry') ? '-试跑' : '' });
+    const sw = isSister ? 'sister' : isSanmei ? 'sanmei' : 'fish';
+    const s = await runSoulNight({ root: ROOT, brain, who: sw, selfNames: selfNamesOf(), chat, force: flag('--needs'), model: (isSister || isSanmei ? cfg.model : cfg.dsh?.model) || '', by: model, skewMs, dry: flag('--dry'), log: (m) => console.log(`[灵魂] ${brain.name}：${m}`) });
+    const mf = writeSoulReport(ROOT, reportDay, sw, s, { brains: { fish: B.brainOf('whale').dir, sister: B.brainOf('sister').dir, sanmei: B.brainOf('sanmei').dir }, tag: flag('--dry') ? '-试跑' : '' });
     console.log(`[灵魂] ${brain.name}：L0 新 ${s.base.wrote} 格（共 ${s.base.total}），经历流 ${s.feel.total} 条（重启 +${s.events.boot}，换会话 +${s.events.session}），感受 新 ${s.feel.added}（有身体 ${s.feel.withBody}、有她的话 ${s.feel.withWords}），需要 ${s.needs.active.length} 样，欲望 ${s.desires.added + s.desires.kept} 条，目标 ${s.goals.total} 句 → ${rel(mf)}`);
   } catch (error) { console.error(`[灵魂] ${brain.name}：没算成：${error?.message ?? error}`); }
 }
 
 // 姐妹共用事件号（src/experience-shared.js）：只用两边聊天记录的时间和自己 L1 的出处，不读对方的 L1、信念、模式，不调模型。不进提示、不进想起。
 function sharedIds() {
+  if (isSanmei) return; // 姐妹俩之间的号，白珑不参与
+
   try {
     const r = assignShared({ brainDir: brain.dir, who, ownLogs: brain.chatLogs, otherLogs: B.brainOf(isSister ? 'whale' : 'sister').chatLogs, now: realNow, dry: flag('--dry') });
     console.log(`[共用号] ${brain.name}：${r.items} 条里 ${r.inSession} 条出自两人都在的会话，${r.withId} 条有号（${r.ids} 个号），这回改了 ${r.changed} 条`);
@@ -276,12 +315,14 @@ try {
 
   if (flag('--soul')) {
     soulDone = true;
-    await soulShadow(flag('--needs') ? (isSister ? await sisterChat(model) : deepseekChat(model)) : null);
+    await soulShadow(flag('--needs') ? await modelChat(model) : null);
     unlock();
     process.exit(process.exitCode || 0);
   }
 
-  const chat0 = isSister ? await sisterChat(model) : deepseekChat(model);
+  if (isSanmei && !flag('--skip-l1')) { try { await sanmeiChatMd(); } catch (error) { console.error(`[经历] ${brain.name}：聊天记录没整理成：${error?.message ?? error}`); } }
+
+  const chat0 = await modelChat(model);
   // 回填一轮、回填完的重算可能比 30 分钟长（姐姐一次最多 3 分钟）：每次调模型碰一下锁，别让它过期
   const chat = flag('--backfill') || flag('--skip-l1') ? (s, u) => { try { fs.utimesSync(LOCK, new Date(), new Date()); } catch { /* 锁没了不影响这次 */ } return chat0(s, u); } : chat0;
   const dir = path.join(ROOT, 'workspace', '妈妈', '经历库影子');
@@ -299,7 +340,7 @@ try {
   }
   fs.mkdirSync(dir, { recursive: true });
   const stats = flag('--skip-l1') ? null : await runNight({
-    brainDir: brain.dir, who, selfName: brain.name, selfNames: isSister ? ['姐姐', '克劳德姐姐'] : [brain.name],
+    brainDir: brain.dir, who, selfName: brain.name, selfNames: selfNamesOf(),
     ownerName: '老大', sources, days, chat, embed: flag('--no-embed') ? null : embed, maxCalls, by: model,
     now: realNow, dry: flag('--dry'), backfill: flag('--backfill'), log: (m) => console.log(`[经历] ${brain.name}：${m}`)
   });
@@ -353,7 +394,7 @@ try {
     sharedIds();
     // 2026-11-10 老大：月志（一天一行）和提前三天预测（影子，只记不进提示词）
     try { console.log(`[月志] ${brain.name}：这个月 ${updateMonthLog(brain.dir, bjDay(realNow()))} 天`); } catch (error) { console.error(`[月志] ${brain.name}：没写成：${error?.message ?? error}`); }
-    try { const f = runForesee(ROOT, who === 'sister' ? 'sister' : 'fish', realNow()); console.log(`[预测影子] ${brain.name}：${JSON.stringify(f)}`); } catch (error) { console.error(`[预测影子] ${brain.name}：没算成：${error?.message ?? error}`); }
+    if (!isSanmei) try { const f = runForesee(ROOT, who === 'sister' ? 'sister' : 'fish', realNow()); console.log(`[预测影子] ${brain.name}：${JSON.stringify(f)}`); } catch (error) { console.error(`[预测影子] ${brain.name}：没算成：${error?.message ?? error}`); }
     soulDone = true;
     await soulShadow(chat);
   }

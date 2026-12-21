@@ -11,7 +11,7 @@ import { isAsleep } from './touch.js';
 
 const NAME = { fish: '妹妹', sister: '姐姐' };
 const SIB = { fish: 'sister', sister: 'fish' };
-const OWN_ROOM = { fish: 'fishRoom', sister: 'sisterRoom' };
+const OWN_ROOM = { fish: 'fishRoom', sister: 'sisterRoom', sanmei: 'sanmeiRoom' };
 // 说的不是此刻（以前睡过、以后要睡、假如、到时候、习惯），不拦。11-11 拿 15 天的真记录回测过，这些都是误拦的样子（NOT_NOW_WHEN、nowless 在 daily-honesty）
 const NOT_NOW_IF = /[该快就会偷]|容易|讲到|要是|如果|等她|等我|显示|见她|见你|一圈|都没|守前|守后/;
 const NOT_NOW = { test: (c) => NOT_NOW_WHEN.test(nowless(c)) || NOT_NOW_IF.test(nowless(c)) };

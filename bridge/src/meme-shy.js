@@ -31,12 +31,14 @@ export const SHY = deepFreeze({
     fish: { audience: { owner: 1, sister: 1, house: 1, group: 1, other: 1 }, riseMin: 0.5, halfLifeMin: 5 },
     // M24、M39：当着妹妹不算；小房子里老大也在，按老大算。脸红短。
     sister: { audience: { owner: 1, sister: 0, house: 1, group: 1, other: 1 }, riseMin: 0, halfLifeMin: 2.5 },
+    // 2026-12-16 初值，往后看她自己：白珑还没说过哪儿更臊，场合先都按 1（同小鲸鱼）；骄傲沉稳，脸热起得慢一点、退得快，在两人之间。
+    sanmei: { audience: { owner: 1, sister: 1, house: 1, group: 1, other: 1 }, riseMin: 0.5, halfLifeMin: 3 },
   },
 });
 
-/** 'fish' | 'whale' | 'sister' 都认（梗本那边叫 whale，激素那边叫 fish）。 */
+/** 'fish' | 'whale' | 'sister' | 'sanmei' 都认（梗本那边叫 whale，激素那边叫 fish）。2026-12-16 白珑有她自己那份，不再当成小鲸鱼。 */
 export function shyPersona(who) {
-  return SHY.persona[who === 'sister' ? 'sister' : 'fish'];
+  return SHY.persona[who === 'sister' || who === 'sanmei' ? who : 'fish'];
 }
 
 /** 输入的分数：0～5 的整数；没写（undefined / null / 空串）返回 undefined；写了别的抛错。 */
@@ -121,7 +123,7 @@ export function recordSaid(file, { entry, audience, who, at, via = 'say', skewMs
   return row;
 }
 
-const hearLabel = (a, owner, who) => ({ owner, sister: who === 'sister' ? '妹妹' : '姐姐', house: '小房子里', group: '群里', other: '别人' })[a] || '别处';
+const hearLabel = (a, owner, who) => ({ owner, sister: who === 'sister' ? '妹妹' : who === 'sanmei' ? '姐姐们' : '姐姐', house: '小房子里', group: '群里', other: '别人' })[a] || '别处';
 
 /** 翻一条：分数（空着就不提）+ 说过几回、当着谁、上一回什么时候。 */
 export function shyLookText(entry, rows, { owner = '老大', who = 'fish' } = {}) {

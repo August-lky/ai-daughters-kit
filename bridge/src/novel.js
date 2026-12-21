@@ -410,7 +410,7 @@ function paginate(text, page = 1, size = 1500) {
 
 /**
  * @param {object} [opts]
- * @param {string} [opts.root]  数据根目录（默认 E:\qq-bridge\共享\合写）
+ * @param {string} [opts.root]  数据根目录（默认 D:\qq-bridge\共享\合写）
  * @param {() => number} [opts.now]  主机时间（毫秒），测试注入
  * @param {number} [opts.skewMs]  主机时钟偏差；不给就读 state/clock-skew.json
  * @param {number} [opts.lockTimeoutMs]  等对方写完最多等多久

@@ -35,15 +35,19 @@ export function bodyBlocked(floor, x, z, feet) {
 const inRoom = (floor, room, x, z) => [[0, 0], [R, 0], [-R, 0], [0, R], [0, -R]].every(([a, b]) => roomAt(floor, x + a, z + b) === room);
 const seatUnder = (floor, x, z, top) => solidsOf(floor).some((p) => Math.abs(p.at[1] + halfH(p) - top) < 0.14 && inside(p, x, z, 0) > 0);
 
-/** 第二个人相对这个站位的偏移 [dx, dz]。seat 是座面高（站着是 0）。 */
-export function freeOffset(floor, room, x, z, seat = 0) {
-  const key = `${floor}:${room}:${x}:${z}:${seat}`;
+/**
+ * 第二个人相对这个站位的偏移 [dx, dz]。seat 是座面高（站着是 0）。
+ * taken：第三个人（12-16 三妹搬进来）用，已经被占的偏移（第二个人那格、原点），另找一格离它们都有半米的空地；找不到回 null（logic.placeOf 再想办法）。原来直接取反，常常插进沙发、水槽、马桶。
+ */
+export function freeOffset(floor, room, x, z, seat = 0, taken = null) {
+  const key = [floor, room, x, z, seat, taken ? taken.join(';') : ''].join(':');
 
   if (cache.has(key)) return cache.get(key);
 
   const base = FLOOR_Y[floor], feet = base + (seat ? Math.max(0, seat - 0.24) : 0);
   const ok = (dx, dz) => inRoom(floor, room, x + dx, z + dz) && !bodyBlocked(floor, x + dx, z + dz, feet) && (!seat || seatUnder(floor, x + dx, z + dz, base + seat));
-  const got = (seat ? SIT : STAND).find(([dx, dz]) => ok(dx, dz)) ?? TIGHT.find(([dx, dz]) => inRoom(floor, room, x + dx, z + dz)) ?? [0, 0];
+  const apart = (dx, dz) => (taken || []).every(([a, b]) => Math.hypot(dx - a, dz - b) >= 0.5);
+  const got = (seat ? SIT : STAND).find(([dx, dz]) => apart(dx, dz) && ok(dx, dz)) ?? (taken ? null : TIGHT.find(([dx, dz]) => inRoom(floor, room, x + dx, z + dz)) ?? [0, 0]);
 
   cache.set(key, got);
 

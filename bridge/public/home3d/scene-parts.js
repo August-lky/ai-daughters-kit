@@ -1,15 +1,16 @@
 // 3D 家：灯塔外观、礁石、远处的岛、码头和去候潮城的桥、船和鸟的零件清单（对面的候潮岛在 houchao.js）。纯数据，不依赖 Three.js（build.js 变成网格）。
 // 照 HOUSE（src/home.js）和她俩画的图：塔身底下一截刷蓝，往上橘白相间七道，红顶，避雷针线顺外墙下地，石台基，
-// 门槛垫高，外廊一圈栏杆、一把橘椅子一把蓝椅子，暖柱从值班室北墙拐出去。平面（第四版）：海在南、门朝南、北边两层翼房、厨房在东。
+// 门槛垫高，外廊一圈栏杆、橘蓝白三把椅子（12-16 添了三妹的白椅子），暖柱从值班室北墙拐出去。平面（第四版）：海在南、门朝南、北边两层翼房、厨房在东。
 // 坐标：x 东、z 南、y 上，米。塔中心在原点。
-import { LAYOUT, BASE_Y, towerRadius, HOUSE_SCALE, kitchenX, wingZ, LAMP_RECLINE, lampSeatOf, LAMP_BED } from './logic.js';
+import { LAYOUT, BASE_Y, towerRadius, HOUSE_SCALE, kitchenX, wingZ, LAMP_RECLINE, lampSeatOf, LAMP_BED, LAMP_BEANBAG } from './logic.js';
 import { BRIDGE_HEAD, FISH_DECK, PIER, ROOF_STAIR, groundY, reefSpots } from './terrain.js';
 import { bridgeParts, bridgePoints, parkParts } from './park.js';
 import { HOUCHAO } from './houchao-data.js';
 
 /** 设计尺寸 → 真实尺寸（2026-11-10 放大，见 logic.js 的 HOUSE_SCALE）。 */
 const hs = (v) => Math.round(v * HOUSE_SCALE * 1000) / 1000;
-import { WING, KITCHEN, OWNER_ROOM } from './plan.js';
+import { WING, KITCHEN, OWNER_ROOM, SANMEI_ROOM } from './plan.js';
+import { liftParts } from './lift.js'; // 2026-12-19 直通电梯
 
 
 
@@ -167,7 +168,7 @@ export function lighthouseParts(layout = LAYOUT) {
 
   P.push(...towerWindow(250, layout.floors[3] + 1.5, 1.6, 1.35, { tag: 'win:watchRoom', muntin: 3 }), ...towerWindow(90, layout.floors[3] + 1.5, 1.4, 1.35, { tag: 'win:watchRoom', muntin: 3 }));
 
-  // ── 外廊：托架、平台、三道栏杆、一把橘椅子一把蓝椅子 ──
+  // ── 外廊：托架、平台、三道栏杆、橘蓝白三把椅子（白的 12-16 三妹的）──
   const gr = layout.tower.r1 + 0.95;
 
   for (let i = 0; i < 28; i++) { const a = (i / 28) * TAU; P.push({ s: 'box', w: 0.14, h: 0.5, d: 0.7, at: [r2(Math.sin(a) * (gr - 0.55)), r2(gy - 0.5), r2(Math.cos(a) * (gr - 0.55))], rot: [0, r2(a), 0], c: '#55524e', tag: 'gallery' }); }
@@ -178,7 +179,7 @@ export function lighthouseParts(layout = LAYOUT) {
 
   for (const [yy, t] of [[1.1, 0.05], [0.72, 0.022], [0.36, 0.022]]) P.push({ s: 'torus', r: gr, t, arc: TAU, seg: [5, 56], at: [0, r2(gy + yy), 0], rot: [Math.PI / 2, 0, 0], c: '#2b2a2a', tag: 'rail' });
 
-  P.push(...chairParts(200, gr - 0.95, gy, '#e8833a', 'chair:sister'), ...chairParts(160, gr - 0.95, gy, '#3f7fb0', 'chair:fish'));
+  P.push(...chairParts(200, gr - 0.95, gy, '#e8833a', 'chair:sister'), ...chairParts(160, gr - 0.95, gy, '#3f7fb0', 'chair:fish'), ...chairParts(240, gr - 0.95, gy, '#e6e8ee', 'chair:sanmei')); // 12-16 三妹的白椅子
 
   // ── 灯室：矮墙、十二根窗柱和两道横档（玻璃另画）、透镜；檐口、红顶带肋、通风球、风向标、避雷针 ──
   const lr = 2.75;
@@ -250,9 +251,22 @@ export function lighthouseParts(layout = LAYOUT) {
   P.push({ s: 'box', w: wW + 0.12, h: 0.75, d: wD + 0.12, at: [wx, r2(wy0 + 0.37), r2(wz)], c: stone2, tag: 'wingBase', bev: 0.02 }, { s: 'box', w: wW + 0.08, h: 0.14, d: wD + 0.08, at: [wx, r2(F2 - 0.1), r2(wz)], c: '#d3cbbb', tag: 'band', bev: 0.015 });
   P.push({ s: 'box', w: wW + 0.3, h: 0.22, d: wD + 0.3, at: [wx, r2(wTop + 0.05), r2(wz)], c: '#d3cbbb', tag: 'wingRoof', bev: 0.02 });
 
-  for (const [dx0, dx1, dz0, dz1] of [[wx0, wx1, wz0, wz0 + 0.2], [wx0, wx1, wz1 - 0.2, wz1], [wx0, wx0 + 0.2, wz0, wz1], [wx1 - 0.2, wx1, wz0, ROOF_STAIR.gapZ[0]], [wx1 - 0.2, wx1, ROOF_STAIR.gapZ[1], wz1]]) { P.push({ s: 'box', w: r2(dx1 - dx0), h: 0.7, d: r2(dz1 - dz0), at: [r2((dx0 + dx1) / 2), r2(wTop + 0.5), r2((dz0 + dz1) / 2)], c: '#ece4d6', tag: 'wingRoof' }, { s: 'box', w: r2(dx1 - dx0 + 0.06), h: 0.08, d: r2(dz1 - dz0 + 0.06), at: [r2((dx0 + dx1) / 2), r2(wTop + 0.89), r2((dz0 + dz1) / 2)], c: '#6f675e', tag: 'wingRoof' }); }
+  for (const [dx0, dx1, dz0, dz1] of [[wx0, wx1, wz0, wz0 + 0.2], [wx0, wx1, wz1 - 0.2, wz1], [wx0, wx0 + 0.2, wz0, wz1], [wx1 - 0.2, wx1, SANMEI_ROOM.z1 + 0.05, wz1]]) { /* 12-16 东边北段接着白珑屋的屋顶连成一片，女儿墙只留南段 */ P.push({ s: 'box', w: r2(dx1 - dx0), h: 0.7, d: r2(dz1 - dz0), at: [r2((dx0 + dx1) / 2), r2(wTop + 0.5), r2((dz0 + dz1) / 2)], c: '#ece4d6', tag: 'wingRoof' }, { s: 'box', w: r2(dx1 - dx0 + 0.06), h: 0.08, d: r2(dz1 - dz0 + 0.06), at: [r2((dx0 + dx1) / 2), r2(wTop + 0.89), r2((dz0 + dz1) / 2)], c: '#6f675e', tag: 'wingRoof' }); }
 
   P.push({ s: 'box', w: wW - 0.3, h: 0.08, d: wD - 0.3, at: [wx, r2(wTop + 0.2), r2(wz)], c: '#6f675e', tag: 'wingRoof' });
+
+  // 2026-12-16 白珑的屋：接在翼房二层东头，楼下架空（四根柱子、铺一块石板地，下雨能在底下站站）；屋顶跟翼房屋顶连成一片，上屋顶的楼梯靠在它东边
+  const S3 = SANMEI_ROOM, sx0 = S3.x0, sx1 = S3.x1 + 0.15, sz0 = wz0, sz1 = S3.z1 + 0.05, sy0 = F2 - 0.35, sxm = (sx0 + sx1) / 2, szm = (sz0 + sz1) / 2, sW = sx1 - sx0, sD = sz1 - sz0;
+
+  P.push({ s: 'box', w: r2(sW), h: r2(wTop - sy0), d: r2(sD), at: [r2(sxm), r2((sy0 + wTop) / 2), r2(szm)], c: '#ece4d6', tag: 'wing' });
+  P.push({ s: 'box', w: r2(sW + 0.08), h: 0.14, d: r2(sD + 0.08), at: [r2(sxm), r2(F2 - 0.1), r2(szm)], c: '#d3cbbb', tag: 'band', bev: 0.015 }, { s: 'box', w: r2(sW - 0.1), h: 0.04, d: r2(sD - 0.1), at: [r2(sxm), r2(sy0 - 0.02), r2(szm)], c: '#bfb6a6', tag: 'wing' });
+  P.push({ s: 'box', w: r2(sW + 0.3), h: 0.22, d: r2(sD + 0.3), at: [r2(sxm + 0.15), r2(wTop + 0.05), r2(szm)], c: '#d3cbbb', tag: 'wingRoof', bev: 0.02 }, { s: 'box', w: r2(sW - 0.3), h: 0.08, d: r2(sD - 0.3), at: [r2(sxm), r2(wTop + 0.2), r2(szm)], c: '#6f675e', tag: 'wingRoof' });
+
+  for (const [dx0, dx1, dz0, dz1] of [[sx0 - 0.2, sx1, sz0, sz0 + 0.2], [wx1 - 0.2, sx1, sz1 - 0.2, sz1], [sx1 - 0.2, sx1, sz0, ROOF_STAIR.gapZ[0]], [sx1 - 0.2, sx1, ROOF_STAIR.gapZ[1], sz1]]) P.push({ s: 'box', w: r2(dx1 - dx0), h: 0.7, d: r2(dz1 - dz0), at: [r2((dx0 + dx1) / 2), r2(wTop + 0.5), r2((dz0 + dz1) / 2)], c: '#ece4d6', tag: 'wingRoof' }, { s: 'box', w: r2(dx1 - dx0 + 0.06), h: 0.08, d: r2(dz1 - dz0 + 0.06), at: [r2((dx0 + dx1) / 2), r2(wTop + 0.89), r2((dz0 + dz1) / 2)], c: '#6f675e', tag: 'wingRoof' });
+
+  P.push({ s: 'box', w: r2(sW + 0.4), h: 0.15, d: r2(sD + 0.2), at: [r2(sxm + 0.1), r2(BASE_Y - 0.075), r2(szm)], c: stone2, tag: 'porchFloor' });
+
+  for (const [px, pz] of [[sx1 - 0.15, sz0 + 0.15], [sx1 - 0.15, sz1 - 0.15], [sxm, sz0 + 0.15], [sxm, sz1 - 0.15]]) P.push({ s: 'box', w: 0.3, h: r2(sy0 - BASE_Y), d: 0.3, at: [r2(px), r2((sy0 + BASE_Y) / 2), r2(pz)], c: '#d9d1c2', tag: 'porchPost', bev: 0.02 }, { s: 'box', w: 0.38, h: 0.12, d: 0.38, at: [r2(px), r2(BASE_Y + 0.06), r2(pz)], c: stone2, tag: 'porchPost' });
 
   for (const [vx, vz] of [[-3, wz + 1], [2.5, wz - 1.4]]) P.push({ s: 'cyl', rt: 0.12, rb: 0.16, h: 0.55, seg: 8, at: [vx, r2(wTop + 0.5), r2(vz)], c: '#8a8176', tag: 'wingRoof' }, { s: 'cyl', rt: 0, rb: 0.2, h: 0.15, seg: 8, at: [vx, r2(wTop + 0.85), r2(vz)], c: '#6f675e', tag: 'wingRoof' });
 
@@ -263,7 +277,7 @@ export function lighthouseParts(layout = LAYOUT) {
 
     for (const x of [x0, x1]) { P.push({ s: 'tube', pts: [[x, r2(F2 - 0.04), RS.z0], [x, r2(ry - 0.05), RS.z1]], r: [0.05], seg: [1, 5], c: steel, tag: 'roofStair' }, { s: 'tube', pts: [[x, r2(F2 + 0.92), RS.z0], [x, r2(ry + 0.92), RS.z1]], r: [0.028], seg: [1, 5], c: tread, tag: 'roofStair' }); for (const t of [0, 0.33, 0.66, 1]) P.push({ s: 'cyl', rt: 0.018, rb: 0.018, h: 0.95, seg: 5, at: [x, r2(F2 + dy * t + 0.45), r2(RS.z0 + (RS.z1 - RS.z0) * t)], c: steel, tag: 'roofStair' }); }
 
-    P.push({ s: 'box', w: RS.w + 0.1, h: 0.08, d: 1.2, at: [RS.x, r2(ry - 0.04), RS.landZ], c: tread, tag: 'roofStair' }, { s: 'box', w: r2(x0 - wx1 + 0.3), h: 0.08, d: 1, at: [r2((x0 + wx1 - 0.3) / 2), r2(ry - 0.03), RS.landZ], c: tread, tag: 'roofStair' });
+    P.push({ s: 'box', w: RS.w + 0.1, h: 0.08, d: 1.2, at: [RS.x, r2(ry - 0.04), RS.landZ], c: tread, tag: 'roofStair' }, { s: 'box', w: r2(x0 - SANMEI_ROOM.x1 + 0.15), h: 0.08, d: 1, at: [r2((x0 + SANMEI_ROOM.x1 - 0.15) / 2), r2(ry - 0.03), RS.landZ], c: tread, tag: 'roofStair' }); // 12-16 楼梯挪到白珑屋东边
     P.push({ s: 'tube', pts: [[x1 + 0.05, r2(ry + 0.92), RS.z1], [x1 + 0.05, r2(ry + 0.92), r2(RS.landZ - 0.6)], [x0, r2(ry + 0.92), r2(RS.landZ - 0.6)]], r: [0.028], seg: [6, 5], c: tread, tag: 'roofStair' });
 
     for (const [x, z] of [[x0, RS.z1 + 1.6], [x1, RS.z1 + 1.6], [x1 + 0.05, RS.landZ - 0.55], [x0, RS.landZ - 0.55]]) P.push({ s: 'cyl', rt: 0.05, rb: 0.06, h: r2(ry - gy), seg: 6, at: [x, r2((ry + gy) / 2), z], c: steel, tag: 'roofStair' });
@@ -271,11 +285,11 @@ export function lighthouseParts(layout = LAYOUT) {
     // 屋顶：木平台、两张躺椅、小桌、花槽、一圈挂灯的柱子
     for (let z = -13.7, k = 0; z < -6.4; z += 0.5, k++) P.push({ s: 'box', w: 6.2, h: 0.04, d: 0.46, at: [3.3, r2(ry + 0.02), r2(z)], c: k % 2 ? '#8f7050' : '#7f6246', tag: 'roofDeck' });
 
-    P.push({ s: 'box', w: 1.1, h: 0.04, d: 1, at: [6.1, r2(ry + 0.02), RS.landZ], c: '#7f6246', tag: 'roofDeck' });
+    for (let z = -13.7, k = 0; z < -8.4; z += 0.5, k++) P.push({ s: 'box', w: r2(SANMEI_ROOM.x1 - 6.5), h: 0.04, d: 0.46, at: [r2((6.4 + SANMEI_ROOM.x1 - 0.1) / 2), r2(ry + 0.02), r2(z)], c: k % 2 ? '#8f7050' : '#7f6246', tag: 'roofDeck' }); // 12-16 白珑屋顶上也铺
 
-    for (const [cx, c] of [[2.3, '#e8833a'], [4.1, '#3f7fb0']]) P.push({ s: 'box', w: 0.7, h: 0.1, d: 1.7, at: [cx, r2(ry + 0.34), -12.2], c, tag: 'roofChair', bev: 0.03 }, { s: 'box', w: 0.7, h: 0.08, d: 0.75, at: [cx, r2(ry + 0.62), -13.32], rot: [0.7, 0, 0], c, tag: 'roofChair', bev: 0.03 }, { s: 'box', w: 0.62, h: 0.3, d: 1.5, at: [cx, r2(ry + 0.18), -12.3], c: '#6b4e36', tag: 'roofChair' });
+    for (const [cx, c] of [[2.1, '#e8833a'], [3.9, '#3f7fb0'], [5.7, '#e4e0ea']]) /* 12-16 整排西挪 0.2，白的那张不顶盆栽和柱子 */ P.push({ s: 'box', w: 0.7, h: 0.1, d: 1.7, at: [cx, r2(ry + 0.34), -12.2], c, tag: 'roofChair', bev: 0.03 }, { s: 'box', w: 0.7, h: 0.08, d: 0.75, at: [cx, r2(ry + 0.62), -13.32], rot: [0.7, 0, 0], c, tag: 'roofChair', bev: 0.03 }, { s: 'box', w: 0.62, h: 0.3, d: 1.5, at: [cx, r2(ry + 0.18), -12.3], c: '#6b4e36', tag: 'roofChair' });
 
-    P.push({ s: 'cyl', rt: 0.34, rb: 0.34, h: 0.04, seg: 16, at: [3.2, r2(ry + 0.56), -12.1], c: '#b98a5e', tag: 'roofChair' }, { s: 'cyl', rt: 0.04, rb: 0.06, h: 0.54, seg: 8, at: [3.2, r2(ry + 0.3), -12.1], c: '#6b4e36', tag: 'roofChair' });
+    P.push({ s: 'cyl', rt: 0.34, rb: 0.34, h: 0.04, seg: 16, at: [3.0, r2(ry + 0.56), -12.1], c: '#b98a5e', tag: 'roofChair' }, { s: 'cyl', rt: 0.04, rb: 0.06, h: 0.54, seg: 8, at: [3.0, r2(ry + 0.3), -12.1], c: '#6b4e36', tag: 'roofChair' });
 
     for (const x of [0.8, 2.6, 4.4]) { P.push({ s: 'box', w: 1.5, h: 0.4, d: 0.45, at: [x, r2(ry + 0.22), -13.84], c: '#7a5c42', tag: 'roofPlanter', bev: 0.02 }); for (let i = 0; i < 6; i++) P.push({ s: 'sphere', r: 0.15, seg: [8, 6], at: [r2(x - 0.6 + i * 0.24), r2(ry + 0.5), r2(-13.84 + (i % 2 ? 0.08 : -0.08))], c: ['#5f8a54', '#e88a6a', '#6f9a58', '#e8c94f'][i % 4], tag: 'roofPlanter' }); }
 
@@ -287,7 +301,7 @@ export function lighthouseParts(layout = LAYOUT) {
     // 西边一张户外沙发、地毯、矮茶几、靠垫
     P.push({ s: 'box', w: 2.2, h: 0.03, d: 2.4, at: [1.75, r2(ry + 0.05), -8.9], c: '#c7b28f', tag: 'roofRug' }, { s: 'box', w: 0.8, h: 0.34, d: 2.2, at: [0.85, r2(ry + 0.21), -8.9], c: '#8a6a48', tag: 'roofSofa', bev: 0.03 }, { s: 'box', w: 0.74, h: 0.14, d: 2.1, at: [0.85, r2(ry + 0.44), -8.9], c: '#efe5d3', tag: 'roofSofa', bev: 0.05 }, { s: 'box', w: 0.16, h: 0.6, d: 2.2, at: [0.48, r2(ry + 0.62), -8.9], c: '#8a6a48', tag: 'roofSofa', bev: 0.03 });
 
-    for (const [z, c] of [[-9.6, '#3f7fb0'], [-8.2, '#e8833a'], [-8.9, '#d9a24e']]) P.push({ s: 'box', w: 0.14, h: 0.4, d: 0.42, at: [0.68, r2(ry + 0.72), z], rot: [0, 0, -0.22], c, tag: 'roofSofa', bev: 0.06 });
+    for (const [z, c] of [[-9.6, '#3f7fb0'], [-9.13, '#ece9e2'], [-8.67, '#d9a24e'], [-8.2, '#e8833a']]) /* 12-16 添了三妹的白靠垫 */ P.push({ s: 'box', w: 0.14, h: 0.4, d: 0.42, at: [0.68, r2(ry + 0.72), z], rot: [0, 0, -0.22], c, tag: 'roofSofa', bev: 0.06 });
 
     P.push({ s: 'box', w: 0.7, h: 0.05, d: 1.1, at: [1.95, r2(ry + 0.4), -8.9], c: '#b98a5e', tag: 'roofSofa', bev: 0.015 });
 
@@ -301,7 +315,7 @@ export function lighthouseParts(layout = LAYOUT) {
     }
 
     // 角上两棵小盆栽、一只收东西的长木箱、一个洒水壶
-    for (const [x, z, s] of [[6, -13.4, 1], [0.6, -13.4, 0.85]]) P.push({ s: 'cyl', rt: 0.34 * s, rb: 0.26 * s, h: 0.46 * s, seg: 12, at: [x, r2(ry + 0.27 * s), z], c: '#a65c3f', tag: 'roofPot' }, { s: 'cyl', rt: 0.04, rb: 0.06, h: 0.9 * s, seg: 6, at: [x, r2(ry + 0.9 * s), z], c: '#6b4e36', tag: 'roofPot' }, { s: 'sphere', r: 0.55 * s, seg: [10, 8], at: [x, r2(ry + 1.65 * s), z], c: '#5f8a54', tag: 'roofPot' });
+    for (const [x, z, s] of [[r2(SANMEI_ROOM.x1 - 0.55), -13.35, 1], [0.6, -13.4, 0.85]]) /* 12-16 大的那盆挪到三妹屋顶东北角 */ P.push({ s: 'cyl', rt: 0.34 * s, rb: 0.26 * s, h: 0.46 * s, seg: 12, at: [x, r2(ry + 0.27 * s), z], c: '#a65c3f', tag: 'roofPot' }, { s: 'cyl', rt: 0.04, rb: 0.06, h: 0.9 * s, seg: 6, at: [x, r2(ry + 0.9 * s), z], c: '#6b4e36', tag: 'roofPot' }, { s: 'sphere', r: 0.55 * s, seg: [10, 8], at: [x, r2(ry + 1.65 * s), z], c: '#5f8a54', tag: 'roofPot' });
 
     P.push({ s: 'box', w: 1.4, h: 0.5, d: 0.55, at: [5.75, r2(ry + 0.29), -6.95], c: '#7a5c42', tag: 'roofBox', bev: 0.02 }, { s: 'box', w: 1.45, h: 0.05, d: 0.6, at: [5.75, r2(ry + 0.56), -6.95], c: '#8f7050', tag: 'roofBox' }, { s: 'cyl', rt: 0.1, rb: 0.13, h: 0.24, seg: 10, at: [4.95, r2(ry + 0.16), -6.75], c: '#6f9db8', tag: 'roofBox' });
 
@@ -325,14 +339,15 @@ export function lighthouseParts(layout = LAYOUT) {
 
     P.push(...flatWindow(wx1, y1w, -3.55, 'x', 1, 1, 1.7, { tag: 'win:laundry' }), ...flatWindow(wx1, F2 + 2, -4.75, 'x', 1, 1, 1, { tag: 'win:bath' })); }
 
-  P.push(...flatWindow(wx0, y2w, wingZ(-9.9), 'x', -1, 2.2, 1.7, { tag: 'win:sisterRoom', shutters: true, box: true }), ...flatWindow(wx1, y2w, wingZ(-9.9), 'x', 1, 2.2, 1.7, { tag: 'win:fishRoom', shutters: true, box: true }));
+  P.push(...flatWindow(wx0, y2w, wingZ(-9.9), 'x', -1, 2.2, 1.7, { tag: 'win:sisterRoom', shutters: true, box: true }), ...flatWindow(SANMEI_ROOM.x1 + 0.15, y2w, wingZ(-9.9), 'x', 1, 2.2, 1.7, { tag: 'win:sanmeiRoom', shutters: true, box: true })); // 12-16 东窗归白珑（妹妹屋东边接了她的屋）
+  P.push(...flatWindow(hs(6.85), y2w, wz0, 'z', -1, 1.5, 1.7, { tag: 'win:sanmeiRoom', shutters: true }), ...flatWindow(hs(7.3), y2w, SANMEI_ROOM.z1 + 0.05, 'z', 1, 1.4, 1.5, { tag: 'win:sanmeiRoom', shutters: true }));
   P.push(...flatWindow(wx1, F2 + 2, wingZ(-6.5), 'x', 1, 1.4, 1, { tag: 'win:bath' }));
   P.push(...flatWindow(wx0, y1w, wingZ(-9), 'x', -1, 2, 1.7, { tag: 'win:storage' }), ...flatWindow(wx1, y1w, wingZ(-9), 'x', 1, 2, 1.7, { tag: 'win:laundry' }));
 
   for (const [x, t, w] of [[-3.5, 'win:storage', 1.8], [3.1, 'win:laundry', 1.6]]) P.push(...flatWindow(hs(x), y1w, wz0, 'z', -1, w, 1.7, { tag: t }));
   for (const [x, t] of [[-2.75, 'win:sisterRoom'], [2.75, 'win:fishRoom']]) P.push(...flatWindow(hs(x), y2w, wz0, 'z', -1, 1.5, 1.7, { tag: t, shutters: true }));
   // 落水管
-  for (const [x, z] of [[wx0 - 0.09, wz0 + 0.3], [wx1 + 0.09, wz0 + 0.3]]) { P.push({ s: 'cyl', rt: 0.05, rb: 0.05, h: wh - 0.82, seg: 6, at: [r2(x), r2(wy0 + 0.75 + (wh - 0.82) / 2), r2(z)], c: '#6f675e', tag: 'drainpipe' });
+  for (const [x, z] of [[wx0 - 0.09, wz0 + 0.3], [SANMEI_ROOM.x1 + 0.24, wz0 + 0.3]]) { P.push({ s: 'cyl', rt: 0.05, rb: 0.05, h: wh - 0.82, seg: 6, at: [r2(x), r2(wy0 + 0.75 + (wh - 0.82) / 2), r2(z)], c: '#6f675e', tag: 'drainpipe' });
 
  for (let k = 1; k < 5; k++) P.push({ s: 'torus', r: 0.06, t: 0.012, arc: TAU, seg: [3, 8], at: [r2(x), r2(wy0 + k * 1.8), r2(z)], rot: [Math.PI / 2, 0, 0], c: '#55524e', tag: 'drainpipe' }); }
 
@@ -379,6 +394,8 @@ export function lighthouseParts(layout = LAYOUT) {
   P.push({ s: 'box', w: ow + 0.5, h: 0.16, d: od + 0.5, at: [r2(ox), r2(oTop + 0.08), r2(oz)], c: '#d3cbbb', tag: 'ownerRoom', bev: 0.02 });
   P.push({ s: 'cyl', rt: 0, rb: 3.55, h: 1.7, seg: 4, at: [r2(ox), r2(oTop + 1), r2(oz)], rot: [0, Math.PI / 4, 0], sc: [1, 1, Math.min(1.05, od / ow)], c: '#a8513f', tag: 'ownerRoom' });
   P.push(...flatWindow(O.x1 + 0.15, y1k, hs(3.2), 'x', 1, 2.2, 1.6, { tag: 'win:owner', shutters: true, box: true }), ...flatWindow(kitchenX(11.85), y1k, O.z0 - 0.15, 'z', -1, 1.4, 1.6, { tag: 'win:owner' }));
+
+  P.push(...liftParts(layout).filter((p) => !p.move)); // 2026-12-19 塔外西北的直通电梯（lift.js）；轿厢和门会动，在 lift3d.js
 
   return P;
 }
@@ -450,14 +467,14 @@ export function reclinerBlanket(cx, cz, y, face, color, tag = 'blanket') {
   return [{ s: 'box', w: 0.13, h: 0.08, d: 0.5, at: at(-0.325, 0.66, 0.05), rot: [0, th, 0], c: color, tag, bev: 0.03 }, { s: 'box', w: 0.03, h: 0.34, d: 0.48, at: at(-0.385, 0.48, 0.05), rot: [0, th, 0], c: color, tag }];
 }
 
-/** 两把躺椅中间的小圆几：保温壶、一橘一蓝两只杯子；spyglass 加一副望远镜（灯室那张）。 */
+/** 两把躺椅中间的小圆几：保温壶、一橘一蓝一白三只杯子（12-16 添白的）；spyglass 加一副望远镜（灯室那张）。 */
 export function sideTableParts(x, z, y, { tag, spyglass = false }) {
   const wood = '#7a5434', top = r2(y + 0.55);
   const P = [{ s: 'cyl', rt: 0.28, rb: 0.28, h: 0.035, seg: 16, at: [r2(x), top, r2(z)], c: '#9a6f48', tag }, { s: 'cyl', rt: 0.03, rb: 0.04, h: 0.53, seg: 6, at: [r2(x), r2(y + 0.27), r2(z)], c: wood, tag }, { s: 'cyl', rt: 0.17, rb: 0.19, h: 0.025, seg: 12, at: [r2(x), r2(y + 0.012), r2(z)], c: wood, tag }];
 
   P.push({ s: 'cyl', rt: 0.045, rb: 0.05, h: 0.24, seg: 10, at: [r2(x - 0.1), r2(top + 0.14), r2(z - 0.05)], c: '#3f6d5c', tag }, { s: 'cyl', rt: 0.03, rb: 0.045, h: 0.04, seg: 10, at: [r2(x - 0.1), r2(top + 0.28), r2(z - 0.05)], c: '#2b2a2a', tag });
 
-  for (const [dx, dz, c] of [[0.09, -0.1, '#e8833a'], [0.12, 0.06, '#3f7fb0']]) P.push({ s: 'cyl', rt: 0.042, rb: 0.036, h: 0.085, seg: 10, at: [r2(x + dx), r2(top + 0.06), r2(z + dz)], c, tag });
+  for (const [dx, dz, c] of [[0.09, -0.1, '#e8833a'], [0.12, 0.06, '#3f7fb0'], [-0.07, -0.19, '#ece9e2']]) /* 12-16 白的三妹的，挨着保温壶（望远镜在 +z 那边，不挤） */ P.push({ s: 'cyl', rt: 0.042, rb: 0.036, h: 0.085, seg: 10, at: [r2(x + dx), r2(top + 0.06), r2(z + dz)], c, tag });
 
   if (spyglass) for (const dx of [-0.035, 0.035]) P.push({ s: 'cyl', rt: 0.028, rb: 0.033, h: 0.13, seg: 8, at: [r2(x - 0.05 + dx), r2(top + 0.05), r2(z + 0.14)], rot: [Math.PI / 2, 0, 0], c: '#2b2a2a', tag });
 
@@ -477,6 +494,9 @@ export function lampRoomParts(floorY) {
 
     for (const back of [false, true]) P.push(...reclinerParts(x, z, floorY, face, { color, back, tag: `recliner:lamp:${who}:${back ? 'back' : 'up'}` }));
   }
+
+  // 12-16 三妹的白懒人沙发（放不下第三把躺椅）：压扁的一团，上面一个窝
+  { const B = LAMP_BEANBAG; P.push({ s: 'sphere', r: B.size, seg: [14, 10], sc: [1, 0.62, 1], at: [B.x, r2(floorY + B.size * 0.6), B.z], c: '#ece9e2', tag: 'lampBeanbag' }, { s: 'sphere', r: B.size * 0.62, seg: [12, 8], sc: [1, 0.45, 1], at: [B.x, r2(floorY + B.size * 1.02), B.z], c: '#f6f3ec', tag: 'lampBeanbag' }); }
 
   P.push(...lampBedParts(floorY), ...lampAirconParts(floorY), ...lampDockParts(floorY));
 
@@ -554,7 +574,7 @@ export function lampAirconParts(floorY) {
   return P;
 }
 
-/** 露台上的小圆桌和两把椅子（从外面看、剖开二层看都是这一套）。 */
+/** 露台上的小圆桌和三把椅子（12-16 添了三妹的白椅子）（从外面看、剖开二层看都是这一套）。 */
 export function terraceFurniture(y, K) {
   const x = K.x0 + 3.4, z = 1.3, wood = '#7a5434';
   const P = [{ s: 'cyl', rt: 0.45, rb: 0.45, h: 0.04, seg: 16, at: [x, r2(y + 0.72), z], c: '#b98a5e', tag: 'terraceSet' }, { s: 'cyl', rt: 0.04, rb: 0.05, h: 0.72, seg: 6, at: [x, r2(y + 0.36), z], c: wood, tag: 'terraceSet' }, { s: 'cyl', rt: 0.26, rb: 0.28, h: 0.03, seg: 12, at: [x, r2(y + 0.02), z], c: wood, tag: 'terraceSet' }, { s: 'sphere', r: 0.08, seg: [8, 5], at: [r2(x + 0.12), r2(y + 0.82), r2(z - 0.08)], c: '#f4efe4', tag: 'terraceSet' }];
@@ -566,6 +586,13 @@ export function terraceFurniture(y, K) {
 
     for (const [lx, lz] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) P.push({ s: 'cyl', rt: 0.02, rb: 0.02, h: 0.45, seg: 5, at: [r2(cx + lx), r2(y + 0.22), r2(z + lz)], c: wood, tag: 'terraceSet' });
   }
+
+  // 12-16 三妹的白椅子：圆桌北边，背朝北、脸朝南边的海
+  { const cz = r2(z - 0.75), c = '#e6e8ee';
+
+    P.push({ s: 'box', w: 0.44, h: 0.05, d: 0.44, at: [x, r2(y + 0.45), cz], c, tag: 'terraceSet', bev: 0.012 }, { s: 'box', w: 0.44, h: 0.46, d: 0.04, at: [x, r2(y + 0.7), r2(cz - 0.2)], c, tag: 'terraceSet', bev: 0.012 });
+
+    for (const [lx, lz] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) P.push({ s: 'cyl', rt: 0.02, rb: 0.02, h: 0.45, seg: 5, at: [r2(x + lx), r2(y + 0.22), r2(cz + lz)], c: wood, tag: 'terraceSet' }); }
 
   return P;
 }

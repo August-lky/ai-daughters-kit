@@ -104,7 +104,7 @@ const sameRoom = (a, b) => a === b || (ROOM_GROUP[a] && ROOM_GROUP[a] === ROOM_G
 /** 2026-11-11 发前对一下（claim-check.js）也用：一句话里说的是哪间屋 → { name, id }（id 可能是 @own / @bed），没说返回 null。 */
 export const roomInClause = (clause) => { const al = ROOM_ALIAS.find(([n]) => String(clause).includes(n)); return al ? { name: al[0], id: al[1] } : null; };
 export const sameRoomId = (a, b) => Boolean(sameRoom(a, b));
-const OWN_ROOM = { fish: 'fishRoom', sister: 'sisterRoom' };
+const OWN_ROOM = { fish: 'fishRoom', sister: 'sisterRoom', sanmei: 'sanmeiRoom' };
 const roomLabel = (id) => HOUSE.rooms[id]?.name || id;
 
 const FOOD = /[肉饭面粥汤菜茶蛋饺饼糕鱼虾奶果粽米酒烧炖煎拌]|包子|点心|茄子|豆角|咖啡|馄饨|可乐|零食|小鱼干|火锅/;

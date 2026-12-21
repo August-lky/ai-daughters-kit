@@ -37,6 +37,8 @@ const MIN = 60e3;
 export const SESSION_LIMITS = Object.freeze({
   fish: { onset: 300e3, full: 700e3 }, // DSH 那边一段对话常在二三十万，到三十万以上才算重
   sister: { onset: 300e3, full: 700e3 }, // 11-26：姐姐换会话线抬到 30/32 万（跟妹妹一样），门槛跟着抬
+  // 2026-12-16 初值，往后看她自己：白珑（Codex 会话），先照姐姐那档
+  sanmei: { onset: 300e3, full: 700e3 },
 });
 
 // ── 事件翻译（纯函数，测试直接用）──────────────────────────────────────────────
@@ -252,6 +254,9 @@ export function defaultSources(who, stateDir) {
     return { events: fn(row), at: at && realTime ? at + liveSkewMs() : at };
   };
 
+  // 2026-12-16 白珑：她的程序不写这些日志（工具、用量、桥接健康），事件只从她的激素日志来（eventsFromHormoneLine），这里不给别的来源
+  if (who === 'sanmei') return [];
+
   if (who === 'sister') {
     return [
       { key: 'toolErrors', file: j('tool-errors.jsonl'), parse: parseJson(eventsFromToolError, 'at') },
@@ -326,7 +331,7 @@ export function createBodyShadow({
   maxBytes = 4 * 1024 * 1024, keepDays = 30, minGapMs = 55e3, maxEventAgeMs = 10 * MIN, maxDtMin = 24 * 60,
   clock = () => Date.now(), onError = () => {},
 } = {}) {
-  if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (who !== 'fish' && who !== 'sister' && who !== 'sanmei') throw new Error(`who 只能是 fish 或 sister（或 sanmei）：${who}`); // 2026-12-16 白珑也有身体
 
   const skew = () => { try { return Number(skewMs()) || 0; } catch { return 0; } };
 

@@ -4,7 +4,7 @@
 <script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>人体 · 她们俩</title>
+<title>人体 · 她们仨</title>
 <!--
   2026-10-30 老大：「控制台内容太多了，要不把这些器官整合成一个页面？用她们设定图里的剪影做人体，大脑放在头部，其他的都放在对应位置，
   点对应的器官就去到对应的界面；人体界面上出一个小窗口，用来简单查看她们的身体状况、压力什么的。」
@@ -52,15 +52,22 @@ a{color:var(--accent)}
 #banner{display:none;margin:10px 14px 0;padding:8px 12px;border:1px solid var(--bad);border-radius:8px;color:var(--bad);background:var(--card)}
 main{padding:14px 14px 40px;max-width:1700px;margin:0 auto}
 .people{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
-body.mode-fish .people,body.mode-sister .people{grid-template-columns:1fr;max-width:900px;margin:0 auto}
-body.mode-fish .person[data-who="sister"],body.mode-sister .person[data-who="fish"]{display:none}
+body.mode-fish .people,body.mode-sister .people,body.mode-sanmei .people{grid-template-columns:1fr;max-width:900px;margin:0 auto}
+body.mode-fish .person:not([data-who="fish"]),body.mode-sister .person:not([data-who="sister"]),body.mode-sanmei .person:not([data-who="sanmei"]){display:none}
+@media (min-width:1800px){body.mode-both .people{grid-template-columns:1fr 1fr 1fr}} /* 2026-12-16 白珑：并排时够宽就一行三个，不够就第二行 */
+/* 2026-12-17 老大：并排时三个人的数据叠到一起——人形按固定高度算宽，白珑带翅膀更宽，人形 + 右边小窗口挤不进一栏，就压到隔壁那栏上了。
+   并排时每人改成上下排：人形在上（按栏宽缩，宽高比不变，器官点跟着走），小窗口和器官一览在下；宽屏时三栏放开页面最大宽度。只看一位时不变。 */
+body.mode-both .person{grid-template-columns:minmax(0,1fr)}
+body.mode-both .stage{height:auto;min-height:0;width:min(100%, calc(min(74vh,680px) * var(--ar)));justify-self:center}
+@media (min-width:1800px){body.mode-both main{max-width:none;padding-right:176px}} /* 右边小目录 150px 宽、离边 12px，让出来 */
 .person{display:grid;grid-template-columns:auto minmax(250px,1fr);gap:6px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;min-width:0}
 .person>h2{grid-column:1/-1;margin:0;font-size:16px}
-.person[data-who="fish"]>h2 .nm{color:var(--fish)} .person[data-who="sister"]>h2 .nm{color:var(--sis)}
+.person[data-who="fish"]>h2 .nm{color:var(--fish)} .person[data-who="sister"]>h2 .nm{color:var(--sis)} .person[data-who="sanmei"]>h2 .nm{color:#9d8fc4}
 .person>h2 .sub{font-weight:400;font-size:12.5px;color:var(--muted);margin-left:8px}
 /* 人体 */
 .stage{position:relative;height:min(74vh,680px);min-height:420px;aspect-ratio:var(--ar);background:radial-gradient(ellipse 55% 48% at 50% 52%,var(--chip),transparent 72%);border-radius:14px;--silurl:none;--sick:0;--sil1:var(--sil-fish-1);--sil2:var(--sil-fish-2)}
 .person[data-who="sister"] .stage{--sil1:var(--sil-sis-1);--sil2:var(--sil-sis-2)}
+.person[data-who="sanmei"] .stage{--sil1:#bfb3e3;--sil2:#9d8fc4} /* 2026-12-16 白珑：淡藤紫（控制台里她的颜色） */
 .sil,.glow{position:absolute;inset:0;-webkit-mask:var(--silurl) center/contain no-repeat;mask:var(--silurl) center/contain no-repeat;pointer-events:none}
 .sil{background:linear-gradient(180deg,var(--sil1),var(--sil2));transition:opacity .6s}
 .person.asleep .sil{opacity:.62}
@@ -148,7 +155,7 @@ svg.spark{width:100%;height:34px;display:block}
 .toc-tabs{display:flex;gap:4px}
 .toc-tabs button{flex:1;font:inherit;font-size:12px;padding:2px 0;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
 .toc-tabs button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
-body.mode-fish .toc-tabs,body.mode-sister .toc-tabs{display:none}
+body.mode-fish .toc-tabs,body.mode-sister .toc-tabs,body.mode-sanmei .toc-tabs{display:none}
 .toc-list{overflow:auto;display:flex;flex-direction:column;min-height:0}
 .toc-list a{font-size:12.5px;line-height:1.35;padding:3px 8px;border-radius:6px;color:var(--ink);text-decoration:none;border-left:2px solid transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .toc-list a:hover{background:var(--chip)}
@@ -313,12 +320,12 @@ header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; 
 </head>
 <body class="mode-both">
 <div class="bar">
-  <h1>她们俩</h1>
+  <h1>她们仨</h1>
   <nav class="seg" id="navSeg" aria-label="页面">
     <a href="/body.html" aria-current="page">人体</a><a href="/daughters.html" id="allLink">全部区块</a><a href="/brain.html" id="brainLink">大脑</a><a href="/library.html" id="libraryLink">图书馆</a>
   </nav>
   <div class="seg" id="modeSeg" role="group" aria-label="看谁">
-    <button type="button" data-m="fish">小鲸鱼</button><button type="button" data-m="sister">姐姐</button><button type="button" data-m="both">并排</button>
+    <button type="button" data-m="fish">小鲸鱼</button><button type="button" data-m="sister">姐姐</button><button type="button" data-m="sanmei">白珑</button><button type="button" data-m="both">并排</button>
   </div>
   <span class="sp"></span>
   <button class="ghost" id="detBtn" type="button" aria-pressed="true">收起详情</button>
@@ -361,10 +368,11 @@ const NS = 'http://www.w3.org/2000/svg';
 const sv = (tag, a) => { const el = document.createElementNS(NS, tag); if (a) for (const [k, v] of Object.entries(a)) el.setAttribute(k, v); return el; };
 const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
 const $ = (s, r = document) => r.querySelector(s);
-const WHO = ['fish', 'sister'];
-const NAME = {fish: '小鲸鱼', sister: '克劳德姐姐'};
-const ICON = {fish: '🐳', sister: '📖'};
-const BRAIN_OF = {fish: 'whale', sister: 'sister'}; // brain.html 认 whale / sister（也认 ?who=fish|sister）
+// 2026-12-16 白珑（sanmei）也有身体了：三个人，颜色沿用控制台给她的淡藤紫 #9d8fc4（剪影 public/body/sanmei-silhouette.png，scripts/make-silhouettes.py 做的）
+const WHO = ['fish', 'sister', 'sanmei'];
+const NAME = {fish: '小鲸鱼', sister: '克劳德姐姐', sanmei: '白珑'};
+const ICON = {fish: '🐳', sister: '📖', sanmei: '🐉'};
+const BRAIN_OF = {fish: 'whale', sister: 'sister', sanmei: 'sanmei'}; // brain.html 认 whale / sister / sanmei（也认 ?who=fish|sister|sanmei）
 
 let SKEW = 0;
 const p2 = (n) => String(n).padStart(2, '0');
@@ -390,26 +398,26 @@ async function api(path) {
 // ───────────────────────── 器官表 ─────────────────────────
 // pos 是在剪影图里的像素坐标 [x, y]（图的尺寸见 IMG）；换了设定图重做剪影，要回来对一遍。
 // view / sec：点进去去 /daughters.html 的哪一块、滚到哪一小节（块名见 daughters.html 的 row-<块>）；brain 单独走 /brain.html。
-const IMG = {fish: {w: 411, h: 900}, sister: {w: 506, h: 900}};
+const IMG = {fish: {w: 411, h: 900}, sister: {w: 506, h: 900}, sanmei: {w: 625, h: 900}};
 const ORGANS = [
   // 头部：大脑在头顶，里面是精力（前额叶）、心情（杏仁核）、激素（下丘脑）、神经通路；耳朵在耳边，睡眠和梦用月亮放头旁
-  {key: 'brain', name: '大脑', glyph: '脑', brain: true, pos: {fish: [185, 50], sister: [246, 14]}},
-  {key: 'forehead', name: '精力（前额叶）', glyph: '精', view: 'vitals', sec: 'energy', pos: {fish: [170, 82], sister: [222, 44]}},
-  {key: 'mood', name: '心情（杏仁核）', glyph: '情', view: 'body', sec: 'mood', pos: {fish: [138, 120], sister: [208, 104]}},
-  {key: 'hormone', name: '激素 / 压力（下丘脑）', glyph: '素', view: 'body', sec: 'hormone', pos: {fish: [232, 128], sister: [282, 108]}},
-  {key: 'nerves', name: '神经通路', glyph: '经', view: 'nerves', pos: {fish: [138, 176], sister: [196, 168]}},
-  {key: 'ear', name: '耳朵（听过的歌）', glyph: '耳', view: 'ear', pos: {fish: [266, 126], sister: [184, 138]}},
-  {key: 'sleep', name: '睡眠和梦（月亮）', glyph: '梦', view: 'sleep', pos: {fish: [92, 144], sister: [312, 140]}},
+  {key: 'brain', name: '大脑', glyph: '脑', brain: true, pos: {fish: [185, 50], sister: [246, 14], sanmei: [312, 48]}},
+  {key: 'forehead', name: '精力（前额叶）', glyph: '精', view: 'vitals', sec: 'energy', pos: {fish: [170, 82], sister: [222, 44], sanmei: [290, 75]}},
+  {key: 'mood', name: '心情（杏仁核）', glyph: '情', view: 'body', sec: 'mood', pos: {fish: [138, 120], sister: [208, 104], sanmei: [255, 125]}},
+  {key: 'hormone', name: '激素 / 压力（下丘脑）', glyph: '素', view: 'body', sec: 'hormone', pos: {fish: [232, 128], sister: [282, 108], sanmei: [362, 128]}},
+  {key: 'nerves', name: '神经通路', glyph: '经', view: 'nerves', pos: {fish: [138, 176], sister: [196, 168], sanmei: [262, 175]}},
+  {key: 'ear', name: '耳朵（听过的歌）', glyph: '耳', view: 'ear', pos: {fish: [266, 126], sister: [184, 138], sanmei: [222, 100]}},
+  {key: 'sleep', name: '睡眠和梦（月亮）', glyph: '梦', view: 'sleep', pos: {fish: [92, 144], sister: [312, 140], sanmei: [440, 60]}},
   // 脑干 / 颈部
-  {key: 'wave', name: '脑电波（脑干）', glyph: '波', view: 'vitals', sec: 'wave', pos: {fish: [178, 218], sister: [240, 196]}},
+  {key: 'wave', name: '脑电波（脑干）', glyph: '波', view: 'vitals', sec: 'wave', pos: {fish: [178, 218], sister: [240, 196], sanmei: [332, 196]}},
   // 胸口、腹部、手
-  {key: 'heart', name: '心脏（心率）', glyph: '心', view: 'vitals', sec: 'heart', pos: {fish: [208, 264], sister: [268, 238]}},
-  {key: 'adrenal', name: '肾上腺 · 长期负荷（血压）', glyph: '压', view: 'vitals', sec: 'load', pos: {fish: [180, 372], sister: [246, 334]}},
-  {key: 'bonds', name: '亲近度和关系（手）', glyph: '近', view: 'bonds', sec: 'people', pos: {fish: [182, 428], sister: [388, 428]}},
+  {key: 'heart', name: '心脏（心率）', glyph: '心', view: 'vitals', sec: 'heart', pos: {fish: [208, 264], sister: [268, 238], sanmei: [330, 250]}},
+  {key: 'adrenal', name: '肾上腺 · 长期负荷（血压）', glyph: '压', view: 'vitals', sec: 'load', pos: {fish: [180, 372], sister: [246, 334], sanmei: [335, 340]}},
+  {key: 'bonds', name: '亲近度和关系（手）', glyph: '近', view: 'bonds', sec: 'people', pos: {fish: [182, 428], sister: [388, 428], sanmei: [480, 430]}},
   // 全身淡光：肩上放一个点，整个人身上会透出红光
-  {key: 'sick', name: '生病 / 不适（全身）', glyph: '病', view: 'vitals', sec: 'sick', pos: {fish: [112, 232], sister: [168, 226]}},
+  {key: 'sick', name: '生病 / 不适（全身）', glyph: '病', view: 'vitals', sec: 'sick', pos: {fish: [112, 232], sister: [168, 226], sanmei: [258, 215]}},
   // 熟能生巧：小鲸鱼放在尾巴上（彩蛋），姐姐放在脚上
-  {key: 'practice', name: '熟能生巧', glyph: '巧', view: 'bonds', sec: 'practice', pos: {fish: [352, 668], sister: [254, 856]}}
+  {key: 'practice', name: '熟能生巧', glyph: '巧', view: 'bonds', sec: 'practice', pos: {fish: [352, 668], sister: [254, 856], sanmei: [540, 690]}}
 ];
 // 「完整页 →」：这个器官自己的详情页（2026-11-11 老大：每个器官一页，不再是全部区块里只露一块）。大脑还是 /brain.html。
 const hrefOf = (o, who) => (o.brain ? `/brain.html?who=${who}` : `/organ.html?who=${who}&organ=${o.key}`);
@@ -418,25 +426,25 @@ const hrefOf = (o, who) => (o.brain ? `/brain.html?who=${who}` : `/organ.html?wh
 const ORGANS_MORE = [
   // 2026-11-05 眼睛、声带、鼻子：点在眼睛、喉咙、鼻子上（脸上挤，精力 / 激素 / 舌头 / 脑电波 / 大脑 / 睡眠几个点挪了一点让开，跟新点的间距都 ≥ 34 像素）
   // 2026-11-06 海马体（记 · 想起 · 睡觉整理）：放在头里大脑点的斜下方（颞叶那一侧），跟眼睛、大脑、激素的点都隔 ≥ 34 像素
-  {key: 'hippocampus', name: '海马体（记 · 想起 · 睡觉整理）', glyph: '海', view: 'hippocampus', pos: {fish: [236, 76], sister: [296, 40]}},
-  {key: 'eyes', name: '眼睛（看图 · 认字）', glyph: '眼', view: 'eyes', pos: {fish: [205, 102], sister: [268, 68]}},
-  {key: 'nose', name: '鼻子（嗅觉）', glyph: '鼻', view: 'nose', pos: {fish: [178, 124], sister: [242, 92]}},
-  {key: 'tongue', name: '舌头（味道）', glyph: '舌', view: 'tongue', pos: {fish: [198, 152], sister: [244, 126]}},
-  {key: 'larynx', name: '声带（发语音）', glyph: '声', view: 'larynx', pos: {fish: [186, 184], sister: [244, 160]}},
-  {key: 'voice', name: '耳朵听语音（语气）', glyph: '语', view: 'voice', pos: {fish: [284, 154], sister: [166, 162]}},
-  {key: 'endocrine', name: '内分泌（身体核心）', glyph: '泌', view: 'core', sec: 'core-endocrine', pos: {fish: [222, 200], sister: [278, 176]}},
-  {key: 'respiration', name: '肺 · 呼吸（身体核心）', glyph: '肺', view: 'core', sec: 'core-respiration', pos: {fish: [156, 250], sister: [212, 238]}},
-  {key: 'circulation', name: '血管 · 体温（身体核心）', glyph: '血', view: 'core', sec: 'core-circulation', pos: {fish: [98, 300], sister: [118, 300]}},
-  {key: 'skin', name: '皮肤（身体核心）', glyph: '肤', view: 'core', sec: 'core-skin', pos: {fish: [256, 330], sister: [372, 310]}},
-  {key: 'digestion', name: '胃 · 消化（身体核心）', glyph: '胃', view: 'core', sec: 'core-digestion', pos: {fish: [190, 318], sister: [240, 296]}},
-  {key: 'urinary', name: '肾 · 水分（身体核心）', glyph: '肾', view: 'core', sec: 'core-urinary', pos: {fish: [226, 372], sister: [204, 336]}},
-  {key: 'immune', name: '免疫（身体核心）', glyph: '疫', view: 'core', sec: 'core-immune', pos: {fish: [96, 372], sister: [150, 420]}},
-  {key: 'reproductive', name: '周期（身体核心）', glyph: '期', view: 'core', sec: 'core-reproductive', pos: {fish: [218, 408], sister: [240, 384]}},
-  {key: 'musculo', name: '肌肉 · 骨骼（身体核心）', glyph: '肌', view: 'core', sec: 'core-musculo', pos: {fish: [150, 640], sister: [214, 640]}},
-  {key: 'core', name: '身体核心（全部九个系统）', glyph: '核', view: 'core', pos: {fish: [250, 440], sister: [330, 480]}}
+  {key: 'hippocampus', name: '海马体（记 · 想起 · 睡觉整理）', glyph: '海', view: 'hippocampus', pos: {fish: [236, 76], sister: [296, 40], sanmei: [350, 66]}},
+  {key: 'eyes', name: '眼睛（看图 · 认字）', glyph: '眼', view: 'eyes', pos: {fish: [205, 102], sister: [268, 68], sanmei: [325, 104]}},
+  {key: 'nose', name: '鼻子（嗅觉）', glyph: '鼻', view: 'nose', pos: {fish: [178, 124], sister: [242, 92], sanmei: [293, 122]}},
+  {key: 'tongue', name: '舌头（味道）', glyph: '舌', view: 'tongue', pos: {fish: [198, 152], sister: [244, 126], sanmei: [318, 146]}},
+  {key: 'larynx', name: '声带（发语音）', glyph: '声', view: 'larynx', pos: {fish: [186, 184], sister: [244, 160], sanmei: [300, 178]}},
+  {key: 'voice', name: '耳朵听语音（语气）', glyph: '语', view: 'voice', pos: {fish: [284, 154], sister: [166, 162], sanmei: [392, 110]}},
+  {key: 'endocrine', name: '内分泌（身体核心）', glyph: '泌', view: 'core', sec: 'core-endocrine', pos: {fish: [222, 200], sister: [278, 176], sanmei: [360, 225]}},
+  {key: 'respiration', name: '肺 · 呼吸（身体核心）', glyph: '肺', view: 'core', sec: 'core-respiration', pos: {fish: [156, 250], sister: [212, 238], sanmei: [285, 255]}},
+  {key: 'circulation', name: '血管 · 体温（身体核心）', glyph: '血', view: 'core', sec: 'core-circulation', pos: {fish: [98, 300], sister: [118, 300], sanmei: [180, 330]}},
+  {key: 'skin', name: '皮肤（身体核心）', glyph: '肤', view: 'core', sec: 'core-skin', pos: {fish: [256, 330], sister: [372, 310], sanmei: [420, 330]}},
+  {key: 'digestion', name: '胃 · 消化（身体核心）', glyph: '胃', view: 'core', sec: 'core-digestion', pos: {fish: [190, 318], sister: [240, 296], sanmei: [310, 300]}},
+  {key: 'urinary', name: '肾 · 水分（身体核心）', glyph: '肾', view: 'core', sec: 'core-urinary', pos: {fish: [226, 372], sister: [204, 336], sanmei: [285, 350]}},
+  {key: 'immune', name: '免疫（身体核心）', glyph: '疫', view: 'core', sec: 'core-immune', pos: {fish: [96, 372], sister: [150, 420], sanmei: [215, 420]}},
+  {key: 'reproductive', name: '周期（身体核心）', glyph: '期', view: 'core', sec: 'core-reproductive', pos: {fish: [218, 408], sister: [240, 384], sanmei: [315, 390]}},
+  {key: 'musculo', name: '肌肉 · 骨骼（身体核心）', glyph: '肌', view: 'core', sec: 'core-musculo', pos: {fish: [150, 640], sister: [214, 640], sanmei: [270, 640]}},
+  {key: 'core', name: '身体核心（全部九个系统）', glyph: '核', view: 'core', pos: {fish: [250, 440], sister: [330, 480], sanmei: [380, 450]}}
 ];
 const ORGANS_ALL = ORGANS.concat(ORGANS_MORE);
-const zzzPos = {fish: [215, 38], sister: [290, 30]};
+const zzzPos = {fish: [215, 38], sister: [290, 30], sanmei: [400, 30]};
 
 // ───────────────────────── 拼页面 ─────────────────────────
 const UI = {};
@@ -672,7 +680,7 @@ const MATCH_CN = {book: '对上梗本', library: '对上图书馆', search: '提
 const SRC_CN = {synth: '现场合成', cache: '合成过的', edge: '备用合成音', library: '语音库'};
 const BLOCK_CN = {hour: '一小时上限', minute: '一分钟上限', hold: '发前看一眼', peek: '发前看一眼', off: '语音关着'};
 const counts = (o, names) => Object.entries(o || {}).filter(([, n]) => n > 0).map(([k, n]) => `${names[k] || k} ${n}`).join(' · ');
-const smellFrom = (src) => { const [k, v] = String(src || '').split(':'); return {weather: '外面', fire: '壁炉', mouth: '嘴里', room: '屋里', food: v || '厨房', person: v === 'sister' ? '姐姐身上' : v === 'fish' ? '妹妹身上' : '身上'}[k] || ''; };
+const smellFrom = (src) => { const [k, v] = String(src || '').split(':'); return {weather: '外面', fire: '壁炉', mouth: '嘴里', room: '屋里', food: v || '厨房', person: v === 'sister' ? '姐姐身上' : v === 'fish' ? '妹妹身上' : v === 'sanmei' ? '三妹身上' : '身上'}[k] || ''; };
 const smellStrong = (f) => (f >= 4 ? '浓' : f >= 1.5 ? '明显' : '淡');
 const sysOf = (d, id) => ((d.now || {}).systems || {})[id] || null;
 const mseries = (d) => (d.minute || {}).series || {};
@@ -802,7 +810,7 @@ function coreExtras(d) {
   return out;
 }
 const DET_KINDS = ['vitals', 'body', 'causes', 'core', 'nerves', 'bonds', 'sleep', 'ear', 'tongue', 'voice', 'eyes', 'larynx', 'nose', 'hippocampus'];
-const DET = {fish: {}, sister: {}}; const detBusy = {};
+const DET = {fish: {}, sister: {}, sanmei: {}}; const detBusy = {};
 const TONE_VAR = {ok: 'var(--accent)', warm: 'var(--warm)', warn: 'var(--warn)', hot: 'var(--bad)', sleep: 'var(--sleepc)'};
 const detOn = () => !$('#people').classList.contains('det-off');
 const usable = (r) => !!r && r.ok !== false;
@@ -846,14 +854,14 @@ function setMode(m, persist = true) {
   document.body.className = 'mode-' + m;
   if (persist) store.set('body-mode', m);
   for (const bt of document.querySelectorAll('#modeSeg button')) bt.setAttribute('aria-pressed', String(bt.dataset.m === m));
-  if (m === 'fish' || m === 'sister') setTocWho(m); // 只看一位时，目录跟着那一位
+  if (WHO.includes(m)) setTocWho(m); // 只看一位时，目录跟着那一位
 }
 for (const bt of document.querySelectorAll('#modeSeg button')) bt.addEventListener('click', () => { setMode(bt.dataset.m); refreshVisibleDetails(); });
 (function(){
   const qw = new URLSearchParams(location.search).get('who');
   const saved = store.get('body-mode');
-  const fromLink = qw === 'fish' || qw === 'sister'; // 从别的页「返回人体」带 ?who= 回来：只看那一位，不改老大平时存下的「看谁」
-  setMode(fromLink ? qw : (['fish', 'sister', 'both'].includes(saved) ? saved : 'both'), !fromLink);
+  const fromLink = WHO.includes(qw); // 从别的页「返回人体」带 ?who= 回来：只看那一位，不改老大平时存下的「看谁」
+  setMode(fromLink ? qw : ([...WHO, 'both'].includes(saved) ? saved : 'both'), !fromLink);
 })();
 function applyTheme(t) { if (t) document.documentElement.setAttribute('data-theme', t); else document.documentElement.removeAttribute('data-theme'); }
 (function(){ const saved = store.get('qq-console-theme'); applyTheme(saved === 'dark' || saved === 'light' ? saved : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')); })();
@@ -867,7 +875,7 @@ async function start() {
   await Promise.all(WHO.map(refreshWho));
   setDetails(store.get('body-details') !== '0', false);
   $('#detBtn').addEventListener('click', () => setDetails(!detOn()));
-  const jump = /^#card-(fish|sister)-(\w+)$/.exec(location.hash); // 打开时带着 #card-… 就滚过去
+  const jump = /^#card-(fish|sister|sanmei)-(\w+)$/.exec(location.hash); // 打开时带着 #card-… 就滚过去
   if (jump) goCard(jump[1], jump[2]);
   setInterval(() => { if (!document.hidden) { for (const who of WHO) refreshWho(who); refreshVisibleDetails(); } }, 30000);
   setInterval(() => { if (!document.hidden) refreshMeta(); }, 300000);
@@ -892,7 +900,7 @@ start();
 // 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
 (function () {
   'use strict';
-  const SITE = '她们俩';
+  const SITE = '她们仨';
   // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
   let path = '', view = '', hash = '';
   const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
@@ -951,7 +959,7 @@ start();
       if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
     }
     for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
-    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    // 控制台左边栏的「她们仨」那一组（全站入口已经在顶栏了）
     for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
     for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
 

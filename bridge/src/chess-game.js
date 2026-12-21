@@ -13,11 +13,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Chess } from 'chess.js';
 import { ownerCall, sitDown, readWhere } from './home.js';
+import { isResident, isMovedIn, nameOf as homeNameOf } from './residents.js';
 import { Xiangqi, legalMoves as xqLegal, toChinese as xqChinese, sqName as xqSq, pieceName as xqPieceName } from './xiangqi-rules.js';
 
 export const CHESS_DIR_NAME = path.join('共享', '棋局');
-export const PLAYERS = Object.freeze(['fish', 'sister', 'owner']);
-export const CHESS_ACTIONS = Object.freeze(['start', 'move', 'look', 'resign', 'draw', 'list', 'send']);
+export const PLAYERS = Object.freeze(['fish', 'sister', 'sanmei', 'owner']); // 2026-12-16 白珑（sanmei）入住，也能下
+export const CHESS_ACTIONS = Object.freeze(['start', 'move', 'look', 'resign', 'draw', 'list', 'send', 'watch', 'say']); // 12-16 两个人下，第三个人在旁边看、吐槽
 export const CHESS_KINDS = Object.freeze(['chess', 'xiangqi']);
 export const kindOf = (g) => (g?.kind === 'xiangqi' ? 'xiangqi' : 'chess');
 const KIND_NAME = { chess: '国际象棋', xiangqi: '中国象棋' };
@@ -50,9 +51,12 @@ export function bjLabel(rnow) {
 /** 谁在 viewer 眼里叫什么（viewer 不给就是中立的全名，画图、控制台用）。 */
 export function nameOf(who, viewer = '') {
   if (who === viewer) return '你';
-  if (who === 'owner') return viewer === 'fish' || viewer === 'sister' ? ownerCall(viewer) : ownerCall('fish');
+  if (who === 'owner') return isResident(viewer) ? ownerCall(viewer) : ownerCall('fish');
+  // 2026-12-16 白珑：她嘴里大姐、二姐；姐妹俩叫她三妹；中立的写她名字
+  if (viewer === 'sanmei' && isResident(who)) return homeNameOf(who, viewer);
   if (who === 'fish') return viewer === 'sister' ? '妹妹' : '小鲸鱼';
   if (who === 'sister') return viewer === 'fish' ? '姐姐' : '克劳德姐姐';
+  if (who === 'sanmei') return isResident(viewer) ? homeNameOf(who, viewer) : '白珑';
 
   return String(who || '?');
 }
@@ -117,11 +121,89 @@ function newId(rnow) {
 }
 
 /** 给 to 记一条事实（to 是老大就不记：他看控制台）。text 是一个函数：按收的人叫法写。 */
-function pushEvent(g, to, text, rnow) {
-  if (to !== 'fish' && to !== 'sister') return;
+function pushEvent(g, to, text, rnow, from = '') {
+  if (!isMovedIn(to)) return; // 老大不记（他看控制台）；家里的人各记各的（白珑的在 .告诉-sanmei.json）
 
   g.events ||= [];
-  g.events.push({ seq: g.events.length + 1, to, at: rnow, text: clip(text(to), 200) });
+  g.events.push({ seq: g.events.length + 1, to, at: rnow, text: clip(text(to), 200), ...(from ? { from } : {}) });
+}
+
+// ── 12-16 观战：两个人下，家里另一个人可以坐自己那只圆凳在旁边看、插嘴 ─────────────
+/** 这一局不在下的、住在家里的人（老爹不算：他看控制台）。 */
+const bystandersOf = (g) => PLAYERS.filter((p) => p !== g.white && p !== g.black && isMovedIn(p));
+
+/** 还坐在棋桌边看的（起身走了就不算了，顺手从名单里去掉）。 */
+function watchersNow(root, g) {
+  const still = (g.watchers || []).filter((w) => { try { return readWhere(root, w)?.spot === BOARD_STOOL[w]; } catch { return false; } });
+
+  g.watchers = still;
+
+  return still;
+}
+
+/** 棋盘上有动静，告诉在旁边看着的（不告诉动的那个人自己）。 */
+function tellWatchers(root, g, by, text, rnow) {
+  for (const w of watchersNow(root, g)) if (w !== by) pushEvent(g, w, text, rnow, by);
+}
+
+/** 在棋桌边说话能听到的：下棋的两个（老爹不记）、在看的，除了说的人自己。 */
+const earsAtBoard = (root, g, by) => [...new Set([g.white, g.black, ...watchersNow(root, g)])].filter((w) => w !== by);
+
+/** 找 who 要看 / 要插嘴的那一盘：给了 id 就用；她自己在下的优先；不然正在下的里只有一盘就是它。 */
+function pickWatchGame(root, who, id) {
+  if (id) return pickGame(root, who, id);
+
+  const playing = allGames(root).filter((g) => g.status === 'playing');
+  const mine = playing.filter((g) => g.white === who || g.black === who);
+
+  if (mine.length === 1) return mine[0];
+
+  const others = playing.filter((g) => !mine.includes(g));
+
+  if (others.length === 0) throw new Error(mine.length > 1 ? `你同时在下 ${mine.length} 盘，用 game 说是哪一盘` : '现在没有人在下棋');
+  if (others.length > 1) throw new Error(`现在有 ${others.length} 盘在下，用 game 说看哪一盘：${others.map((g) => `${g.id}（${nameOf(g.white, who)}对${nameOf(g.black, who)}）`).join('、')}`);
+
+  return others[0];
+}
+
+/** 坐过去看（自己在下的那盘不用看，直接下）。 */
+export function watchGame(root, { game, by, now } = {}) {
+  const g = pickWatchGame(root, by, game);
+
+  if (colorOf(g, by)) throw new Error('这一盘有你，直接下就行');
+  if (g.status !== 'playing') throw new Error(`这一局已经下完了：${resultText(g, by)}`);
+
+  const { rnow } = clockOf(root, { now });
+  const was = watchersNow(root, g).includes(by);
+  sitAtBoard(root, by, { now });
+  g.watchers = [...new Set([...(g.watchers || []), by])];
+
+  if (!was) for (const p of [g.white, g.black]) pushEvent(g, p, (to) => `${nameOf(by, to)}坐到棋桌边来看了`, rnow, by);
+
+  saveGame(root, g);
+
+  return g;
+}
+
+/** 在棋桌边说一句（看的吐槽、下的回嘴都行）；没在下也没在看就先坐过去。 */
+export function sayAtBoard(root, { game, by, text, now } = {}) {
+  const t = clip(text, 120);
+
+  if (!t) throw new Error('say 要写 text：想说的那句');
+
+  let g = pickWatchGame(root, by, game);
+
+  if (g.status !== 'playing') throw new Error(`这一局已经下完了：${resultText(g, by)}`);
+  if (!colorOf(g, by) && !watchersNow(root, g).includes(by)) g = watchGame(root, { game: g.id, by, now });
+
+  const { rnow } = clockOf(root, { now });
+  const ears = earsAtBoard(root, g, by);
+
+  for (const w of ears) pushEvent(g, w, (to) => `${nameOf(by, to)}在棋桌边说：「${t}」`, rnow, by);
+  g.talk = [...(g.talk || []), { by, at: rnow, text: t, move: g.moves.length }].slice(-60);
+  saveGame(root, g);
+
+  return { game: g, ears };
 }
 
 /** 找这一局：给了 id 就用；没给就找 who 唯一一盘正在下的（走子时：好几盘里只有一盘轮到她，就是那盘）。 */
@@ -149,7 +231,7 @@ function pickGame(root, who, id, { myTurn = false } = {}) {
 // ── 开局 ─────────────────────────────────────────────────────────────────
 export function startGame(root, { white, black, by, now, kind = 'chess' } = {}) {
   if (!CHESS_KINDS.includes(kind || 'chess')) throw new Error('kind 只认 chess（国际象棋）、xiangqi（中国象棋）');
-  if (!PLAYERS.includes(white) || !PLAYERS.includes(black)) throw new Error('white / black 只认 fish、sister、owner');
+  if (!PLAYERS.includes(white) || !PLAYERS.includes(black)) throw new Error('white / black 只认 fish、sister、sanmei、owner');
   if (white === black) throw new Error(kind === 'xiangqi' ? '红和黑得是两个人' : '白和黑得是两个人');
   if (by && by !== white && by !== black) throw new Error('只能开有自己的局');
 
@@ -164,6 +246,7 @@ export function startGame(root, { white, black, by, now, kind = 'chess' } = {}) 
   const g = { id: newId(rnow), kind: k, white, black, startedBy: by || white, startedAt: rnow, status: 'playing', result: null, reason: '', moves: [], drawOffer: null, events: [], fen: k === 'xiangqi' ? new Xiangqi().fen() : new Chess().fen() };
   const other = opponentOf(g, g.startedBy);
   pushEvent(g, other, (to) => `${nameOf(g.startedBy, to)}开了一盘${KIND_NAME[k]}，${nameOf(to, to)}执${colorName(colorOf(g, to), g)}${colorOf(g, to) === 'w' ? '，轮到你' : `，等${sheHer(g.startedBy)}先走`}`, rnow);
+  for (const b of bystandersOf(g)) pushEvent(g, b, (to) => `${nameOf(white, to)}和${nameOf(black, to)}在客厅棋桌开了一盘${KIND_NAME[k]}（${nameOf(white, to)}执${colorName('w', g)}）`, rnow, g.startedBy);
   saveGame(root, g);
 
   return g;
@@ -280,6 +363,7 @@ export function makeMove(root, { game, by, move, now } = {}) {
     pushEvent(g, other, (to) => `${nameOf(by, to)}走了 ${mv.san}${c.inCheck() ? '（将军）' : ''}，轮到你`, rnow);
   }
 
+  tellWatchers(root, g, by, (to) => `${nameOf(by, to)}走了 ${mv.san}${end ? `，${resultText(g, to)}` : c.inCheck() ? '（将军）' : ''}`, rnow);
   saveGame(root, g);
 
   return { game: g, san: mv.san, check: c.inCheck(), end };
@@ -308,6 +392,7 @@ function xqMove(root, g, x, by, move, now) {
     pushEvent(g, other, (to) => `${nameOf(by, to)}走了 ${mv.san}${mv.check ? '（将军）' : ''}，轮到你`, rnow);
   }
 
+  tellWatchers(root, g, by, (to) => `${nameOf(by, to)}走了 ${mv.san}${end ? `，${resultText(g, to)}` : mv.check ? '（将军）' : ''}`, rnow);
   saveGame(root, g);
 
   return { game: g, san: mv.san, check: mv.check, end };
@@ -325,6 +410,7 @@ export function resign(root, { game, by, now } = {}) {
   const { rnow } = clockOf(root, { now });
   Object.assign(g, { status: 'over', result: mine === 'w' ? '0-1' : '1-0', reason: `${colorName(mine, g)}方认输`, endedAt: rnow, drawOffer: null });
   pushEvent(g, opponentOf(g, by), (to) => `${nameOf(by, to)}认输了，你赢了`, rnow);
+  tellWatchers(root, g, by, (to) => `${nameOf(by, to)}认输了，${nameOf(opponentOf(g, by), to)}赢`, rnow);
   saveGame(root, g);
 
   return g;
@@ -343,6 +429,7 @@ export function offerDraw(root, { game, by, now } = {}) {
   if (g.drawOffer && g.drawOffer.by === other) {
     Object.assign(g, { status: 'over', result: '1/2-1/2', reason: '双方同意和棋', endedAt: rnow, drawOffer: null });
     pushEvent(g, other, (to) => `${nameOf(by, to)}同意了和棋，这盘和了`, rnow);
+    tellWatchers(root, g, by, (to) => `${nameOf(by, to)}同意了和棋，这盘和了`, rnow);
     saveGame(root, g);
 
     return { game: g, agreed: true };
@@ -352,6 +439,7 @@ export function offerDraw(root, { game, by, now } = {}) {
 
   g.drawOffer = { by, at: rnow };
   pushEvent(g, other, (to) => `${nameOf(by, to)}提和（同意也用 draw；接着走就是不同意）`, rnow);
+  tellWatchers(root, g, by, (to) => `${nameOf(by, to)}提和了`, rnow);
   saveGame(root, g);
 
   return { game: g, agreed: false };
@@ -407,6 +495,12 @@ export function describeGame(g, viewer = '') {
     if (turnWho === viewer) lines.push(`你现在能走的（${c.moves().length} 种）：${c.moves().join(' ')}`);
   }
 
+  const near = (g.watchers || []).filter((w) => w !== viewer);
+  const talk = (g.talk || []).slice(-4);
+
+  if (g.status === 'playing' && near.length > 0) lines.push(`在旁边看的：${near.map((w) => nameOf(w, viewer)).join('、')}`);
+  if (talk.length > 0) lines.push(`棋桌边刚说的：${talk.map((t) => `${nameOf(t.by, viewer)}「${t.text}」`).join('　')}`);
+
   lines.push(`FEN：${g.fen}`);
 
   return lines.join('\n');
@@ -432,7 +526,7 @@ export function pendingNotes(root, who) {
   const out = [];
 
   for (const g of allGames(root)) {
-    for (const e of g.events || []) if (e.to === who && e.seq > (Number(seen[g.id]) || 0)) out.push({ game: g.id, seq: e.seq, at: e.at, text: e.text, from: opponentOf(g, who) });
+    for (const e of g.events || []) if (e.to === who && e.seq > (Number(seen[g.id]) || 0)) out.push({ game: g.id, seq: e.seq, at: e.at, text: e.text, from: e.from || opponentOf(g, who) });
   }
 
   return out.sort((a, b) => a.at - b.at);
@@ -454,10 +548,13 @@ export function markNoted(root, who, notes) {
  * who（fish / sister / owner）做 args.action：start / move / look / resign / draw / list。
  * 返回 { text, game? }；做不了抛 Error（一句原因）。send 由两边工具自己发图（要会话通道）。
  */
-/** 2026-11-08 下棋的人走到客厅棋桌，坐自己那只圆凳（橘的姐姐、蓝的妹妹）。老爹不用。 */
+/** 2026-11-08 下棋的人走到客厅棋桌，坐自己那只圆凳（橘的姐姐、蓝的妹妹；12-16 白的三妹）。老爹不用。 */
+const BOARD_STOOL = Object.freeze({ sister: '橘色圆凳', fish: '蓝色圆凳', sanmei: '白色圆凳' });
+
 function sitAtBoard(root, who, opts = {}) {
-  if (who !== 'fish' && who !== 'sister') return;
-  const seat = who === 'sister' ? '橘色圆凳' : '蓝色圆凳';
+  const seat = BOARD_STOOL[who];
+
+  if (!seat) return;
 
   try { if (readWhere(root, who)?.spot !== seat) sitDown(root, who, seat, { minutes: 40, auto: true, now: opts.now }); } catch { /* 坐不下也下得了棋 */ }
 }
@@ -480,13 +577,13 @@ export function boardView(root, { now = Date.now() } = {}) {
 export function chessAction(root, who, args = {}, opts = {}) {
   const a = args.action;
 
-  if (a === 'start' || a === 'move') sitAtBoard(root, who, opts);
+  if (a === 'start' || a === 'move') sitAtBoard(root, who, opts); // watch、say 自己会坐过去
 
   switch (a) {
     case 'start': {
       let { white, black } = args;
 
-      if (!white && !black) throw new Error('start 要写 white 和 black（fish / sister / owner），比如自己执白就 white 写自己');
+      if (!white && !black) throw new Error('start 要写 white 和 black（fish / sister / sanmei / owner），比如自己执白就 white 写自己');
       if (!white) white = black === who ? '' : who;
       if (!black) black = white === who ? '' : who;
       if (!white || !black) throw new Error('white 和 black 都写上');
@@ -522,13 +619,27 @@ export function chessAction(root, who, args = {}, opts = {}) {
       return { text: rows.length > 0 ? rows.map((g) => gameLine(g, who)).join('\n') : '还没有棋局' };
     }
 
+    case 'watch': {
+      const g = watchGame(root, { game: args.game, by: who, ...opts });
+
+      return { game: g, text: `你坐到自己那只圆凳上，看${nameOf(g.white, who)}和${nameOf(g.black, who)}下。之后每走一步都会告诉你一声，想说什么用 say。\n${describeGame(g, who)}` };
+    }
+
+    case 'say': {
+      const r = sayAtBoard(root, { game: args.game, by: who, text: args.text, ...opts });
+      const heard = r.ears.map((w) => nameOf(w, who)).join('、');
+
+      return { game: r.game, text: heard ? `说了，${heard}听得到。` : '说了，可旁边没人听见。' };
+    }
+
     case 'look': {
       let g;
 
       try { g = pickGame(root, who, args.game); } catch (error) {
         const last = allGames(root).find((x) => x.white === who || x.black === who);
+        const others = allGames(root).filter((x) => x.status === 'playing');
 
-        if (!args.game && last) g = last; else throw error;
+        if (!args.game && last) g = last; else if (!args.game && others.length === 1) g = others[0]; else throw error;
       }
 
       return { game: g, text: describeGame(g, who) };
@@ -583,11 +694,13 @@ function xqView(g, x) {
 export const CHESS_TOOL = Object.freeze({
   name: 'chess',
   description: '下棋（国际象棋或中国象棋）：跟妹妹 / 姐姐或者你们的父亲下。开一局、走一步、看棋盘、认输、提和、翻以前的对局、把棋盘图发到 QQ。规则程序管（走不了会说为什么），怎么下、下不下、跟谁下都是你自己的事。'
-    + '轮到你的时候对方走了什么会告诉你一声。中国象棋的长将判负、三次重复局面判和、六十回合没吃子判和；长捉程序不判，两人自己商量。',
-  actionDescribe: 'start 开一局（写 white、black，中国象棋再写 kind:xiangqi）；move 走一步（写 move）；look 看棋盘（image:true 带一张图给你自己看）；resign 认输；draw 提和（对方提过再 draw 就是同意）；list 以前的对局；send 把当前棋盘图发到 QQ 会话',
+    + '轮到你的时候对方走了什么会告诉你一声。中国象棋的长将判负、三次重复局面判和、六十回合没吃子判和；长捉程序不判，两人自己商量。'
+    + '别人在下的时候你可以坐过去看（watch），在旁边看着每一步都会告诉你；想插嘴、吐槽、支招、回嘴就 say，下的人和旁边看的都听得到。看不看、说不说、说什么都随你。',
+  actionDescribe: 'start 开一局（写 white、black，中国象棋再写 kind:xiangqi）；move 走一步（写 move）；look 看棋盘（image:true 带一张图给你自己看）；resign 认输；draw 提和（对方提过再 draw 就是同意）；list 以前的对局；send 把当前棋盘图发到 QQ 会话；watch 坐到棋桌边看别人下；say 在棋桌边说一句（写 text）',
   kindDescribe: 'start：下哪种棋，chess 国际象棋（不写就是它）/ xiangqi 中国象棋；之后走子不用再写，按那一盘来',
-  playerDescribe: 'fish 小鲸鱼 / sister 克劳德姐姐 / owner 你们的父亲；中国象棋里 white 就是红方（先走）',
+  playerDescribe: 'fish 小鲸鱼 / sister 克劳德姐姐 / sanmei 白珑（三妹）/ owner 你们的父亲；中国象棋里 white 就是红方（先走）',
   moveDescribe: '国际象棋：SAN（e4、Nf3、exd5、O-O、e8=Q）或起止格（e2e4、g1f3、e7e8q）。中国象棋：中文纵线记法（炮二平五、马8进7、前车进一；红方用一到九，黑方用 1-9）或起止点（h2e2，列 a-i、行 0-9，红方底线是 0）',
   gameDescribe: '哪一盘（id，list 里有）；只在下一盘就不用写',
-  imageDescribe: 'look：true 就附一张棋盘图给你自己看'
+  imageDescribe: 'look：true 就附一张棋盘图给你自己看',
+  textDescribe: 'say：在棋桌边说的那句话'
 });

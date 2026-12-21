@@ -9,7 +9,8 @@
 // - 睡眠只说「睡得晚 / 没睡够 / 欠了点觉」，不说是谁叫醒的；
 // - 没有任何跟钱 / 花费有关的字。
 
-import { LV2, PATHWAYS, VARS, lv2Breakdown, lv2Cfg, onsetHour, sleepNeedH } from './hormones-lv2.js';
+import { LV2, PATHWAYS, lv2Breakdown, lv2Cfg, onsetHour, sleepNeedH, varsOf } from './hormones-lv2.js';
+import { peerSlotsOf, slotOfLongKey } from './hormones.js';
 
 const MIN = 60e3;
 const HOUR = 60 * MIN;
@@ -17,7 +18,7 @@ const DAY = 24 * HOUR;
 const r3 = (x) => Math.round(x * 1000) / 1000;
 
 export const LABEL = Object.freeze({
-  sleepPressure: '睡眠压力', longingOwner: '想老大', longingSister: '想{sister}', curiositySlow: '闲得想找新鲜的', curiosityImpulse: '好奇',
+  sleepPressure: '睡眠压力', longingOwner: '想老大', longingSister: '想{sister}', longingFish: '想{fish}', longingSanmei: '想{sanmei}', curiositySlow: '闲得想找新鲜的', curiosityImpulse: '好奇',
   stress: '压力', satisfaction: '满足', alert: '警觉', boredom: '无聊', createUrge: '创作冲动', pride: '成就感', grievance: '委屈', security: '被在乎',
 });
 
@@ -69,15 +70,19 @@ export function durText(ms) {
   return `${cn(Math.floor(m / 1440))}天`;
 }
 
-const nameOf = (who, persona, sisterName) => {
+// 2026-12-16 想念按人拆开：who 是格名（sister 原来那一格 / fish 白珑的二姐 / sanmei 姐姐们的三妹）；peerNames 给了就按它叫
+const SLOT_DEFAULT = Object.freeze({ fish: '二姐', sanmei: '三妹' });
+const nameOf = (who, persona, sisterName, peerNames) => {
   if (who === 'owner') return '老大';
-  if (who === 'sister') return sisterName || (persona === 'sister' ? '妹妹' : '姐姐');
+  if (who === 'sister') return peerNames?.sister || sisterName || (persona === 'sister' ? '妹妹' : persona === 'sanmei' ? '大姐' : '姐姐');
+  if (who === 'fish' || who === 'sanmei') return peerNames?.[who] || SLOT_DEFAULT[who];
   if (who === 'group') return '群友';
 
   return '';
 };
 
-const labelOf = (v, sister) => (LABEL[v] || v).replace('{sister}', sister);
+/** 变量的名字（想念那几格换成那一位的叫法）。ctx：{ persona, sisterName, peerNames }。 */
+const labelOf = (v, ctx) => (LABEL[v] || v).replace(/\{(sister|fish|sanmei)\}/, (_, k) => nameOf(k, ctx.persona, ctx.sisterName, ctx.peerNames));
 
 /** 一组同类的事（同一条通路、同一段时间）的人话。负面的不点名家里人。 */
 function pulseText(path, n, who, ctx) {
@@ -88,7 +93,7 @@ function pulseText(path, n, who, ctx) {
   if (!p) return path;
 
   const negative = p.cls === 'social-' || p.cls === 'threat';
-  const name = negative ? '' : nameOf(who, ctx.persona, ctx.sisterName) || '人';
+  const name = negative ? '' : nameOf(who, ctx.persona, ctx.sisterName, ctx.peerNames) || '人';
   const tpl = n > 1 ? p.sayN : p.say;
   const s = tpl.replace('{n}', cn(n)).replace('{who}', name);
 
@@ -98,13 +103,13 @@ function pulseText(path, n, who, ctx) {
 function tonicText(c, now, ctx) {
   const endAt = c.ended || now;
   const dur = durText(endAt - c.from);
-  const sister = nameOf('sister', ctx.persona, ctx.sisterName);
+  const isPeer = c.var !== 'longingOwner' && peerSlotsOf(ctx.persona).some((s) => s.longKey === c.var);
+  const sister = nameOf(isPeer ? slotOfLongKey(c.var, ctx.persona) : 'sister', ctx.persona, ctx.sisterName, ctx.peerNames);
+
+  if (isPeer) return c.ended ? `之前${dur}没跟${sister}说上话攒的想念，还没落完` : `${dur}没跟${sister}说上话`; // 家里每一格（2026-12-16 按人拆开）
 
   switch (c.var) {
     case 'longingOwner': { return c.ended ? `之前${dur}没说上话攒的想念，还没落完` : `${dur}没跟老大说上话`;
-    }
-
-    case 'longingSister': { return c.ended ? `之前${dur}没跟${sister}说上话攒的想念，还没落完` : `${dur}没跟${sister}说上话`;
     }
 
     case 'boredom': { return c.ended ? '醒着时攒的闲劲，睡着后在退' : `醒着闲了${dur}`;
@@ -219,7 +224,7 @@ function amplifiers(v, dir, pulses, recById, state, now, ctx) {
   if (buf !== null && buf <= 0.95) {
     const from = pulses.map((x) => recById.get(x.cause.rec)?.info?.warmFrom).find(Boolean);
     const warm = Math.max(0, ...pulses.map((x) => recById.get(x.cause.rec)?.info?.warmth ?? 0));
-    out.push(warm >= 0.1 && from ? `刚跟${nameOf(from, ctx.persona, ctx.sisterName)}待过，没那么往心里去` : '心里踏实，没那么往心里去');
+    out.push(warm >= 0.1 && from ? `刚跟${nameOf(from, ctx.persona, ctx.sisterName, ctx.peerNames)}待过，没那么往心里去` : '心里踏实，没那么往心里去');
   }
 
   const hab = avgFactor(pulses, recById, 'habit');
@@ -237,16 +242,16 @@ function amplifiers(v, dir, pulses, recById, state, now, ctx) {
  * 「现在为什么是这样」。返回：
  * { at, persona, vars: [{ var, label, level, base, offset, causes: [{ text, contrib, n, path, kind, who, at }], amplifiers, line }],
  *   lines: [人话], sleep: { debtH, needH, phrase }, recent: [最近几笔的明细] }
- * opts：top（每项列几个原因，默认 3）、minOffset（偏离多少才列，默认 0.03）、maxVars（最多列几项，默认 6）、recent（明细几笔，默认 12）、sisterName。
+ * opts：top（每项列几个原因，默认 3）、minOffset（偏离多少才列，默认 0.03）、maxVars（最多列几项，默认 6）、recent（明细几笔，默认 12）、sisterName、
+ * peerNames（2026-12-16 { 格: 叫法 }，家里每一格各叫各的）。
  */
-export function explainState(state, now = state?.t, { top = 3, minOffset = 0.03, maxVars = 6, recent = 12, sisterName, cfg } = {}) {
+export function explainState(state, now = state?.t, { top = 3, minOffset = 0.03, maxVars = 6, recent = 12, sisterName, peerNames, cfg } = {}) {
   const L = lv2Cfg(cfg);
-  const ctx = { persona: state.persona, sisterName, off: L.utcOffsetMin, L };
-  const sister = nameOf('sister', ctx.persona, sisterName);
+  const ctx = { persona: state.persona, sisterName, peerNames, off: L.utcOffsetMin, L };
   const recById = new Map((state.records || []).map((r) => [r.id, r]));
   const vars = [];
 
-  for (const v of VARS) {
+  for (const v of varsOf(state.persona)) {
     const b = lv2Breakdown(state, v, now, L);
     const offset = b.raw - b.base;
 
@@ -277,7 +282,7 @@ export function explainState(state, now = state?.t, { top = 3, minOffset = 0.03,
       }));
     const pulses = b.parts.filter((x) => x.cause.type === 'pulse' && Math.sign(x.contrib) === dir);
     const amps = amplifiers(v, dir, pulses, recById, state, now, ctx);
-    const label = labelOf(v, sister);
+    const label = labelOf(v, ctx);
     // 往同一个方向推的放前面；往回拉的（比如委屈偏高时被夸了一下）单说「往回拉了一点」
     const same = list.filter((x) => Math.sign(x.contrib) === dir).map((x) => x.text);
     const back = list.filter((x) => Math.sign(x.contrib) !== dir).map((x) => x.text);
@@ -298,9 +303,9 @@ export function explainState(state, now = state?.t, { top = 3, minOffset = 0.03,
 }
 
 /** 一条原因记录给控制台看的样子：哪件事、哪条通路、各调节因子、变化前后、预计什么时候退回去。 */
-export function recordView(r, now, state, { persona = state?.persona, sisterName, off = LV2.utcOffsetMin } = {}) {
-  const ctx = { persona, sisterName, off };
-  const sister = nameOf('sister', persona, sisterName);
+export function recordView(r, now, state, { persona = state?.persona, sisterName, peerNames, off = LV2.utcOffsetMin } = {}) {
+  const ctx = { persona, sisterName, peerNames, off };
+  const sister = nameOf(r.who && r.who !== 'owner' && r.who !== 'group' ? r.who : 'sister', persona, sisterName, peerNames); // 2026-12-16 这一段是跟哪一位
   let text;
 
   switch (r.kind) {
@@ -311,12 +316,17 @@ export function recordView(r, now, state, { persona = state?.persona, sisterName
   }
 
   case 'tonic': {
-  text = `开始攒：${labelOf(r.var, sister)}`;
+  text = `开始攒：${labelOf(r.var, ctx)}`;
   break;
   }
 
   case 'tonic-end': {
   text = `这一段结束（${{ msg_from_owner: '跟老大说上话', msg_from_sister: `跟${sister}说上话`, sleep: '睡下了' }[r.ev] || r.ev}），攒的在退`;
+  break;
+  }
+
+  case 'split': { // 2026-12-16 想念按人拆开时补上的那一格
+  text = `${labelOf(r.var, ctx)}：${r.note || '想念按人拆开'}`;
   break;
   }
 
@@ -338,7 +348,7 @@ export function recordView(r, now, state, { persona = state?.persona, sisterName
 
   return {
     id: r.id, at: r.at, when: whenText(r.at, now, off), kind: r.kind, ev: r.ev, path: r.path, var: r.var,
-    label: r.var === 'sleepDebt' ? '欠的觉' : labelOf(r.var, sister), text, raw: r.raw, amp: r.amp, before: r.before, after: r.after,
+    label: r.var === 'sleepDebt' ? '欠的觉' : labelOf(r.var, ctx), text, raw: r.raw, amp: r.amp, before: r.before, after: r.after,
     factors, ...(r.backAt ? { backAt: r.backAt } : {}), ...(r.peakAt ? { peakAt: r.peakAt } : {}),
   };
 }

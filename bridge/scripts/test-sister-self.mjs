@@ -15,7 +15,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sister-self-'));
 let passed = 0;
 const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
 
-// ── 黑话：照妹妹的规则学（窗口够 10 条才抽、冷却、2/4/8 次考究、只存确认的解释），存她自己那份 ──
+// ── 黑话：照妹妹的规则学（窗口够数才抽、冷却、第 1/3/8 次见考究、只存确认的解释），存她自己那份 ──
 {
   const file = path.join(work, 'slang.json');
   const fishFile = path.join(work, 'fish-slang.json');
@@ -44,11 +44,11 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
   for (const x of ['a1', 'a2', 'a3']) loop.feed('group:1', '戊', x);
   await loop.idle();
   assert.equal(asks.length, 2);
-  assert.equal(researches.length, 1, '同一个词出现第 2 次才考究');
+  assert.equal(researches.length, 1, '第一次见就考究，第 2 次不再查（2026-12-03）');
   const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
   const dian = saved.find((e) => e.content === '典');
   assert.equal(dian.meaning, '太典型了');
-  assert.equal(dian.lastInferenceCount, 2);
+  assert.equal(dian.lastInferenceCount, 1);
   assert.equal(saved.find((e) => e.content === '乐').meaning, '', '没确认的不写解释');
   assert.equal(fs.readFileSync(fishFile, 'utf8'), before, '妹妹那份只读不写');
   const block = loop.block();
@@ -66,7 +66,7 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
   await bad.idle();
   assert.equal(bad.feed('group:2', 'a', '嗯嗯嗯'), true);
   await bad.idle();
-  ok('黑话：够数才抽、冷却、出现第 2 次考究、只存确认的解释；存她自己那份，妹妹那份只读；黑话表合两边查过意思的');
+  ok('黑话：够数才抽、冷却、第一次见就考究、只存确认的解释；存她自己那份，妹妹那份只读；黑话表合两边查过意思的');
 }
 
 // ── 镜子 + 我做过的事 ──
@@ -171,7 +171,8 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
 
   const sis = read('sister/sister.mjs');
   assert.match(sis, /sisterSlang\.feed\(`group:\$\{gid\}`/, '群里每条话进黑话窗口');
-  assert.match(sis, /startsWith\('group:'\) && cfg\.slang\?\.enabled !== false[\s\S]{0,200}st\.slangShown/, '群里叫醒带黑话表，变了才带');
+  assert.match(sis, /if \(cfg\.slang\?\.enabled !== false\) \{\s*try \{ const sb = sisterSlang\.block\([\s\S]{0,200}st\.slangShown/, '叫醒带黑话表（2026-12-03 起不只群里，跟妹妹一样），变了才带');
+  assert.match(sis, /surfFile: path\.join\(HERE, '\.\.', 'state', 'meme-surf\.json'\)/, '合上网上这几天在玩的');
   assert.match(sis, /st\.slangShown = null; \/\/ 2026-11-05/, '换会话重新带');
   assert.match(sis, /sisterMirror\.pickBlock\(sisterMirror\.pick\(yday, lines\)\)/, '每天第一次醒带镜子');
   assert.match(sis, /recordSelfShadow\(yday, lines\)/, '影子跟着镜子一天记一次');
@@ -218,7 +219,7 @@ const ok = (name) => { passed += 1; console.log(`✅ ${name}`); };
   const base = read('sister/persona-base.md');
   for (const w of ['【你最喜欢妹妹】', '【你傲娇】', '【你的小毛病】', '你想要的：听见妹妹说的第一句话', '【拌嘴】']) assert.ok(base.includes(w), `底子原样留着：${w}`);
   const notes = ['我身边的人', '我的日子', '怎么做到', '说话'].map((n) => read(`sister/home/脑子/笔记/${n}.md`)).join('\n');
-  for (const w of ['qq_explore', 'music_score', 'bili_search', 'novel_open', 'qq_keep_moment', 'qq_impression', '十一档', '交接.md', '陪看间隔', 'qq_mom_mailbox', '设定图全图.jpg', '群友220', '三分钟热度', '可以发条说说']) assert.ok(notes.includes(w), `笔记里有：${w}`);
+  for (const w of ['qq_explore', 'music_score', 'bili_search', 'novel_open', 'qq_keep_moment', 'qq_impression', '十一档', '交接.md', '陪看间隔', 'qq_mom_mailbox', '设定图全图.jpg', '群友237', '三分钟热度', '可以发条说说']) assert.ok(notes.includes(w), `笔记里有：${w}`);
   assert.match(p, /脑子\/笔记\/[^\n]*《我身边的人》《我的日子》《怎么做到》《说话》/, '常驻只留一句「在哪翻」');
   const sis = read('sister/sister.mjs');
   assert.match(sis, /keepBase/, '底子要不要常驻是个开关（默认影子）');

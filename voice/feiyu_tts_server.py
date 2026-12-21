@@ -1,7 +1,8 @@
 """小鲸鱼的嗓子：常驻本机的肥鱼 CosyVoice3 合成服务（只听 127.0.0.1）。
 
-服务常驻，模型不常驻：有人要说话才装进显卡（约 15～25 秒），说完空闲 5 分钟（FEIYU_IDLE_SEC）就整个卸掉，
-显卡空出来。连着说话时模型一直在，每句几秒出声。桥接调 POST /speak 拿 wav 路径。
+按需启动、用完就走：要说话时桥接 / 姐姐用 start-voice-hidden.vbs 拉起来，装模型（CPU 上约 50 秒），说完空闲
+20 秒（FEIYU_IDLE_SEC）就整个退出，内存全还回去（12-16 老大：常驻时占 15 GB 太大，原来空闲 5 分钟才退）。
+20 秒里接着来的话不用重装模型；正在合成、还有请求没回完时不退。桥接调 POST /speak 拿 wav 路径。
 声音配方写在 voices.json：用哪套权重（cute=粉丝训练的 F6 / base=原版）、参考音频和它的原文、
 变调（半音）、语速、可选的语气指令。改完 voices.json 调 POST /reload 或重启本服务就生效，不用动模型。
 
@@ -49,8 +50,16 @@ def _sf_load(path, *args, **kwargs):
 torchaudio.load = _sf_load
 
 LOCK = threading.Lock()
-STATE = {'model': None, 'weights': {}, 'loaded': None, 'voices': {}, 'spk': set(), 'last': 0.0}
-IDLE_SEC = float(os.environ.get('FEIYU_IDLE_SEC', '300'))
+STATE = {'model': None, 'weights': {}, 'loaded': None, 'voices': {}, 'spk': set(), 'last': time.time(), 'inflight': 0}
+IDLE_SEC = float(os.environ.get('FEIYU_IDLE_SEC', '20'))
+INFLIGHT = threading.Lock()
+
+
+def touch(delta=0):
+    """有请求进来 / 回完：记一下时间；delta=+1/-1 算还有几个没回完。"""
+    with INFLIGHT:
+        STATE['inflight'] += delta
+        STATE['last'] = time.time()
 
 
 def load_voices():
@@ -115,16 +124,25 @@ def unload_model():
 
 
 def idle_watch():
+    # 2026-10-25 主人：不用就关；12-16 老大：用完就走（空闲 IDLE_SEC 秒，默认 20）。没装模型（只被问过 /health）也照样退
     while True:
-        time.sleep(30)
-        if STATE['model'] is not None and time.time() - STATE['last'] > IDLE_SEC:
-            with LOCK:
-                if STATE['model'] is not None and time.time() - STATE['last'] > IDLE_SEC:
-                    unload_model()
-                    # 2026-10-25 主人：不用就关。卸了模型进程还攥着几 GB 内存，干脆整个退出；要说话时桥接 / 姐姐会再拉起来
-                    log.info('idle, service exits (started again on demand)')
-                    logging.shutdown()
-                    os._exit(0)
+        time.sleep(2)
+        with INFLIGHT:
+            idle = STATE['inflight'] == 0 and time.time() - STATE['last'] > IDLE_SEC
+        if not idle:
+            continue
+        if not LOCK.acquire(blocking=False):  # 正在合成
+            continue
+        try:
+            with INFLIGHT:
+                if STATE['inflight'] != 0 or time.time() - STATE['last'] <= IDLE_SEC:
+                    continue
+            unload_model()
+            log.info('idle %.0fs, service exits (started again on demand)', IDLE_SEC)
+            logging.shutdown()
+            os._exit(0)
+        finally:
+            LOCK.release()
 
 
 def use_weights(name):
@@ -217,11 +235,19 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        touch()  # 问一声 /health 多半紧跟着要说话，先别退
         if self.path == '/health':
             return self._json(200, {'ok': True, 'loaded': STATE['model'] is not None, 'voices': list(STATE['voices'])})
         self._json(404, {'ok': False})
 
     def do_POST(self):
+        touch(+1)
+        try:
+            self._post()
+        finally:
+            touch(-1)
+
+    def _post(self):
         try:
             n = int(self.headers.get('Content-Length') or 0)
             req = json.loads(self.rfile.read(n) or b'{}')

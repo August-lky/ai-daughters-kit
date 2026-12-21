@@ -379,8 +379,8 @@ const rejects = async (p, re, msg) => { await assert.rejects(p, (e) => { assert.
   assert.equal(quotaAfter, quotaBefore, '没碰她真的收藏次数记录');
   // 接线：她的库和次数记录在她自己的 state 里，跟小鲸鱼的 state/ 分开
   const q = read('sister', 'qq-mcp.mjs');
-  assert.match(q, /file: path\.join\(HERE, 'state', 'stickers\.json'\)/);
-  assert.match(q, /quotaFile: path\.join\(HERE, 'state', 'sticker-collect\.json'\)/);
+  assert.match(q, /file: path\.join\((?:HERE, 'state'|STATE_DIR), 'stickers\.json'\)/);
+  assert.match(q, /quotaFile: path\.join\((?:HERE, 'state'|STATE_DIR), 'sticker-collect\.json'\)/);
   assert.match(q, /const HERE = path\.dirname\(fileURLToPath\(import\.meta\.url\)\);/);
   assert.ok(!/safeFetchBuffer\(entry\.url/.test(q), '发送取图走 own-stickers（带内网防护）');
   ok('姐姐的工具：五件都注册、跟小鲸鱼同名、参数用 where / 消息号、说明干净；不碰 QQ 的失败路径说人话；她的库和次数记录在 sister/state');

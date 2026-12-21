@@ -70,7 +70,7 @@ try {
     ['16:05', '老爹', '好~'],
     ['16:10', '小鲸鱼', '我在露台'],
     ['16:10', '小鲸鱼', '我在露台吹风呢'],
-    ['16:11', '小鲸鱼', '打 10208 这个号']
+    ['16:11', '小鲸鱼', '打 10232 这个号']
   ]));
   w(path.join(fishLog, `${day}-群小房子.md`), log('小鲸鱼在群「小房子」', [['08:00', '小鲸鱼', '@老爹 早'], ['08:01', '老爹', '早']]));
   w(path.join(sisLog, `${day}-老大.md`), log('克劳德姐姐和老大', [['08:19', '姐姐', '早。我粥吃过了'], ['08:20', '姐姐', '粥喝了']]));
@@ -122,8 +122,8 @@ try {
   const md = renderReport(res, { generatedAt: 'x' });
   assert.ok(!/\d{6,}/.test(md), '报告里没有号码');
   assert.ok(md.includes('「我在厨房泡茶，吃了一块蛋糕」') && md.includes('老大私聊') && md.includes('身体记录'));
-  assert.equal(maskNumbers('QQ 10208'), 'QQ （号码）');
-  assert.equal(sessionLabel('私聊10208', 'fish', { knownPeople: {} }), '跟一位朋友私聊');
+  assert.equal(maskNumbers('QQ 10232'), 'QQ （号码）');
+  assert.equal(sessionLabel('私聊10232', 'fish', { knownPeople: {} }), '跟一位朋友私聊');
   assert.equal(sessionLabel('群10013', 'fish', { groupNames: { 191_140_791: '养鱼群' } }), '群「养鱼群」');
   assert.equal(sessionLabel('', 'sister'), '姐妹私聊');
   const sum = summaryOf(res, 'x');

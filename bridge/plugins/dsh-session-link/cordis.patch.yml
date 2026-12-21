@@ -3,4 +3,4 @@
     - id: session-link
       name: dsh-session-link
       config:
-        tokenFile: E:/qq-bridge/state/session-link-token
+        tokenFile: D:/qq-bridge/state/session-link-token

@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { LAYOUT, BASE_Y, beamPowerAt, beamSeaFade } from './logic.js';
 import { lighthouseParts, lensParts, towerTop } from './scene-parts.js';
+import { LIFT } from './plan-design.js';
+import { liftFrame, liftSpan } from './lift.js'; // 2026-12-19 直通电梯的玻璃
 import { buildScenery, partGeometry } from './build.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -92,6 +94,12 @@ export function createLighthouse(scene) {
   const glass = new THREE.Mesh(new THREE.CylinderGeometry(2.66, 2.66, 2.95, 24, 1, true), new THREE.MeshLambertMaterial({ color: '#f3e8b0', transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide }));
   glass.position.set(0, gy + 2.3, 0); glass.name = 'lighthouse:glass'; glass.renderOrder = 2;
   group.add(glass);
+
+  // 2026-12-19 电梯井道的玻璃：淡蓝半透明，看得见里面的轿厢
+  const ls = liftSpan(), lf = liftFrame();
+  const liftGlass = new THREE.Mesh(new THREE.BoxGeometry(LIFT.w - 0.04, ls.y1 - ls.y0 - 0.1, LIFT.d - 0.04), new THREE.MeshLambertMaterial({ color: '#cfe6ee', transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }));
+  liftGlass.position.set(lf.c[0], (ls.y0 + ls.y1) / 2, lf.c[1]); liftGlass.rotation.y = lf.yaw; liftGlass.name = 'lighthouse:liftGlass'; liftGlass.renderOrder = 2;
+  group.add(liftGlass);
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.62, 16, 10), new THREE.MeshBasicMaterial({ color: '#7a6a40' }));
   lamp.position.set(0, gy + 2.15, 0); lamp.name = 'lighthouse:lamp';
   group.add(lamp);

@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Browser, cdpHost } from './cdp.js';
 import * as L from './locators.js';
+import { OFFSCREEN_ARGS } from './edge-use.js';
 
 export const SISTER = {
   profile: path.join(os.homedir(), '.dsh', 'douyin-browser-sister', 'profile'),
@@ -18,8 +19,30 @@ export const SISTER = {
 export const EDGE_EXE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 
 export function edgeArgs({ profile, port, url = 'about:blank', extraArgs = [] }) {
+  // 2026-12-07 老爹：窗口开在屏幕外，不上前台（不最小化，最小化就不出画面了，见 edge-use.js）
   return [...extraArgs, `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check',
-    '--autoplay-policy=no-user-gesture-required', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', url];
+    '--autoplay-policy=no-user-gesture-required', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...OFFSCREEN_ARGS, url];
+}
+
+/** 姐姐闲着就把她的 Edge 整个正常关掉（2026-12-07 老爹：刷抖音了才开）。已经关了也算成。 */
+export async function closeEdge({ port = SISTER.port, connect = Browser.connect, aliveImpl = alive, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+  try { const browser = await connect(port); await browser.send('Browser.close', {}, undefined, { timeoutMs: 5000 }).catch(() => {}); browser.close(); } catch { /* 已经关了 */ }
+
+  for (let i = 0; i < 15; i++) { if (!await aliveImpl(port)) return true; await sleep(1000); }
+
+  return false;
+}
+
+/** 要用的时候把 Edge 叫起来：没开就起一个，私信窗口和刷视频窗口都挂上（openWatch）。开着就什么都不做。 */
+export async function wakeEdge({ profile = SISTER.profile, port = SISTER.port, extraArgs = [], aliveImpl = alive, keepChat = ensureChat, windows = ensureWindows, connect = Browser.connect, openWatch = true } = {}) {
+  if (await aliveImpl(port)) return { started: false };
+
+  // 起 Edge，第一个窗口当私信窗口（不多留一个空白页），再把刷视频窗口挂上
+  const out = await keepChat({ profile, port, extraArgs, connect });
+  // 刚起来调试口偶尔还连不上：隔 2 秒再试一次
+  await windows({ port, connect, openWatch }).catch(async () => { await new Promise(r => setTimeout(r, 2000)); return windows({ port, connect, openWatch }); });
+
+  return { started: Boolean(out?.started) };
 }
 
 export async function alive(port, fetchImpl = fetch) {

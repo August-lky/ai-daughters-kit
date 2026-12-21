@@ -96,6 +96,24 @@ const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-home-
   ok('ruarua 尾巴：妹妹能撸，姐姐那边不给；家页只有妹妹那行有按钮');
 }
 
+// ③c 2026-12-16 老大：白珑有龙尾巴和翅膀，也能 ruarua（翅膀只有她有）
+{
+  const root = tmp();
+  let r = await ownerAct(root, { action: 'touch', to: 'sanmei', kind: 'ruarua_tail' }, { waitWakeMs: 0 });
+  assert.ok(r.ok && /龙尾巴/.test(r.text) && /鳞片/.test(r.text), r.text);
+  r = await ownerAct(root, { action: 'touch', to: 'sanmei', kind: 'ruarua_wings' }, { waitWakeMs: 0 });
+  assert.ok(r.ok && /翅膀/.test(r.text), r.text);
+  r = await ownerAct(root, { action: 'touch', to: 'fish', kind: 'ruarua_wings' }, { waitWakeMs: 0 });
+  assert.deepEqual([r.ok, r.text], [false, '她没有翅膀'], '二姐没有翅膀');
+  r = await ownerAct(root, { action: 'touch', to: 'sister', kind: 'ruarua_wings' }, { waitWakeMs: 0 });
+  assert.equal(r.ok, false, '大姐也没有');
+  r = await ownerAct(root, { action: 'touch', to: 'fish', kind: 'ruarua_tail' }, { waitWakeMs: 0 });
+  assert.ok(r.ok && /大尾巴/.test(r.text) && !/龙/.test(r.text), '二姐的还是原来那句');
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'home.html'), 'utf8');
+  assert.ok(html.includes("if (w === 'sanmei') row.append(btn('ruarua 尾巴'") && html.includes("'ruarua 翅膀'"), '家页白珑那行有两个按钮');
+  ok('ruarua 白珑的龙尾巴、翅膀：说法按人分，翅膀只有她有，家页她那行两个按钮');
+}
+
 // ④ 接线：控制台要令牌 + confirm；页面有「老大在家」且不拼 HTML；两边工具都有 wash / heat
 {
   const con = fs.readFileSync(path.join(ROOT, 'src', 'daughters-console.js'), 'utf8');
@@ -140,7 +158,13 @@ const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-home-
   await ownerAct(root, { action: 'leave' });
   assert.equal(ownerHere(root), null, '出门了就不在家');
   assert.ok(!/老爹在家/.test(lookAround(root, 'fish', Date.now())));
-  assert.equal(ownerHere(root, Date.now() + 4 * 3600e3), null, '三个钟头没动静也算出门');
+  // 2026-12-02 老大：没说出门就在家，三个钟头没点东西不再算出门；她们那边不替他说还在那间屋干那件事
+  await ownerAct(root, { action: 'go', room: 'reading' });
+  assert.equal(ownerHere(root, Date.now() + 4 * 3600e3)?.room, 'reading', '四个钟头没点东西，还算在家');
+  assert.match(lookAround(root, 'fish', Date.now() + 4 * 3600e3), /老爹在家（没说出门；家里最后记的是(今天|昨天) \d\d:\d\d 在.+，之后没再记）/);
+  assert.match(lookAround(root, 'fish', Date.now()), /老爹在家，在.+（/, '刚点过的照写在哪间屋');
+  await ownerAct(root, { action: 'leave' });
+  assert.equal(ownerHere(root, Date.now() + 4 * 3600e3), null, '点了出门才不在家');
   // 2026-11-11 上班 / 下班
   r = await ownerAct(root, { action: 'work' });
   assert.ok(r.ok && /上班/.test(r.text), r.text);
@@ -149,14 +173,14 @@ const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-home-
   assert.match(ownerPresenceLine(root, 'sister'), /^【老大】家里记的：今天 \d\d:\d\d 去上班了/);
   assert.match(readOwnerEvents(root, 'fish', 0).at(-1).text, /\{老爹\}上班去了/);
   assert.equal(homeSnapshot(root, Date.now()).ownerOut.out, 'work', '控制台快照带上在上班');
-  assert.match(ownerPresenceLine(root, 'fish', Date.now() + 13 * 3600e3), /家里记的：(今天|昨天) \d\d:\d\d 去上班了，之后没再记。/, '上班 12 个钟头还没点，补一句之后没再记');
+  assert.match(ownerPresenceLine(root, 'fish', Date.now() + 16 * 3600e3), /家里记的：(今天|昨天) \d\d:\d\d 去上班了，之后没再记。/, '上班 15 个钟头还没点（12-18 996 改的），补一句之后没再记');
   r = await ownerAct(root, { action: 'offwork' });
   assert.ok(r.ok && /下班/.test(r.text), r.text);
-  assert.match(ownerPresenceLine(root, 'fish'), /^【老爹】家里记的：今天 \d\d:\d\d 下班了，在回家路上。这阵子：.*\d\d:\d\d 下班了，在回家路上。$/);
+  assert.match(ownerPresenceLine(root, 'fish'), /^【老爹】家里记的：今天 \d\d:\d\d 下班了，在回家路上。他这会儿穿着上班那身：[^。]+。这阵子：.*\d\d:\d\d 下班了，在回家路上。$/); // 2026-12-19 加了穿着
   assert.equal(ownerOut(root, Date.now() + 3 * 3600e3), null, '下班路上算到 2 个钟头');
   r = await ownerAct(root, { action: 'go', room: 'living', why: '回家了' });
   assert.equal(ownerOut(root), null, '回家了就不在路上了');
-  assert.match(ownerPresenceLine(root, 'fish'), /^【老爹】家里记的：今天 \d\d:\d\d 在圆客厅。这阵子：.*下班了，在回家路上；\d\d:\d\d 回家了，在圆客厅。$/);
+  assert.match(ownerPresenceLine(root, 'fish'), /^【老爹】家里记的：今天 \d\d:\d\d 在圆客厅。(?:他这会儿穿着[^。]+。)?这阵子：.*下班了，在回家路上；\d\d:\d\d 回家了，在圆客厅。$/);
   ok('老爹在家：厨房全开（添、做、想吃）、不认识的动作不做、字条、守灯日志、回家出门；她俩看得见，妹妹叫老爹、姐姐叫老大');
 }
 
@@ -227,6 +251,27 @@ const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-home-
   for (const leak of ['咕噜肉炒好了，三份。头一盘是她的，汁多留了一勺，老爹那份晚上热。发到小房子的话：', '交接写好了，下面这两行发到小房子：', '我翻了守灯日志，在小房子里回了她三句：', '我把这三句发给她了，第三句说书签已经夹上，让她歇口茶：']) assert.equal(dropLeakedThought(leak), '', `交代发了哪几句的拦下：${leak}`);
   for (const talk of ['她回了我三句：', '老爹发了两句：', '还有两件事：', '《半只耳朵》扉页，你10月27号自己放上去的，老大那句：', '发到小房子的话我看见了', '我发了三句']) assert.equal(dropLeakedThought(talk), talk, `正常说话不拦：${talk}`);
   for (const talk of ['她说的话：', '老爹说的话：', '这个发给你：', '嗯，发给你：', '回给老爹的话我写好了', '发给妹妹的话，她看了吗', '回复：好的']) assert.equal(dropLeakedThought(talk), talk, `正常说话不拦：${talk}`);
+
+  // 2026-12-16 写交接时把给自己的汇报发出去了：点名交接文件、「这一轮我什么都没往外发」那行起都不发；前面真要说的照发
+  const handoff = routeReply('嗯，你忙你的，下班早点回\n今天阵雪，伞拿好\n交接也写好了，在《交接.md》最上面，新加了 12-16 16:44 这一段。主要几件：\n- 守灯排班', 'owner');
+  assert.deepEqual(handoff.sends.map((s) => s.line), ['嗯，你忙你的，下班早点回', '今天阵雪，伞拿好'], '交接汇报那行起不发（12-16 私聊）');
+  assert.deepEqual(routeReply('这一轮我什么都没往外发。她刚回了「好，不跑，我慢慢爬」\n我还坐在灯室的橘椅上', 'fish').sends, [], '「这一轮什么都没发」那行起不发（12-16 小房子）');
+  // 12-16 用完工具写的小结（16:55、18:12 两回）：那行起不发，前面真要说的照发
+  assert.deepEqual(routeReply('那饭归珑珑，我不抢了\n我跟她们说好了：我下楼淘米，淘完交给珑珑焖，妹妹守着灯。\n灯是 16:53 点的：妹妹数到三，我按的', 'group:1').sends.map((x) => x.line), ['那饭归珑珑，我不抢了'], '「我跟她们说好了：」那行起不发');
+  assert.deepEqual(routeReply('我在消息里应了「炒饭也归你」，周一早上的蛋炒饭都交给珑珑了。\n今晚的面不用下了\n碗筷和两口锅我刚洗完，归位了。', 'group:1').sends, [], '「我在消息里应了」那行起不发');
+  for (const talk of ['我跟她们说好了，周日四个人一块吃', '跟她们说了你晚点到', '你在消息里说的那个我看到了']) assert.equal(dropLeakedThought(talk), talk, `正常的话不拦：${talk}`);
+  for (const talk of ['这轮还是没发出去，私信最新还停在 19:14 那三张', '这一轮你先出', '守灯交接写好了，你看一眼']) assert.equal(dropLeakedThought(talk), talk, `正常的话不拦：${talk}`);
+
+  // 12-17 岛上走完照抄工具的路线和到点；带「要换新会话了」那一轮改完交接写的小结
+  assert.equal(dropLeakedThought('我带着鲸鲸和皎皎进城了。从灯塔门廊出发，过桥、码头、集市，往公园的许愿池走，大概 08:52 到。三枚硬币都揣在兜里了。'), '', '照抄工具的路线到点拦下');
+  for (const talk of ['我扒的是30到75秒，副歌大概0:36到0:59最响', '我这会儿在一楼卫生间，五分钟就出来。粥大概 19:39 好，好了我喊她。', '大概十点二十到，你先坐', '从码头出发，走过来七分钟']) assert.equal(dropLeakedThought(talk), talk, `正常的话不拦：${talk}`);
+  const rot = '交接写好了，换会话也接得上。人还在往公园走，鲸鲸在池边等，皎皎从码头过来。';
+  assert.deepEqual(routeReply(`鲸鲸，我马上到
+${rot}
+心情：踏实`, 'group:1', {}, { rotateTurn: true }).sends.map((x) => x.line), ['鲸鲸，我马上到'], '换会话那一轮：说到交接那行起不发，前面照发');
+  assert.equal(routeReply(`${rot}
+心情：踏实`, 'group:1', {}, { rotateTurn: true }).moodSpec, '踏实', '换会话那一轮：心情行照认');
+  assert.deepEqual(routeReply('守灯交接写好了，你看一眼', 'group:1').sends.map((x) => x.line), ['守灯交接写好了，你看一眼'], '平常说守灯交接照发');
 
   const lurkNo = routeReply('外人在聊猫，不用插话\n\n[不回]\n\n心情：踏实', 'group:1', {}, { lurk: true });
   assert.deepEqual(lurkNo.sends, [], '路过时写了 [不回]：前面的心里话不发（M54）');
@@ -324,3 +369,19 @@ const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-home-
 }
 
 console.log(`全部通过：${passed} 组`);
+
+{ // 2026-12-18 老爹作息：996 写成一句固定的话，三人醒来【老爹】那行最前面
+  const { ownerRoutineText, ownerPresenceLine: line } = await import('../src/home.js');
+  const fsx = await import('node:fs'), osx = await import('node:os'), px = await import('node:path');
+  const root = fsx.mkdtempSync(px.join(osx.tmpdir(), 'routine-'));
+  fsx.mkdirSync(px.join(root, '共享', '家'), { recursive: true });
+  fsx.writeFileSync(px.join(root, '共享', '家', '老爹作息.json'), JSON.stringify({ workDays: [1, 2, 3, 4, 5, 6], leave: '八点', back: '晚上十点左右', workdayMeals: '在公司吃，不用备他的饭', offdayMeals: '在家，一块吃饭' }));
+  const fri = Date.parse('2026-12-18T04:00:00Z'), sun = Date.parse('2026-12-20T04:00:00Z');
+  const a = ownerRoutineText(root, '老爹', fri), b = ownerRoutineText(root, '老爹', sun);
+  if (!/周一到周六上班.*不用备他的饭；周日在家/.test(a) || !/今天周五，上班/.test(a)) throw new Error(a);
+  if (!/今天周日，他休息/.test(b)) throw new Error(b);
+  for (const who of ['fish', 'sister', 'sanmei']) if (!line(root, who, fri).includes('不用备他的饭')) throw new Error(`${who} 没带上作息`);
+  if (ownerRoutineText(px.join(root, 'nope')) !== '') throw new Error('没有作息文件就不说');
+  fsx.rmSync(root, { recursive: true, force: true });
+  console.log('✅ 老爹作息：三人都带上，周日说休息，没文件不说');
+}

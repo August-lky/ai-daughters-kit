@@ -30,10 +30,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  BEHAVIORS, appraise, createState, feltLine, hazards, interestList, interestMatch, levels, makeRng, mergeCfg, roll, step, upgradeState,
+  BEHAVIORS, appraise, behaviorsOf, createState, feltLine, hazards, interestList, interestMatch, levels, makeRng, mergeCfg, peerSlotsOf, roll, slotOfEvent, slotTpl, step, upgradeState,
 } from './hormones.js';
 import { createLv2State, lv2Levels, stepLv2, upgradeLv2State } from './hormones-lv2.js';
-export const LV2_LIVE_VARS = Object.freeze(['longingOwner', 'longingSister', 'curiositySlow', 'curiosityImpulse', 'stress', 'satisfaction', 'alert', 'boredom', 'createUrge', 'pride', 'grievance', 'security']);
+import { nameOf as residentNameOf } from './residents.js';
+// 2026-12-16 想念按人拆开：末尾加想二姐（白珑）、想三妹（大姐、二姐）；对齐数没单独配的照原来那格（longingSister）
+export const LV2_LIVE_VARS = Object.freeze(['longingOwner', 'longingSister', 'curiositySlow', 'curiosityImpulse', 'stress', 'satisfaction', 'alert', 'boredom', 'createUrge', 'pride', 'grievance', 'security', 'longingFish', 'longingSanmei']);
+/** 她嘴里家里每一格叫什么：{ 格: 叫法 }（小鲸鱼：姐姐 / 三妹；姐姐：妹妹 / 三妹；白珑：大姐 / 二姐）。 */
+export const peerNamesOf = (who) => Object.fromEntries(peerSlotsOf(who).map((s) => [s.slot, residentNameOf(s.sib, who) || '姐妹']));
 import { explainState } from './hormone-causes.js';
 
 const MIN = 60e3;
@@ -86,13 +90,14 @@ export function createHormoneShadow({
   lv2 = true, lv2MaxBytes = 8 * 1024 * 1024, causesMaxBytes = 4 * 1024 * 1024,
   lv2Live = null, // 2026-11-26 老大「激素二代替老模型」：{ enabled, offsets: { 变量: 对齐数 } }，见 applyLv2Live
 } = {}) {
-  if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (who !== 'fish' && who !== 'sister' && who !== 'sanmei') throw new Error(`who 只能是 fish 或 sister（或 sanmei）：${who}`); // 2026-12-16 白珑
 
   const C = Object.assign(mergeCfg(cfg), { __merged: true });
   const skew = () => { try { return Number(skewMs()) || 0; } catch { return 0; } };
 
   const real = (hostMs) => hostMs - skew();
-  const name = sisterName || (who === 'fish' ? '姐姐' : '妹妹');
+  const peerNames = peerNamesOf(who); // 2026-12-16 每一格各叫各的
+  const name = (who === 'sanmei' ? peerNames.sister : sisterName) || (who === 'fish' ? '姐姐' : '妹妹'); // 原来那一格的叫法（白珑原来传的是「姐姐们」，拆开后这格是大姐）
   const stateFile = path.join(stateDir, `hormones-${who}.json`);
   const logFile = path.join(stateDir, `hormones-${who}.jsonl`);
   const defaultSeed = [...`hormones-${who}`].reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0, 7);
@@ -111,6 +116,8 @@ export function createHormoneShadow({
     logDay: saved?.shadow?.logDay || '',
   };
   const rng = makeRng(sh.rng);
+  // 2026-12-16 新加的几格找人另用一路随机数（原来那十样的抽签跟以前一模一样）
+  const rngX = makeRng(Number(saved?.shadow?.rngX) || ((sh.rng ^ 0x9e3779b9) >>> 0) || 1);
   let pendingTypes = [];
   const pendingAp = new Set();
 
@@ -124,7 +131,7 @@ export function createHormoneShadow({
   if (lv2 !== false) {
     try {
       const saved2 = readJson(lv2StateFile);
-      l2 = upgradeLv2State(saved2?.state) || createLv2State({ now: hs.t, persona: who, asleep: hs.asleep, sleepLog: hs.sleepLog, seed: hs.h });
+      l2 = upgradeLv2State(saved2?.state) || createLv2State({ now: hs.t, persona: who, asleep: hs.asleep, sleepLog: hs.sleepLog, seed: hs.h }); // 老格式（家里只有一格）在这里自动拆
       l2Written = saved2?.state ? Number(saved2.written) || 0 : 0;
     } catch (error) { onError(error); l2 = null; }
   }
@@ -158,21 +165,21 @@ export function createHormoneShadow({
         l2Written = fresh.at(-1).id;
       }
 
-      writeJsonAtomic(lv2StateFile, { at: row.at, written: l2Written, explain: explainState(l2, l2.t, { sisterName: name }), state: l2 });
+      writeJsonAtomic(lv2StateFile, { at: row.at, written: l2Written, explain: explainState(l2, l2.t, { sisterName: name, peerNames }), state: l2 });
     } catch (error) { onError(error); }
   };
 
   const save = () => {
     try {
       fs.mkdirSync(stateDir, { recursive: true });
-      writeJsonAtomic(stateFile, { hormones: hs, shadow: { ...sh, rng: rng.state() } });
+      writeJsonAtomic(stateFile, { hormones: hs, shadow: { ...sh, rng: rng.state(), rngX: rngX.state() } });
     } catch (error) { onError(error); }
   };
 
-  /** 真实的来往会清掉「本来会发」的虚拟没回条数。 */
-  const resetVirtualOnContact = (type) => {
+  /** 真实的来往会清掉「本来会发」的虚拟没回条数（姐妹那边只清来消息的那一位）。 */
+  const resetVirtualOnContact = (type, ev) => {
     if (type === 'msg_from_owner' && sh.virtual.ownerPing) sh.virtual.ownerPing.unanswered = 0;
-    if (type === 'msg_from_sister' && sh.virtual.sisterPing) sh.virtual.sisterPing.unanswered = 0;
+    if (type === 'msg_from_sister') { const b = slotOfEvent(who, ev).ping; if (sh.virtual[b]) sh.virtual[b].unanswered = 0; }
   };
 
   function rotateIfNeeded(day) {
@@ -213,7 +220,7 @@ export function createHormoneShadow({
       const lv = lv2Levels(l2);
       const off = lv2Live.offsets || {};
 
-      for (const k of LV2_LIVE_VARS) if (Number.isFinite(lv[k])) hs.h[k] = Math.max(0, Math.min(1, lv[k] + (Number(off[k]) || 0)));
+      for (const k of LV2_LIVE_VARS) if (Number.isFinite(lv[k])) hs.h[k] = Math.max(0, Math.min(1, lv[k] + (Number(off[k] ?? off[slotTpl(k)]) || 0)));
     } catch (error) { onError(error); }
   }
 
@@ -225,7 +232,7 @@ export function createHormoneShadow({
     setInterests(list) {
       interests = interestList(list);
     },
-    /** 2026-11-26 亲近度 { owner, sister }（0～1）：进想念的涨速（hormones.js bondMulOf）。 */
+    /** 2026-11-26 亲近度 { owner, sister }（0～1）：进想念的涨速（hormones.js bondMulOf）。12-16 起键是格名（sister / fish / sanmei），没给的格当 1。 */
     setBondClose(close) {
       hs.bondClose = close && typeof close === 'object' ? { ...close } : undefined;
     },
@@ -250,7 +257,7 @@ export function createHormoneShadow({
 
         // 文字只在这一步里用来认关键词，状态和日志里都不存（日志只记强度标签）
         hs = step(hs, { now: Math.max(hs.t, at), events: [ev] }, C);
-        resetVirtualOnContact(event.type);
+        resetVirtualOnContact(event.type, event);
         pendingTypes.push(event.type);
         feedLv2(ev); // 同一个事件也喂一份给 lv2（自己 try，出错不影响上面）
         applyLv2Live();
@@ -280,10 +287,11 @@ export function createHormoneShadow({
 
         const dtMin = Math.min(10, Math.max(1, sh.lastLineAt ? (nowHost - sh.lastLineAt) / MIN : (now - prevT) / MIN || 1));
         const hz = hazards(hs, { dtMin, virtual: sh.virtual }, C);
-        const would = roll(hz, rng);
+        const would = roll(hz, rng, rngX);
+        const pings = new Set(['ownerPing', ...peerSlotsOf(who).map((s) => s.ping)]);
 
         for (const b of would) {
-          if (b === 'ownerPing' || b === 'sisterPing') {
+          if (pings.has(b)) {
             const v = sh.virtual[b] || (sh.virtual[b] = { lastSent: 0, unanswered: 0 });
             v.lastSent = now;
             v.unanswered += 1;
@@ -292,7 +300,7 @@ export function createHormoneShadow({
           }
         }
 
-        const felt = feltLine(hs, sh.felt, C, { sisterName: name });
+        const felt = feltLine(hs, sh.felt, C, { sisterName: name, peerNames });
         sh.felt = { active: felt.active, shown: felt.shown };
         const L = levels(hs, C);
         const stamp = bjStamp(now);
@@ -302,8 +310,8 @@ export function createHormoneShadow({
           day: stamp.day,
           asleep: hs.asleep,
           lv: Object.fromEntries(Object.entries(L).map(([k, x]) => [k, r3(x)])),
-          p: Object.fromEntries(BEHAVIORS.map((b) => [b, r5(hz[b].p)])),
-          why: Object.fromEntries(BEHAVIORS.filter((b) => hz[b].why).map((b) => [b, hz[b].why])),
+          p: Object.fromEntries(behaviorsOf(who).map((b) => [b, r5(hz[b].p)])),
+          why: Object.fromEntries(behaviorsOf(who).filter((b) => hz[b].why).map((b) => [b, hz[b].why])),
           would,
           felt: felt.line,
           ev: pendingTypes,
@@ -336,7 +344,7 @@ export function createHormoneShadow({
     },
     /** lv2 影子通道的快照：状态副本、水平、「现在为什么是这样」（lv2 没开 / 出错返回 null）。 */
     lv2Snapshot() {
-      try { return l2 ? { state: structuredClone(l2), levels: lv2Levels(l2), explain: explainState(l2, l2.t, { sisterName: name }) } : null; } catch (error) { onError(error); return null; }
+      try { return l2 ? { state: structuredClone(l2), levels: lv2Levels(l2), explain: explainState(l2, l2.t, { sisterName: name, peerNames }) } : null; } catch (error) { onError(error); return null; }
     },
     lv2StateFile,
     causesFile,
@@ -356,12 +364,28 @@ const LABEL = {
   sleepy: '困', longingOwner: '想老大', longingSister: '想姐妹', curiosity: '好奇', stress: '压力', satisfaction: '满足', alert: '警觉',
   boredom: '无聊', security: '被在乎', securityBase: '被在乎基线', createUrge: '创作冲动', pride: '成就感', grievance: '委屈',
   guard: '戒备(面子)', focus: '专注(沉浸)', driveOwner: '想老大的驱力', driveSister: '想姐妹的驱力',
+  longingFish: '想二姐', longingSanmei: '想三妹', driveFish: '想二姐的驱力', driveSanmei: '想三妹的驱力', // 2026-12-16
 };
-const DRIVE_BEHAVIORS = ['ownerPing', 'sisterPing'];
+const DRIVE_BEHAVIORS = ['ownerPing', 'sisterPing', 'fishPing', 'sanmeiPing'];
 const BEHAVIOR_LABEL = {
   ownerPing: '找老大', sisterPing: '找姐妹', groupChat: '水群', explore: '去逛',
   journal: '写碎碎念/日记', novel: '写小说', post: '发说说', sticker: '发表情', peekOwner: '看老大电脑', nap: '打盹',
+  fishPing: '找二姐', sanmeiPing: '找三妹', // 2026-12-16
 };
+/** 2026-12-16 想念按人拆开：按她是谁把「想姐妹 / 找姐妹」说成那一位（日志文件名 hormones-<谁>.jsonl 认人；认不出照旧）。 */
+function labelsFor(file) {
+  const who = /hormones-(fish|sister|sanmei)\b/.exec(path.basename(String(file)))?.[1];
+
+  if (!who) return { lv: LABEL, b: BEHAVIOR_LABEL };
+
+  const n = peerNamesOf(who);
+  const lv = { ...LABEL };
+  const b = { ...BEHAVIOR_LABEL };
+
+  for (const sl of peerSlotsOf(who)) { lv[sl.longKey] = `想${n[sl.slot]}`; lv[sl.drive] = `想${n[sl.slot]}的驱力`; b[sl.ping] = `找${n[sl.slot]}`; }
+
+  return { lv, b };
+}
 
 function logFilesFor(file, day) {
   const dir = path.dirname(file);
@@ -423,6 +447,8 @@ export function summarize(file, day) {
   if (rows.length === 0) return empty;
 
   const hourOf = (r) => Number(String(r.bj).slice(11, 13));
+  const { lv: LBL, b: BLBL } = labelsFor(file);
+  const BEH = [...BEHAVIORS, ...['fishPing', 'sanmeiPing'].filter((b) => rows.some((r) => Number.isFinite(r.p?.[b])))];
   // 老日志里没有的新项不列；满足、警觉没启用时一整天都是常数，也不列出来
   const lvKeys = Object.keys(LABEL).filter((k) => rows.some((r) => Number.isFinite(r.lv?.[k])))
     .filter((k) => !['satisfaction', 'alert'].includes(k) || new Set(rows.map((r) => r.lv?.[k])).size > 1);
@@ -449,7 +475,7 @@ export function summarize(file, day) {
   const expected = {};
   const wouldByHour = {};
 
-  for (const b of BEHAVIORS) {
+  for (const b of BEH) {
     would[b] = rows.filter((r) => (r.would || []).includes(b)).length;
     expected[b] = Math.round(rows.reduce((s, r) => s + (Number(r.p?.[b]) || 0), 0) * 10) / 10;
     wouldByHour[b] = Array.from({ length: 24 }, (_, h) => rows.filter((r) => hourOf(r) === h && (r.would || []).includes(b)).length);
@@ -464,7 +490,7 @@ export function summarize(file, day) {
 
   const drive = {};
 
-  for (const b of DRIVE_BEHAVIORS) {
+  for (const b of DRIVE_BEHAVIORS.filter((x) => BEH.includes(x))) {
     const dr = rows.filter((r) => r.why?.[b] === 'drive');
     drive[b] = { minutes: dr.length, would: dr.filter((r) => (r.would || []).includes(b)).length };
   }
@@ -472,14 +498,14 @@ export function summarize(file, day) {
   const awakeMinutes = rows.filter((r) => !r.asleep).length;
 
   const lines = [`${day}：记了 ${rows.length} 分钟，醒着约 ${Math.round(awakeMinutes / 6) / 10} 小时。`];
-  lines.push(`本来会：${  BEHAVIORS.map((b) => {
+  lines.push(`本来会：${  BEH.map((b) => {
     const hours = wouldByHour[b].map((n, h) => (n ? h : -1)).filter((h) => h >= 0);
 
-    return `${BEHAVIOR_LABEL[b]} ${would[b]} 次${hours.length > 0 ? `（${hourRanges(hours)}）` : ''}`;
+    return `${BLBL[b]} ${would[b]} 次${hours.length > 0 ? `（${hourRanges(hours)}）` : ''}`;
   }).join('，')  }。`);
-  lines.push(`各项（最低～最高，平均，最高在几点）：${  lvKeys.map((k) => `${LABEL[k]} ${levelsOut[k].min}～${levelsOut[k].max}，${levelsOut[k].mean}，${levelsOut[k].maxAt}`).join('；')  }。`);
-  if (DRIVE_BEHAVIORS.some((b) => drive[b].minutes > 0)) {
-    lines.push(`想念到了憋不住的程度：${DRIVE_BEHAVIORS.filter((b) => drive[b].minutes > 0).map((b) => `${BEHAVIOR_LABEL[b]} ${drive[b].minutes} 分钟（本来会 ${drive[b].would} 次）`).join('，')}。`);
+  lines.push(`各项（最低～最高，平均，最高在几点）：${  lvKeys.map((k) => `${LBL[k]} ${levelsOut[k].min}～${levelsOut[k].max}，${levelsOut[k].mean}，${levelsOut[k].maxAt}`).join('；')  }。`);
+  if (Object.keys(drive).some((b) => drive[b].minutes > 0)) {
+    lines.push(`想念到了憋不住的程度：${Object.keys(drive).filter((b) => drive[b].minutes > 0).map((b) => `${BLBL[b]} ${drive[b].minutes} 分钟（本来会 ${drive[b].would} 次）`).join('，')}。`);
   }
 
   const feltTop = Object.entries(felt).sort((a, b) => b[1] - a[1]).slice(0, 4);

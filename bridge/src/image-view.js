@@ -439,7 +439,8 @@ async function viewImageNow(buf, {
 
 // 2026-11-05 新眼睛影子（src/eyes.js）：老路照常给她看，新眼睛背地里再看一遍，只记差别和花费。
 // 只在正式进程里跑（测试脚本不写 logs/）；一次只跑一个，忙着就跳过这张，不拖慢她看图。
-const SHADOW_WHO = { 'bridge.js': 'fish', 'mcp-snowluma-safe.js': 'fish', 'sister.mjs': 'sister', 'qq-mcp.mjs': 'sister' }[path.basename(process.argv[1] || '')];
+const SHADOW_WHO = path.basename(process.argv[1] || '') === 'qq-mcp.mjs' && String(process.env.QQ_MCP_WHO ?? '').trim() === 'sanmei' ? 'sanmei' // 2026-12-16 白珑的工具进程也是 qq-mcp.mjs
+  : { 'bridge.js': 'fish', 'mcp-snowluma-safe.js': 'fish', 'sister.mjs': 'sister', 'qq-mcp.mjs': 'sister', 'sanmei.mjs': 'sanmei' }[path.basename(process.argv[1] || '')];
 let shadowBusy = false;
 // 返回影子那一行的 Promise（眼睛器官等它看完把差别一起记上）；没跑影子返回 null。
 // 2026-11-27 动图已经走新眼睛，影子默认不跑了（EYES_SHADOW=1 才跑，对比用）。

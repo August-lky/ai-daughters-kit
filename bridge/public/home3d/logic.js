@@ -245,6 +245,10 @@ export function clothKindOf(name) {
  * 西边两把一前一后都朝着南边的海，橘的姐姐在前（方位角 222）、蓝的妹妹在后（302），中间（262）一张小圆几。
  */
 export const LAMP_RECLINE = Object.freeze({ r: 2, sister: 222, fish: 302, table: 262, tableR: 2.2, out: 12 });
+/** 12-16 三妹在灯室的白懒人沙发：东南边贴着玻璃、扫地机座南边，离梯子口到外廊门那条路 0.3 米多。 */
+export const LAMP_BEANBAG = Object.freeze((() => { const az = 140, r = 2.28, a = (az * Math.PI) / 180, r3 = (v) => Math.round(v * 1000) / 1000;
+
+  return { az, r, x: r3(Math.sin(a) * r), z: r3(-Math.cos(a) * r), size: 0.32 }; })());
 export const lampSeatOf = (who) => { const az = LAMP_RECLINE[who], a = (az * Math.PI) / 180, r2 = (v) => Math.round(v * 1000) / 1000;
 
   return [r2(Math.sin(a) * LAMP_RECLINE.r), r2(-Math.cos(a) * LAMP_RECLINE.r), (az - 90 + LAMP_RECLINE.out + 360) % 360]; };
@@ -262,44 +266,160 @@ const lampBedLie = () => { const a = (LAMP_BED.face * Math.PI) / 180, k = 0.15, 
 
   return [r3(LAMP_BED.x + Math.sin(a) * k), r3(LAMP_BED.z - Math.cos(a) * k)]; };
 
-/** 躺椅放没放倒（2026-11-12）：{ 'watchRoom:sister': true, 'lamp:fish': false ... }。坐在自己那把上、放倒了（lean）或睡着了就是放倒。 */
-export function reclineOf(whereMap) {
+/** 躺椅放没放倒（2026-11-12）：{ 'watchRoom:sister': true, 'lamp:fish': false ... }。坐在自己那把上、放倒了（lean）或睡着了就是放倒。
+ * 12-16 rooms（interior.js 的 ROOMS）给了就跟 placeOf 同一份认法：spot 空着、从她那句话里认出坐躺椅（或说了躺一会儿）也算。 */
+export function reclineOf(whereMap, rooms = null) {
   const out = {};
 
-  for (const who of ['fish', 'sister']) {
+  for (const who of ['fish', 'sister', 'sanmei']) { // 12-16 三妹在值班室也有一把
     const w = whereMap?.[who];
 
-    if (!w || (w.room !== 'watchRoom' && w.room !== 'lamp') || !/躺椅/.test(String(w.spot || ''))) continue;
+    if (!w || (w.room !== 'watchRoom' && w.room !== 'lamp')) continue;
 
-    out[`${w.room}:${who}`] = Boolean(w.lean || w.doing === 'sleep' || w.asleep);
+    const me = { ...w, who }, pick = w.room === 'watchRoom' && rooms?.watchRoom ? indoorPick(rooms.watchRoom, me) : null;
+    const on = pick ? Boolean(pick.row?.[7] && pick.row?.[6]?.[who]) : w.room === 'lamp' && rooms ? Boolean(OUTDOOR_PLACES[outdoorPick('lamp', me)]?.recline) : /躺椅/.test(String(w.spot || ''));
+
+    if (!on) continue;
+
+    out[`${w.room}:${who}`] = Boolean(w.lean || w.doing === 'sleep' || w.asleep || pick?.lean);
   }
 
   return out;
 }
 
+/** 外廊三把椅子的方位角（scene-parts.js：橘的姐姐 200°、蓝的妹妹 160°、白的三妹 240°，离塔中心 tower.r1，椅背朝塔）。 */
+const GALLERY_CHAIR_AZ = Object.freeze({ sister: 200, fish: 160, sanmei: 240 }); // 12-16 三妹的白椅子在姐姐那把西边
+const galleryChair = (who) => { const az = GALLERY_CHAIR_AZ[who], a = (az * Math.PI) / 180, r3 = (v) => Math.round(v * 1000) / 1000;
+
+  return [r3(Math.sin(a) * LAYOUT.tower.r1), r3(-Math.cos(a) * LAYOUT.tower.r1), az]; };
+
 /** 外面能待的具体位置：island 的（park.js）加上露台和外廊的椅子。 */
-export const OUTDOOR_PLACES = Object.freeze({
+const PLACES_BASE = {
   ...Object.fromEntries(Object.entries(OUTDOOR_POINTS).map(([n, p]) => [n, { ...p, y: Math.round((groundY(p.at[0], p.at[1]) + 0.1) * 100) / 100 }])),
-  躺椅上: { room: 'rooftop', at: [2.3, -12.3], y: LAYOUT.floors[2] + 3.4, face: 180, h: 0.4, re: /屋顶|天台|躺椅/, seats: { sister: [2.3, -12.3, 180], fish: [4.1, -12.3, 180] } }, // 橘的姐姐、蓝的妹妹（11-12 也能 home sit 了，免得在屋顶说「躺椅」被领去值班室）
+  躺椅上: { room: 'rooftop', at: [2.1, -12.3], y: LAYOUT.floors[2] + 3.4, face: 180, h: 0.4, re: /屋顶|天台|躺椅/, seats: { sister: [2.1, -12.3, 180], fish: [3.9, -12.3, 180], sanmei: [5.7, -12.3, 180] } }, // 橘的姐姐、蓝的妹妹（11-12 也能 home sit 了，免得在屋顶说「躺椅」被领去值班室）
   灯室的躺椅: { room: 'lamp', at: [-1.5, 0.7], y: LAYOUT.floors[4] + 0.78, face: 180, h: 0.44, re: /躺椅|放倒|半躺/, solo: true, recline: true, seats: { sister: lampSeatOf('sister'), fish: lampSeatOf('fish') } }, // 2026-11-12 一人一把，能放倒
   屋顶沙发上: { room: 'rooftop', at: [0.95, -8.9], y: LAYOUT.floors[2] + 3.4, face: 90, h: 0.5 },
   晾衣架旁: { room: 'rooftop', at: [-3.4, -11.2], y: LAYOUT.floors[2] + 3.4, face: 0 },
   钓鱼台上: { room: 'pier', at: [FISH_DECK.x - 2.5, FISH_DECK.z + 1.4], y: 1.76, face: 270 },
-  露台的椅子: { room: 'terrace', at: [8.4, 1.3], y: LAYOUT.floors[2], face: 90, h: 0.45, re: /露台|橘色椅|蓝色椅|椅子/, seats: { sister: [8.4, 1.3, 90], fish: [9.9, 1.3, 270] } }, // 小圆桌两边（scene-parts.js 的 terraceFurniture）
-  外廊的椅子: { room: 'gallery', at: [-1.5, 3.9], y: LAYOUT.floors[4], face: 180, h: 0.45, re: /外廊|橘色椅|蓝色椅|椅子/ },
+  露台的椅子: { room: 'terrace', at: [8.4, 1.3], y: LAYOUT.floors[2], face: 90, h: 0.45, re: /露台|橘色椅|蓝色椅|白色椅|椅子/, seats: { sister: [8.4, 1.3, 90], fish: [9.9, 1.3, 270], sanmei: [9.15, 0.55, 180] } }, // 小圆桌两边（scene-parts.js 的 terraceFurniture）
+  外廊的椅子: { room: 'gallery', at: [-1.5, 3.9], y: LAYOUT.floors[4], face: 180, h: 0.45, re: /外廊|橘色椅|蓝色椅|白色椅|椅子/ },
+  灯室的懒人沙发: { room: 'lamp', at: [LAMP_BEANBAG.x, LAMP_BEANBAG.z], y: LAYOUT.floors[4] + 0.78, face: 200, h: 0.3, re: /懒人|豆袋|白椅|坐垫/, any: true, seats: { sanmei: [LAMP_BEANBAG.x, LAMP_BEANBAG.z, 200] } }, // 12-16 三妹的（灯室放不下第三把躺椅）
   灯室的小躺床: { room: 'lamp', at: [LAMP_BED.x, LAMP_BED.z], y: LAYOUT.floors[4] + 0.78, face: (LAMP_BED.face + 90) % 360, h: LAMP_BED.top, re: /躺床|小床|折叠床|行军床/, bed: true }, // 2026-11-19 坐在床沿时脸朝屋里（透镜那边）；放在最后，拍照参考图按序号取名，插中间会把后面几张的名字挪了
   // 2026-11-28 晾衣服、倒垃圾站的地方（src/bathroom.js 的 HANG_SPOTS、src/trash.js 走过去时写的 spot，名字一字不差）；加在最后，前面参考图的序号不挪
   晾衣绳: { room: 'terrace', at: [8.1, -1], y: LAYOUT.floors[2], face: 270 }, // 露台的晾衣绳东边，脸朝绳子
   东边的晾衣架: { room: 'rooftop', at: [-2.2, -11.3], y: LAYOUT.floors[2] + 3.4, face: 0 }, // 天台西北角两排晾衣架：东边那一组（x -3.2～-1.2）
   西边的晾衣架: { room: 'rooftop', at: [-4.6, -11.3], y: LAYOUT.floors[2] + 3.4, face: 0 }, // 西边那一组（x -5.6～-3.6）
   院子里的垃圾粉碎机旁: { room: 'garden', at: [SHREDDER.stand[0], SHREDDER.stand[1]], y: Math.round((SHREDDER.y + 0.1) * 100) / 100, face: 0 }, // 站在粉碎机正面（朝南那面）前，脸朝它（北）
+};
+
+/**
+ * 2026-12-16 从她那句话里认外面的位置（outdoorPick）：see 是只认话用的字（没有就用 re；re 里带着「屋顶」「露台」这种屋名，拿来认话会把「上天台收床单」也认成坐躺椅）。
+ * any：说坐着 / 晒太阳没说坐哪，就坐这个；stay：人在这屋就坐自己那把（外廊，11-10 老大）；lounge：一直半躺（吊床）。
+ * 只加在这里，home sit 认座位还是用 re，不变；参考图按名字的序号取，名字和顺序都不动。
+ */
+const PLACE_HINTS = Object.freeze({
+  排球场上: { see: /排球/ }, 皮划艇上: { see: /划艇/ }, 海里: { see: /游泳|下海|泡海里/ }, 篝火边: { see: /篝火/ }, 沙堡旁边: { see: /沙堡/ }, 潮线边: { see: /潮线|海漂/ }, 水上摩托上: { see: /摩托/ },
+  水塘边: { see: /水塘|水漂/ }, 草地中间: { see: /风筝/ }, 草地上的长椅: { see: /长椅/, any: true }, 吊床上: { lounge: true },
+  沙滩躺垫: { see: /躺垫|垫子|沙滩.*椅/, any: true }, 望海崖的长椅: { see: /长椅/, any: true },
+  躺椅上: { see: /躺椅/, any: true }, 灯室的躺椅: { see: /躺椅|放倒|半躺|橘椅|蓝椅|圆几/, any: true }, 屋顶沙发上: { see: /沙发/ },
+  晾衣架旁: { see: /晾|收(?:衣服|床单|被|毛巾|浴巾)|床单/ }, 钓鱼台上: { see: /钓鱼|鱼竿|甩竿/ },
+  露台的椅子: { see: /椅子|橘色椅|蓝色椅|白色椅|橘椅|蓝椅|白椅/, any: true },
+  外廊的椅子: { see: /椅子|橘色椅|蓝色椅|白色椅|橘椅|蓝椅|白椅/, any: true, stay: true, seats: { sister: galleryChair('sister'), fish: galleryChair('fish'), sanmei: galleryChair('sanmei') } }, // 12-16 原来只在 3D 里各坐各的（placeOf 写死方位角），拍照、她看到的四周按外廊正南那一点算
+  晾衣绳: { see: /晾|收衣服/ }
 });
 
-const FLOOR_OF = { porch: 1, hall: 1, wc: 1, living: 1, kitchen: 1, owner: 1, northHall: 1, storage: 1, laundry: 1, utility: 1, fishroom: 0, reading: 2, corridor: 2, sisterRoom: 2, fishRoom: 2, middleDoor: 2, bath: 2, terrace: 2, rooftop: 2, watchRoom: 3, lamp: 4, gallery: 4, garden: 1, pier: 1, shore: 1, meadow: 1, grove: 1, lookout: 1, beach: 1 };
+export const OUTDOOR_PLACES = Object.freeze(Object.fromEntries(Object.entries(PLACES_BASE).map(([n, p]) => [n, { ...p, ...PLACE_HINTS[n] }])));
+
+// ── 她落在哪个点（2026-12-16 老大：「在长桌边吃番茄鸡蛋面」3D 里却站在灶台前，家里全部排查一次）────────────
+// 3D（placeOf）、她看到的四周和走几步（src/home-space.js 的 spotIn / faceIn）、拍照取景（photo-views.js）都照这一份认，三处对得上。
+// 认的顺序：spot 写的家具这屋有就认 spot；没有（spot 空着、或写的是别屋的家具）就认她那句话（pose / text）里点的家具；
+// 话里没点家具、但说了坐 / 吃 / 喝 / 看书 / 晒太阳，就坐这屋平常坐的那个座（座位表里标 any 的，一人一把的坐自己那把）；
+// 屋里有床、话里说回屋躺下 / 睡 / 眯，就躺床上。都没有就站这屋默认的地方。只认地方和姿势，她们看到的那句话不动。
+const SIT_RE = /坐(?![僵麻久不])|(?<![不没别先])(?:吃|喝)(?![完饱撑过了])|看书|念书|读书(?!层)|翻书|听.{0,2}念|接着念|念《|给.{0,3}念|歇(?:会|着|一会|一下|口气)|晒.{0,2}太阳/;
+const NOT_SIT_RE = /(?:不|别|没)坐|站(?:着|会|一会)|走走|走两步|活动活动/;
+const LIE_RE = /躺(?![椅床])|睡|眯|打盹|补觉|闭.?眼/;
+const NOT_LIE_RE = /睡醒|醒了|起床|该起|叫.{0,4}起|不睡|别睡|没睡|睡不着|睡前|起来了|爬起|(?<![陪跟和挨搂抱着])(?:她|姐姐|妹妹|老爹|三妹)(?:还在|还|已经|刚|在)?(?:睡|眯|躺)/;
+/** 认地方用的那句话：原地睡着的样子（pose）或挪过来时写的那句（text）。 */
+export const saidOf = (where) => String(where?.pose || where?.text || '');
+export const sitsBySaying = (s) => SIT_RE.test(String(s || '')) && !NOT_SIT_RE.test(String(s || ''));
+export const liesBySaying = (s) => LIE_RE.test(String(s || '')) && !NOT_LIE_RE.test(String(s || ''));
+
+const G = new WeakMap();
+/** 这个认字在话里最后一次出现在哪（没有回 -1）。一句话里点了好几样（「倒长桌上那杯可可，顺手把锅碗洗了」）认最后说的那样，那是她这会儿在干的。 */
+const lastAt = (re, s) => { if (!G.has(re)) G.set(re, new RegExp(re.source, 'g'));
+
+  let at = -1;
+
+  for (const m of s.matchAll(G.get(re))) at = m.index;
+
+  return at; };
+/** 一串 [名字或下标, 认字] 里，话里最后说到的那个（一样靠后按顺序）。 */
+const lastSaid = (list, s) => { let best = null, bestAt = -1;
+
+  for (const [k, re] of list) { const at = re ? lastAt(re, s) : -1;
+
+    if (at > bestAt) { best = k; bestAt = at; } }
+
+  return best; };
+
+/**
+ * 屋里（interior.js 的 ROOMS[room]，r）她落在哪：{ bed: true } 躺床上；{ i, row } 第 i 个落脚点；{} 这屋默认的地方。how：spot / text / sit / sleep / lie 是怎么认出来的；lean：躺椅放倒。
+ * 落脚点 row：[认字, x, z, 脸朝, 座面高, 只坐一人, 一人一把, 能放倒]；row.any：说坐没说坐哪就坐这个。
+ */
+export function indoorPick(r, where) {
+  if (!r) return {};
+
+  const asleep = where?.doing === 'sleep' || Boolean(where?.asleep), who = where?.who;
+
+  if (asleep && r.bed) return { bed: true, how: 'sleep' };
+
+  const spots = r.spots || [], spot = String(where?.spot || ''), said = saidOf(where);
+  const at = (i, how, more = {}) => ({ i, row: spots[i], how, ...more });
+
+  if (spot) { const i = spots.findIndex(([re]) => re.test(spot));
+
+    if (i >= 0) return at(i, 'spot'); }
+
+  const lies = Boolean(said) && liesBySaying(said);
+
+  if (r.bed && lies) return { bed: true, how: 'text' };
+
+  const j = said ? lastSaid(spots.map(([re], i) => [i, re]), said) : null;
+
+  if (j != null && !(spots[j][4] > 0 && NOT_SIT_RE.test(said))) return at(j, 'text'); // 12-16 「站在火边烤手」：点到的是座位但说了站着，就站默认的地方
+
+  // 没床的屋（值班室）睡着了、或说了躺一会儿：躺到自己那把躺椅上放倒（原来睡着就平躺在地上）
+  const chair = spots.findIndex((row) => row.any && row[7] && row[6]?.[who]);
+
+  if ((asleep || lies) && chair >= 0) return at(chair, asleep ? 'sleep' : 'lie', { lean: true });
+
+  const k = said && sitsBySaying(said) ? spots.findIndex((row) => row.any && (!row[6] || row[6][who])) : -1;
+
+  return k >= 0 ? at(k, 'sit') : {};
+}
+
+/** 外面（屋顶、露台、灯室、外廊、岛上）她在哪个具体位置：OUTDOOR_PLACES 的名字，没有回 ''。spot 正好是名字最准；不是就按认字（re）认 spot，再按 see（没有就 re）认她那句话。 */
+export function outdoorPick(room, where) {
+  const spot = String(where?.spot || ''), said = saidOf(where), who = where?.who;
+
+  if (OUTDOOR_PLACES[spot]?.room === room) return spot;
+
+  const here = Object.entries(OUTDOOR_PLACES).filter(([, p]) => p.room === room), mine = (p) => !p.seats || p.seats[who];
+  const asleep = where?.doing === 'sleep' || Boolean(where?.asleep);
+  const bySpot = spot ? here.find(([, p]) => p.re?.test(spot))?.[0] : null; // spot 写的（re 认）
+  const bySaid = said ? lastSaid(here.map(([n, p]) => [n, p.see ?? p.re]), said) : null; // 话里最后点到的
+  const bySit = said && sitsBySaying(said) ? here.find(([, p]) => p.any && mine(p))?.[0] : null; // 说坐没说坐哪
+  const byStay = NOT_SIT_RE.test(said) ? null : here.find(([, p]) => p.stay && p.seats?.[who])?.[0]; // 外廊：坐自己那把
+  const name = bySpot || bySaid || bySit || byStay || '';
+
+  return !OUTDOOR_PLACES[name]?.recline && asleep && room === 'lamp' ? '灯室的小躺床' : name; // 2026-11-19 在灯室睡着又不在躺椅上：睡在小躺床上
+}
+
+const FLOOR_OF = { porch: 1, hall: 1, wc: 1, living: 1, kitchen: 1, owner: 1, northHall: 1, storage: 1, laundry: 1, utility: 1, fishroom: 0, reading: 2, corridor: 2, sisterRoom: 2, fishRoom: 2, sanmeiRoom: 2, middleDoor: 2, bath: 2, terrace: 2, rooftop: 2, watchRoom: 3, lamp: 4, gallery: 4, garden: 1, pier: 1, shore: 1, meadow: 1, grove: 1, lookout: 1, beach: 1 };
 
 /**
  * where（在哪-*.json 那一份）→ { visible, at, face, floor, room }。
- * 两个人同在一处时错开一点（side：0 妹妹 1 姐姐）。看不见的给楼层，名牌挂在塔外那一层。
+ * 两个人同在一处时错开一点（side：0 妹妹 1 姐姐 2 三妹，三妹往另一边让）。看不见的给楼层，名牌挂在塔外那一层。
  * 剖开看屋里（open：剖开的那层，rooms：interior.js 的 ROOMS）时，在这一层屋里的就站在那间屋她的位置上。
  */
 export function placeOf(where, side = 0, layout = LAYOUT, { open = null, rooms = null, freeOff = null } = {}) {
@@ -310,32 +430,50 @@ export function placeOf(where, side = 0, layout = LAYOUT, { open = null, rooms =
   const asleep = where?.doing === 'sleep' || Boolean(where?.asleep);
 
   if (open != null && inRoom && inRoom.floor === open) {
-    if (asleep && inRoom.bed) { // 睡着：躺在床上（两个人挤一张床就一人一边）
+    // 接口写了她在屋里哪儿（长桌边、灶台边、矮桌边）就站那儿，没写就站这间屋默认的地方；能坐的（第 4 个数是座面高）就坐下：身子落到座面上，腿在座面前
+    // 12-16 老大：「在长桌边吃面」却站在灶台前——spot 空着时从她那句话（pose / text）里认地方，认法见 indoorPick（拍照、她看到的四周同一份）
+    const pick = indoorPick(inRoom, where);
+
+    if (pick.bed) { // 睡着、或说了回屋躺下：躺在床上（两个人挤一张床就一人一边）
       const [bx, bz, top] = inRoom.bed;
 
-      return { visible: true, room, floor, at: [bx + (side ? 0.22 : -0.22) * (where?.shared ? 1 : 0), layout.floors[open] + top, bz + 0.1], face: 180, through: '', inside: true, lying: true };
+      return { visible: true, room, floor, at: [bx + ([-0.22, 0.22, 0][side] ?? 0) * (where?.shared || (pick.how === 'text' && where?.together) ? 1 : 0), layout.floors[open] + top, bz + 0.1], face: 180, through: '', inside: true, lying: true }; // 12-16 第三个人（side 2）睡中间
     }
 
-    // 接口写了她在屋里哪儿（长桌边、灶台边、矮桌边）就站那儿，没写就站这间屋默认的地方；能坐的（第 4 个数是座面高）就坐下：身子落到座面上，腿在座面前
-    const sp = inRoom.spots?.find(([re]) => re.test(String(where?.spot || '')));
+    const sp = pick.row;
     // 2026-11-12 躺椅：一人一把的（第 7 个数）就坐自己那把；第 8 个是能放倒，她放倒了（where.lean）或在上面睡着了就半躺着
     const mine = sp?.[6]?.[where?.who];
-    const [sx, sz, sf, seat = 0, solo = false] = mine ? [...mine, sp[4], true] : sp ? sp.slice(1) : [inRoom.spot[0], inRoom.spot[1], inRoom.face];
-    const reclined = Boolean(sp?.[7] && seat && (where?.lean || asleep));
-    // 2026-11-10 老大：姐姐一个人时也往旁边挪 0.75 米，挪进了书架。现在只有两个人站同一处（where.together）才错开，往哪挪由 spot-free.js 找空地
-    const pair = Boolean(side && !solo && where?.together);
-    const [off, offZ] = pair ? (freeOff?.(open, room, sx, sz, seat) ?? (seat ? [0.55, 0] : [0.75, 0.25])) : [0, 0];
+    const [sx, sz, sf, seat0 = 0, solo = false] = mine ? [...mine, sp[4], true] : sp ? sp.slice(1) : [inRoom.spot[0], inRoom.spot[1], inRoom.face];
+    // 12-16 只坐得下一个人的座（晃晃椅、书桌的椅子）是从话里认的、几个人挤到一处：头一个坐，后来的站在旁边（spot 写明同一个座的照旧叠坐，见下面 shareTag）
+    const standBy = Boolean(side && solo && !mine && where?.together && !where?.shared && pick.how !== 'spot');
+    // 2026-11-10 老大：姐姐一个人时也往旁边挪 0.75 米，挪进了书架。现在只有两个人站同一处（where.together，people.js 按 3D 里离得近不近标）才错开，往哪挪由 spot-free.js 找空地
+    const pair = Boolean(side && (!solo || standBy) && where?.together);
+    // 12-16 第三个人另找一格离第二个人和原点都有半米的空地（spot-free.js）：座上挤不下就站旁边；都找不到才照老办法往反方向让
+    let seat = standBy ? 0 : seat0, own3 = null;
+
+    if (pair && side === 2 && freeOff) {
+      const taken = [[0, 0], freeOff(open, room, sx, sz, seat)];
+
+      own3 = freeOff(open, room, sx, sz, seat, taken);
+      if (!own3 && seat) { own3 = freeOff(open, room, sx, sz, 0, taken); if (own3) seat = 0; }
+    }
+
+    const reclined = Boolean(sp?.[7] && seat && (where?.lean || asleep || pick.lean));
+    const [off0, offZ0] = own3 ?? (pair ? (freeOff?.(open, room, sx, sz, seat) ?? (seat ? [0.55, 0] : [0.75, 0.25])) : [0, 0]), third = side === 2 && !own3 ? -1 : 1;
+    const [off, offZ] = [off0 * third, offZ0 * third];
     // 11-10 老大：两个人都在同一个只能坐一人的座位上（比如妹妹躺在姐姐身上），后坐的往前靠一点、高一点，别叠成一个人
     const shareTag = solo && where?.shared && !mine ? (side ? 1 : -1) : 0, onLap = shareTag === -1, lapA = (sf * Math.PI) / 180, lapX = onLap ? Math.sin(lapA) * 0.3 : 0, lapZ = onLap ? -Math.cos(lapA) * 0.3 : 0;
 
     // 2026-11-08 老大要状态跟 3D 对得上：原地睡着又没坐着（靠在火边、趴在长桌边），人躺倒在那儿，不能写着「睡着了」还站得笔直
-    if (asleep && !seat) return { visible: true, room, floor, at: [sx + off, layout.floors[open] + 0.02, sz + offZ], face: sf, through: '', inside: true, lying: true };
+    // 12-16 坐垫这种贴地的（座面不到 0.2 米）：在上面睡着就蜷在垫子上躺倒，不坐得笔直
+    if (asleep && (!seat || seat < 0.2)) return { visible: true, room, floor, at: [sx + off, layout.floors[open] + 0.02, sz + offZ], face: sf, through: '', inside: true, lying: true };
 
     return { visible: true, room, floor, at: [sx + off + lapX, layout.floors[open] + (seat ? Math.max(0, seat - 0.24) : 0) + (onLap ? 0.14 : 0), sz + offZ + lapZ], face: sf, through: '', inside: true, sitting: seat > 0, ...(reclined ? { reclined: true } : {}), ...(shareTag ? { tagSide: shareTag } : {}) };
   }
 
-  // 2026-11-10 老大：妹妹坐到了姐姐的椅子上。外廊两把椅子各有各的（scene-parts.js：橘的 200°、蓝的 160°，离中心 tower.r1，椅背朝塔）；风大搬进值班室时站在原地
-  const seatAz = room === 'gallery' ? { sister: 200, fish: 160 }[where?.who] : 0;
+  // 2026-11-10 老大：妹妹坐到了姐姐的椅子上。外廊的椅子各有各的（scene-parts.js：橘的 200°、蓝的 160°、12-16 白的三妹 240°，离中心 tower.r1，椅背朝塔）；风大搬进值班室时站在原地
+  // 12-16 椅子没搬进去时照 OUTDOOR_PLACES 的「外廊的椅子」坐自己那把（拍照、她看到的四周同一份），这里只管搬进去以后
+  const seatAz = room === 'gallery' && where?.chairsIn ? GALLERY_CHAIR_AZ[where?.who] : 0;
 
   if (seatAz) {
     const a = (seatAz * Math.PI) / 180, r = layout.tower.r1, sit = !asleep && !where.chairsIn;
@@ -343,11 +481,11 @@ export function placeOf(where, side = 0, layout = LAYOUT, { open = null, rooms =
     return { visible: true, room, floor, at: [Math.sin(a) * r, layout.floors[floor] + (sit ? 0.21 : 0), -Math.cos(a) * r], face: seatAz, through: '', lying: asleep, sitting: sit };
   }
 
-  // 2026-11-19 在灯室睡着又不在躺椅上：睡在小躺床上（原来人平躺在灯室地上）
-  const place = OUTDOOR_PLACES[where?.spot] ?? (asleep && room === 'lamp' ? OUTDOOR_PLACES['灯室的小躺床'] : undefined);
+  // 外面的具体位置：spot 写的、或从她那句话里认的（outdoorPick）；2026-11-19 在灯室睡着又不在躺椅上：睡在小躺床上
+  const place = OUTDOOR_PLACES[outdoorPick(room, where)];
 
   if (place?.bed && place.room === room) { // 小躺床：睡着了或说了躺下就平躺（脚朝 LAMP_BED.face），不然坐在床沿
-    const lie = asleep || Boolean(where?.lean), two = where?.together || where?.shared ? (side ? 0.17 : -0.17) : 0, ra = (LAMP_BED.az * Math.PI) / 180;
+    const lie = asleep || Boolean(where?.lean), two = where?.together || where?.shared ? ([-0.17, 0.17, 0][side] ?? 0) : 0, ra = (LAMP_BED.az * Math.PI) / 180;
     const [x, z] = lie ? lampBedLie() : [place.at[0], place.at[1]];
 
     return { visible: true, room, floor, at: [x + Math.sin(ra) * two, place.y + (lie ? place.h : Math.max(0, place.h - 0.24)), z - Math.cos(ra) * two], face: lie ? LAMP_BED.face : place.face, through: 'glass', lying: lie, sitting: !lie, ...(lie ? { lieFace: LAMP_BED.face } : {}) };
@@ -355,15 +493,17 @@ export function placeOf(where, side = 0, layout = LAYOUT, { open = null, rooms =
 
   if (place && place.room === room) {
     const mine = place.seats?.[where?.who]; // 成对的椅子各坐各的
-    const off = !mine && side && !place.solo && where?.together ? 0.75 : 0;
+    const standBy = Boolean(!mine && side && place.solo && where?.together && !where?.shared); // 12-16 只躺得下一个人的（吊床）：后来的站在旁边
+    const off = !mine && side && (!place.solo || standBy) && where?.together ? (side === 2 ? -0.75 : 0.75) : 0;
+    const h = standBy ? 0 : place.h || 0;
 
-    const reclined = Boolean(place.recline && (where?.lean || asleep)); // 2026-11-12 灯室躺椅放倒了、或在上面睡着了：半躺着，不算平躺
+    const reclined = Boolean(h && ((place.recline && (where?.lean || asleep)) || place.lounge)); // 2026-11-12 灯室躺椅放倒了、或在上面睡着了：半躺着，不算平躺；12-16 吊床（lounge）一直半躺
 
-    return { visible: true, room, floor, at: [(mine ? mine[0] : place.at[0]) + off, place.y + (place.h ? Math.max(0, place.h - 0.24) : 0), mine ? mine[1] : place.at[1]], face: mine ? mine[2] : place.face, through: place.room === 'lamp' ? 'glass' : '', lying: asleep && !reclined, sitting: Boolean(place.h), ...(reclined ? { reclined: true } : {}) };
+    return { visible: true, room, floor, at: [(mine ? mine[0] : place.at[0]) + off, place.y + (h ? Math.max(0, h - 0.24) : 0), mine ? mine[1] : place.at[1]], face: mine ? mine[2] : place.face, through: place.room === 'lamp' ? 'glass' : '', lying: asleep && !reclined, sitting: Boolean(h), ...(reclined ? { reclined: true } : {}) };
   }
 
   if (spot) {
-    const off = side && where?.together ? 0.9 : 0;
+    const off = side && where?.together ? (side === 2 ? -0.9 : 0.9) : 0;
 
     return { visible: true, room, floor, at: [spot.at[0] + off, spot.at[1], spot.at[2] + (off ? -0.2 : 0)], face: spot.face, through: spot.through || '', lying: asleep };
   }
@@ -562,6 +702,6 @@ export function houchaoPlace(where, side = 0, { together = false } = {}) {
   const byXY = Number.isFinite(Number(hc.x)) && Number.isFinite(Number(hc.y)) && hc.x !== null && hc.y !== null ? [Number(hc.x) + ox, Number(hc.y) + oz] : null;
   const spot = byXY ?? HOUCHAO.spots[String(hc.placeId || '')];
   if (!spot) return null;
-  const x = spot[0] + (together ? (side ? 0.45 : -0.45) : 0), z = spot[1];
+  const x = spot[0] + (together ? ([-0.45, 0.45, 0][side] ?? 0) : 0), z = spot[1];
   return { visible: true, room: 'houchao', floor: 1, at: [x, Math.max(0.3, houchaoGround(x, z)), z], face: 180, through: '', houchao: true, place: String(hc.place || hc.placeId || '') };
 }

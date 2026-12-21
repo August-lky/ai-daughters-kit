@@ -222,7 +222,7 @@ server.tool(
 // qq-tool-restrict 的执行期白名单约束，那份白名单是**插件模块加载时**求值的，
 // 改完要重启 DSH 才生效。挂到已经在白名单里的 web-search-safe 前缀下，
 // 立刻可用，不用等重启。
-const BILI_TOOLS = 'E:\\qq-bridge\\plugins-ext\\dsh-bili-whale\\tools\\bili.mjs';
+const BILI_TOOLS = 'D:\\qq-bridge\\plugins-ext\\dsh-bili-whale\\tools\\bili.mjs';
 const BILI_CWD = path.dirname(BILI_TOOLS);
 const BILI_MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 
@@ -327,7 +327,7 @@ server.tool(
         if (!file) return { content: [{ type: 'text', text: '这条视频下不下来（可能要登录或只有分段流）' }], isError: true };
         title = biliTitle(bv) || bv;
       } else if (audio) {
-        const lib = 'E:\\qq-bridge\\audio';
+        const lib = 'D:\\qq-bridge\\audio';
         const name = path.basename(String(audio));
         file = [name, `${name}.mp3`, `${name}.wav`, `${name}.m4a`, `${name}.flac`].map((n) => path.join(lib, n)).find((f) => fs.existsSync(f)) || null;
         if (!file) return { content: [{ type: 'text', text: `语音库里没有 ${name}` }], isError: true };
@@ -435,7 +435,7 @@ server.tool(
 // ── 看主人的电脑 ────────────────────────────────────────────────────────────
 // pc-watch.ps1 每 15 秒记一条前台窗口；这里只读它写下的日志，外加按需截屏。
 // 黑名单在读取侧做（能写中文），脚本本身保持 ASCII。
-const PC_LOG = 'E:\\qq-bridge\\state\\pc-activity.jsonl';
+const PC_LOG = 'D:\\qq-bridge\\state\\pc-activity.jsonl';
 const PC_BLACKLIST = ['密码', '1Password', 'KeePass', 'Bitwarden', 'LastPass', '微信', 'Telegram', 'Signal', '银行', '支付宝', '付款'];
 
 function pcIsHidden(proc, title) {
@@ -572,7 +572,7 @@ server.tool(
 // 这是自己写的、从头到尾只认「家」的一套（home_ 开头），不是放开 DSH 自带的本地读写工具。
 if (homeFilesEnabled(process.env)) registerHomeFiles(server, z);
 
-// 2026-10-30 老大：图书馆（独立在她们身体之外，核心是 E:\digital-life-library）。两人同名同参数的工具：library_* 查 / 存梗，shelf_* 读书；
+// 2026-10-30 老大：图书馆（独立在她们身体之外，核心是 D:\digital-life-library）。两人同名同参数的工具：library_* 查 / 存梗，shelf_* 读书；
 // 姐姐多两个收书的（shelf_inbox / shelf_add）。是谁由 BILI_WATCHER 认（姐姐起的带 sister）。数据目录不在或 LIBRARY_ENABLED=0 就不挂。见 src/library-link.js。
 try { setupLibrary(server, z, { env: process.env, root: projectRoot() }); } catch (error) { console.error(`[library] 没挂上：${error?.message ?? error}`); }
 

@@ -7,7 +7,7 @@ import { TOOL_DEFINITIONS, validateToolArguments } from './tool-definitions.mjs?
 // 上游写的是作者自己的 D:/codex分局/聊天机器人，我们这里不存在，
 // 于是 loadApiConfig 找不到 .env → apiKey 为空 → douyin_chat_start 报
 // "未配置 DeepSeek API Key"，自动回复永远起不来。
-export const DEFAULT_QQ_ROOT = 'E:/qq-bridge';
+export const DEFAULT_QQ_ROOT = 'D:/qq-bridge';
 export const DEFAULT_MODEL = 'deepseek-flash';
 export const DEFAULT_LIMITS = Object.freeze({ maxSteps: 20, maxToolCalls: 20, apiTimeoutMs: 60_000, taskTimeoutMs: 180_000, maxTokens: 2_048, maxFrames: 4, maxFrameBytes: 2_000_000 });
 export const HARD_LIMITS = Object.freeze({ ...DEFAULT_LIMITS, maxSteps: 1000, maxToolCalls: 1000, taskTimeoutMs: 86_400_000 });

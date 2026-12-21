@@ -2,7 +2,7 @@
 // 两个模型都听不了声音；这里把一段歌扒成「谱面卡」：按小节排的简谱旋律、每小节的和弦、节拍、调性、响度起伏。
 // 她们读到的是旋律本身（音符、音程、和弦进行），像会看谱的人读谱，而不是别人写好的感想。
 //
-// 引擎：CrispASR v0.8.44（MIT，E:\music-ear）——htdemucs 分离人声、Beat This! 节拍、BTC 和弦（权重 CC-BY-NC-SA，自用）、
+// 引擎：CrispASR v0.8.44（MIT，D:\music-ear）——htdemucs 分离人声、Beat This! 节拍、BTC 和弦（权重 CC-BY-NC-SA，自用）、
 // CREPE 音高。默认走显卡（Vulkan 版）；语音服务正占着显卡、显存不够、或显卡那一步失败，就退回 CPU 版。
 // 同一时间只扒一首（跨进程用锁文件），不跟别的显卡活抢。
 import { execFile } from 'node:child_process';
@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const ROOT = 'E:\\music-ear';
+const ROOT = 'D:\\music-ear';
 const EXE = {
   gpu: path.join(ROOT, 'vulkan', 'crispasr-windows-x86_64-vulkan', 'crispasr.exe'),
   cpu: path.join(ROOT, 'cpu', 'crispasr-windows-x86_64-cpu', 'crispasr.exe')

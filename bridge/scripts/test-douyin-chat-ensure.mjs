@@ -32,12 +32,12 @@ async function fakeDsh(chatState, onStart = () => ({ status: 200, body: {} })) {
   return { calls, base: `http://127.0.0.1:${server.address().port}/api/douyin-browser`, close: () => new Promise((resolve) => { server.close(resolve); }) };
 }
 
-function run(base, { wanted = true, timeoutMs = 1500 } = {}) {
+function run(base, { wanted = true, timeoutMs = 1500, edgePort = 'skip' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'douyin-chat-ensure-'));
   const autostart = path.join(dir, 'chat-autostart.json');
   if (wanted !== undefined) fs.writeFileSync(autostart, JSON.stringify({ wanted }));
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [SCRIPT, 'ensure'], { env: { ...process.env, DOUYIN_BASE: base, DOUYIN_CHAT_AUTOSTART: autostart, DOUYIN_CHAT_TIMEOUT_MS: String(timeoutMs), DOUYIN_CHAT_POLL_MS: '50' } });
+    const child = spawn(process.execPath, [SCRIPT, 'ensure'], { env: { ...process.env, DOUYIN_BASE: base, DOUYIN_CHAT_AUTOSTART: autostart, DOUYIN_CHAT_TIMEOUT_MS: String(timeoutMs), DOUYIN_CHAT_POLL_MS: '50', DOUYIN_EDGE_PORT: edgePort } });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
@@ -101,6 +101,16 @@ test('DSH 没起来：超时报没接上，不崩', async () => {
   const { code, out } = await run('http://127.0.0.1:1/api/douyin-browser', { timeoutMs: 300 });
   assert.equal(code, 1);
   assert.match(out, /没接上（DSH 还没应答/);
+});
+
+test('12-07 抖音 Edge 没开着（她没在刷）：不替她开私信，也不戳 /chat/start', async () => {
+  const fake = await fakeDsh(() => ({ running: false }));
+  try {
+    const { code, out } = await run(fake.base, { edgePort: '1' });
+    assert.equal(code, 0);
+    assert.match(out, /Edge 没开着/);
+    assert.equal(fake.calls.filter((c) => String(c.url).includes('/chat/start')).length, 0);
+  } finally { await fake.close(); }
 });
 
 test('接线：restart-dsh.sh 在撤维护标记前跑 ensure', () => {

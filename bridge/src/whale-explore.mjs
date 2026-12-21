@@ -11,7 +11,7 @@
 // 这一轮逛完由 bridge 叫醒她：说说逛到了什么、接下来想干嘛她自己定。
 //
 // 安全：网页、标题、字幕、评论都是陌生文本，只当素材；模型只能回 JSON，不给任何工具。
-// 密钥只从 E:\qq-bridge\.env 读进内存，不写日志、不进提示。
+// 密钥只从 D:\qq-bridge\.env 读进内存，不写日志、不进提示。
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
@@ -24,7 +24,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const DETAIL_MAX_CHARS = 3000;
 const MAX_PICKS = 3;
 const DEFAULT_DAILY_ROUNDS = 12;
-const BILI_CLI = 'E:/qq-bridge/plugins-ext/dsh-bili-whale/tools/bili.mjs';
+const BILI_CLI = 'D:/qq-bridge/plugins-ext/dsh-bili-whale/tools/bili.mjs';
 const BILI_CONFIG = path.join(process.env.USERPROFILE || 'C:/Users/admin', '.dsh', 'bili-whale.config.json');
 const DOUYIN_IMPRESSIONS = 'C:/Users/admin/.dsh/profiles/tauri/node_modules/dsh-douyin-browser-local/state/video-impressions.jsonl';
 
@@ -559,7 +559,7 @@ function loadModelConfig(rootDir, model) {
   return { apiKey, baseUrl, model: model || 'deepseek-flash' };
 }
 async function chatJson(mc, system, user, maxTokens = 900, images = []) {
-  if (!mc.apiKey) throw new Error('没有配置 DeepSeek 密钥（E:\\qq-bridge\\.env）');
+  if (!mc.apiKey) throw new Error('没有配置 DeepSeek 密钥（D:\\qq-bridge\\.env）');
   const content = images.length ? [{ type: 'text', text: user }, ...images.map((url) => ({ type: 'image_url', image_url: { url, detail: 'low' } }))] : user;
   const res = await fetch(`${mc.baseUrl}/chat/completions`, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),

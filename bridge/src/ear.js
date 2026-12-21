@@ -11,6 +11,7 @@ import { humContour, humPitch, humLineFromPitch, HUM_TIMEOUT_MS } from './hum-co
 // 2026-11-13 老大「还听不见语气吗」：语气的音高单独起一个 Python（冷启动加载 librosa 实测 12.5 秒），原来限时 10 秒，每天两到四成语音量不出音高、语气只剩「说得快」。
 // 听写本来就要等（限时 120 秒），音高放到 45 秒，平时不多等。
 const TONE_PITCH_TIMEOUT_MS = 45000;
+import { isResident, others } from './residents.js';
 import { analyzeVoice, hearShared, readVoiceLog, readWavMono, recordVoice, toneSentence, voiceIdOf } from './voice-tone.js';
 
 const PROJECT_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -145,8 +146,10 @@ export function recordLine(heard, seconds) {
 }
 
 /** 一条 QQ 语音段（record 的 data）→「[语音 7秒：「……」]」这样一句；听不了就退回「[语音]」。最多等 timeoutMs。 */
-// 谁的耳朵：姐姐那边是 sister/sister.mjs 起的进程，其余是妹妹的桥接
-const earOwner = () => (/sister/i.test(String(process.argv[1] || '')) ? 'sister' : 'fish');
+// 谁的耳朵：姐姐那边是 sister/sister.mjs 起的进程，白珑是 sanmei/ 下起的进程（2026-12-16），其余是妹妹的桥接
+const earOwner = () => { const a = String(process.argv[1] || '');
+
+  return /[\\/]sanmei[\\/]/i.test(a) ? 'sanmei' : /sister/i.test(a) ? 'sister' : 'fish'; };
 
 export async function hearQqRecord(data, { timeoutMs = 40000, who = earOwner(), root = PROJECT_ROOT } = {}) {
   const key = String(data?.file || data?.url || '');
@@ -165,12 +168,12 @@ export async function hearQqRecord(data, { timeoutMs = 40000, who = earOwner(), 
 
 /**
  * 2026-11-13 老大：姐姐翻最近消息（qq_recent）时语音只写「[语音]」，她以为没转字。
- * 这段语音两边耳朵（自己的、对方的）谁听过了，就拿那句「[语音 3秒：「……」；声音听着：…]」；都没听过返回 ''。只读日志，不现听。
+ * 这段语音家里几只耳朵（自己的、别人的；2026-12-16 起也有白珑的）谁听过了，就拿那句「[语音 3秒：「……」；声音听着：…]」；都没听过返回 ''。只读日志，不现听。
  */
 export function knownVoiceLine(data, { who = earOwner(), root = PROJECT_ROOT } = {}) {
   const id = voiceIdOf(String(data?.file || data?.url || ''));
   if (!id) return '';
-  for (const w of [who, who === 'sister' ? 'fish' : 'sister']) {
+  for (const w of [who, ...(isResident(who) ? others(who) : ['sister'])]) {
     const r = readVoiceLog(root, w, 300).find((x) => x.id === id && !x.error && x.line && x.line !== '[语音]');
     if (r) return r.line;
   }

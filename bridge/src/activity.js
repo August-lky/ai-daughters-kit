@@ -12,6 +12,7 @@ import { birdsNow, funActions, funCan, funLook, funUndo } from './activity-fun.j
 import { skyAt, skyLook } from './sky.js';
 import { CROPS, FLOWERS } from './activity-fun-state.js';
 import { raingearAction, useRainGear } from './raingear.js';
+import { isMovedIn, others } from './residents.js'; // 2026-12-16 住户表
 
 const DAY = 86_400e3;
 const BJ = 8 * 3600e3;
@@ -26,8 +27,8 @@ const WALKS = Object.freeze({ anywhere: '岛上到处', shore: '礁石滩', pier
 // 这一带真能钓到的（2026-11-10 老大：钓鱼台）：哪几个月有、在哪儿钓、多长
 const ALL_MONTHS = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 const FISHES = Object.freeze([{ n: '黑鲷', m: ALL_MONTHS, at: ['pier', 'shore'], cm: [18, 42] }, { n: '虾虎鱼', m: ALL_MONTHS, at: ['pier', 'shore'], cm: [8, 18] }, { n: '海鲈鱼', m: [9, 10, 11, 12, 1, 2, 3, 4], at: ['pier', 'shore'], cm: [28, 62] }, { n: '小黄鱼', m: [3, 4, 5, 10, 11, 12], at: ['pier'], cm: [14, 26] }, { n: '带鱼', m: [10, 11, 12, 1], at: ['pier'], cm: [50, 95] }, { n: '鲳鱼', m: [5, 6, 7, 8, 9], at: ['pier'], cm: [18, 32] }, { n: '石斑', m: [5, 6, 7, 8, 9, 10], at: ['shore'], cm: [20, 48] }, { n: '黄鱼', m: [4, 5, 6, 9, 10], at: ['pier'], cm: [24, 45] }]);
-// 2026-11-11 老大：妹妹早上空手在礁石滩摸螃蟹，手背划了口子、指甲劈了，老大给添的赶海家伙，放一楼储物间门边，一人一套。
-export const CLAM_GEAR = Object.freeze(['防割手套两副（一人一副，掌心一层防割纤维，礁石边和蟹钳都划不透）', '防滑溯溪鞋两双（软胶钉鞋底，湿礁石上不打滑）', '长柄捕蟹夹两把（一尺来长，夹口带齿，手不用伸进石缝）', '赶海小铲一把（撬牡蛎、翻沙）', '带盖的赶海桶一只（螃蟹爬不出来）']);
+// 2026-11-11 老大：妹妹早上空手在礁石滩摸螃蟹，手背划了口子、指甲劈了，老大给添的赶海家伙，放一楼储物间门边，一人一套（12-16 三妹搬来，添了第三套）。
+export const CLAM_GEAR = Object.freeze(['防割手套三副（一人一副，掌心一层防割纤维，礁石边和蟹钳都划不透）', '防滑溯溪鞋三双（软胶钉鞋底，湿礁石上不打滑）', '长柄捕蟹夹三把（一尺来长，夹口带齿，手不用伸进石缝）', '赶海小铲一把（撬牡蛎、翻沙）', '带盖的赶海桶一只（螃蟹爬不出来）']);
 const CLAM_GEAR_SHORT = '防割手套、溯溪鞋、捕蟹夹、小铲和赶海桶';
 const SUN_SPOTS = Object.freeze({ rooftop: ['屋顶', '躺椅上'], terrace: ['露台', '栏杆边'], meadow: ['东坡草地', '长椅上'], beach: ['小沙滩', '躺垫上'], lookout: ['望海崖', '长椅上'] });
 
@@ -96,7 +97,7 @@ const plotText = (p, rnow) => (p.dead ? `${p.crop}（${FLOWERS[p.crop] ? '花带
 // 这一次 activityAction 的钟点和「这一趟」的编号（同步调用，一次一份）。手上的事带 tag { kind: 'activity', trip }，
 // 这一趟的收获（钓上来的、捡的、骑的公里数……）记在 户外.json 的 trips[编号]；撂下时 onStop('activity') 按做了几成收尾。
 let CALL = { now: 0, rnow: 0, trip: '', moment: false };
-const PACED = new Set(['fish', 'sister']);
+const PACED = Object.freeze({ has: (who) => isMovedIn(who) }); // 2026-12-16 住进家里的人（住户表）
 const TRIP_KEEP_MS = 2 * DAY;
 /** 这一趟的记录（没有这一趟——老爹、没占时间的——给个用完就丢的空对象）。 */
 const tripOf = (d) => (CALL.trip ? ((d.trips ||= {})[CALL.trip] ||= { at: CALL.rnow }) : {});
@@ -240,9 +241,9 @@ const ACTIONS = {
 
     const minutes = Math.min(120, Number(a.minutes) || 20);
     const level = a.level === 'hard' ? g.hard : g.easy;
-    // 两台跑步机：对方在 1 号上，就上 2 号
-    const other = readWhere(root, who === 'fish' ? 'sister' : 'fish');
-    const spot = a.kind === 'treadmill' ? `${other?.room === 'fishroom' && /1号/.test(other.spot || '') ? '2' : '1'}号跑步机上` : g.spot;
+    // 两台跑步机：家里别人在 1 号上，就上 2 号（2026-12-16 住户表）
+    const oneTaken = others(who).some((w) => { const other = readWhere(root, w); return other?.room === 'fishroom' && /1号/.test(other.spot || ''); });
+    const spot = a.kind === 'treadmill' ? `${oneTaken ? '2' : '1'}号跑步机上` : g.spot;
     const walk = move(root, who, 'fishroom', minutes, g.name, spot, { kind: 'gym', what: a.kind, level });
     record(root, who, rnow, 'gym', minutes, level, { what: a.kind });
 
@@ -448,7 +449,7 @@ const ACTIONS = {
     if (skyAt(rnow, c.w).blocked) throw new Error('云盖着，今晚看不见星星。');
 
     const minutes = Math.min(180, Number(a.minutes) || 30);
-    const up = a.where === 'rooftop', walk = move(root, who, up ? 'rooftop' : 'gallery', minutes, '看星星', up ? '躺椅上' : who === 'fish' ? '蓝椅子上' : '橘椅子上', { kind: 'stars', level: 0.05 });
+    const up = a.where === 'rooftop', walk = move(root, who, up ? 'rooftop' : 'gallery', minutes, '看星星', up ? '躺椅上' : ({ fish: '蓝椅子上', sanmei: '白椅子上' })[who] || '橘椅子上', { kind: 'stars', level: 0.05 });
     record(root, who, rnow, 'stars', minutes, 0.05);
 
     return `${walk}在${up ? '屋顶' : '外廊'}看了会儿星星。${skyLook(rnow, c.w)}`;
@@ -515,6 +516,6 @@ export function activityAction(root, who, args = {}, opts = {}) {
 
 export const ACTIVITY_TOOL = Object.freeze({
   name: 'activity',
-  description: '锻炼和户外。action="look" 看外面天气潮水、这会儿能做什么、菜地怎么样；"gym" 在看鱼间锻炼（kind=treadmill 跑步机 / dumbbell 哑铃 / cable 龙门架 / yoga 瑜伽垫，level=easy/hard）；"walk" 走走（where=shore 礁石滩 / pier 码头 / garden 菜地 / porch 门口 / meadow 东坡草地 / grove 小松林 / lookout 望海崖 / beach 小沙滩 / anywhere 岛上到处走走（哪儿都逛逛，不下海）/ round 绕着环岛路走 / rooftop 翼房屋顶，从露台北边的楼梯上去）；"bike" 骑自行车绕岛（门前路边两辆，一人一辆，minutes 骑多久）；"fish" 钓鱼（where=pier 码头尽头的钓鱼台 / shore 礁石滩，钓上来进冰箱，do=release 放回海里；看月份和潮水，会记最大的一条）；"telescope" 去望海崖看望远镜（海上的船、鸟、天上）；"clam" 赶海（要退潮；储物间门边有一人一套的防割手套、溯溪鞋、长柄捕蟹夹，还有小铲和带盖的桶，默认带上，gear=false 空手去）；"garden" 收拾菜地和花带（do=look/sow/water/weed/harvest/clear，sow 时 crop 写种什么；土干七天会枯死、草多了长得慢、天冷几乎不长、结冰天不耐寒的会冻坏，clear 拔掉枯死的）；"kite" 放风筝；"sun" 晒太阳（where=meadow / beach / lookout，不填在露台）；"volleyball" 沙滩排球（她也在沙滩上就真打一局记比分，不在就颠球）；"jetski" 水上摩托（有油量，do=refuel 加满）；"kayak" 皮划艇（do=short 湾里 / round 绕岛）；"swim" 下海；"sandcastle" 堆沙堡（下次满潮冲掉）；"beachcomb" 捡海漂（贝壳、海玻璃、柴）；"bonfire" 沙滩篝火（要柴）；"skip" 水塘打水漂（count 几块）；"birdwatch" 观鸟（where=grove / meadow / beach / lookout，记观鸟本；do=book 翻观鸟本）；"hammock" 松林吊床；"picnic" 野餐（dish 写厨房里现成的菜）；缺什么想要什么直接添："get" 添上（name 叫什么、note 怎么玩、where 放哪，不填就放在你这会儿待的地方；在别人的群里添不了）；"play" 玩自己添的（name）；"drop" 拿掉；"stars" 看星星；"gulls" 喂海鸥。下雨天出门（walk / fish / clam / garden / gulls / beachcomb）：门厅钩子上一人一件雨衣、墙根一人一双雨靴，伞桶里蓝伞、红伞、黑色大伞、透明折叠伞；默认手要干活的穿雨衣、走走喂海鸥打伞，rain=coat / umbrella / none 自己挑，umbrella 写哪把；用过的晾着，三个钟头干。"raingear" 雨具：do=look 看门厅 / take 拿一把伞带着 / back 放回伞桶 / owner_took 老爹拿走了一把 / owner_back 老爹还回来了。人真的会走过去，给了多久手上就占多久。"stop" 半路停下手上在做的事（跟 home action="stop" 一样）：做了一半以上收获都算到手，不到一半按做了的比例少拿，篝火撂下就灭。干不干、干多久都是你自己定。',
+  description: '锻炼和户外。action="look" 看外面天气潮水、这会儿能做什么、菜地怎么样；"gym" 在看鱼间锻炼（kind=treadmill 跑步机 / dumbbell 哑铃 / cable 龙门架 / yoga 瑜伽垫，level=easy/hard）；"walk" 走走（where=shore 礁石滩 / pier 码头 / garden 菜地 / porch 门口 / meadow 东坡草地 / grove 小松林 / lookout 望海崖 / beach 小沙滩 / anywhere 岛上到处走走（哪儿都逛逛，不下海）/ round 绕着环岛路走 / rooftop 翼房屋顶，从露台北边的楼梯上去）；"bike" 骑自行车绕岛（门前路边两辆，一人一辆，minutes 骑多久）；"fish" 钓鱼（where=pier 码头尽头的钓鱼台 / shore 礁石滩，钓上来进冰箱，do=release 放回海里；看月份和潮水，会记最大的一条）；"telescope" 去望海崖看望远镜（海上的船、鸟、天上）；"clam" 赶海（要退潮；储物间门边有一人一套的防割手套、溯溪鞋、长柄捕蟹夹，还有小铲和带盖的桶，默认带上，gear=false 空手去）；"garden" 收拾菜地和花带（do=look/sow/water/weed/harvest/clear，sow 时 crop 写种什么；土干七天会枯死、草多了长得慢、天冷几乎不长、结冰天不耐寒的会冻坏，clear 拔掉枯死的）；"kite" 放风筝；"sun" 晒太阳（where=meadow / beach / lookout，不填在露台）；"volleyball" 沙滩排球（她也在沙滩上就真打一局记比分，不在就颠球）；"jetski" 水上摩托（有油量，do=refuel 加满）；"kayak" 皮划艇（do=short 湾里 / round 绕岛）；"swim" 下海；"sandcastle" 堆沙堡（下次满潮冲掉）；"beachcomb" 捡海漂（贝壳、海玻璃、柴）；"bonfire" 沙滩篝火（要柴）；"skip" 水塘打水漂（count 几块）；"birdwatch" 观鸟（where=grove / meadow / beach / lookout，记观鸟本；do=book 翻观鸟本）；"hammock" 松林吊床；"picnic" 野餐（dish 写厨房里现成的菜）；缺什么想要什么直接添："get" 添上（name 叫什么、note 怎么玩、where 放哪，不填就放在你这会儿待的地方；在别人的群里添不了）；"play" 玩自己添的（name）；"drop" 拿掉；"stars" 看星星；"gulls" 喂海鸥。下雨天出门（walk / fish / clam / garden / gulls / beachcomb）：门厅钩子上一人一件雨衣、墙根一人一双雨靴，伞桶里蓝伞、红伞、黑色大伞、透明折叠伞、白伞（三妹的）；默认手要干活的穿雨衣、走走喂海鸥打伞，rain=coat / umbrella / none 自己挑，umbrella 写哪把；用过的晾着，三个钟头干。"raingear" 雨具：do=look 看门厅 / take 拿一把伞带着 / back 放回伞桶 / owner_took 老爹拿走了一把 / owner_back 老爹还回来了。人真的会走过去，给了多久手上就占多久。"stop" 半路停下手上在做的事（跟 home action="stop" 一样）：做了一半以上收获都算到手，不到一半按做了的比例少拿，篝火撂下就灭。干不干、干多久都是你自己定。',
   actions: Object.freeze(['look', 'stop', 'raingear', 'gym', 'walk', 'bike', 'telescope', 'fish', 'clam', 'garden', 'kite', 'sun', 'stars', 'gulls', 'volleyball', 'jetski', 'kayak', 'swim', 'sandcastle', 'beachcomb', 'bonfire', 'skip', 'birdwatch', 'hammock', 'picnic', 'get', 'play', 'drop']),
 });

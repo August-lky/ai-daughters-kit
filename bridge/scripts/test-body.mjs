@@ -218,12 +218,25 @@ function night(who, minutes = 480, sleepy = 0.7) {
 {
   let e = energy.createState('fish');
 
-  // 2026-10-30 精力参数按真数据调慢后，连着用脑两个半小时才见底
-  for (let m = 0; m < 150; m += 1) e = energy.step(e, [{ type: 'turn', n: 2 }, { type: 'tool_call', n: 1 }], 1, { focus: 0.5 });
+  // 2026-12-02 按用脑时长算：连着中等强度干三个小时掉到一半上下，干一整天（九个小时）才转不动，也不会一直躺在 0
+  for (let m = 0; m < 180; m += 1) e = energy.step(e, [{ type: 'turn', n: 2 }, { type: 'tool_call', n: 1 }], 1, { focus: 0.5 });
+
+  const threeH = energy.snapshot(e).energy;
+  assert.ok(threeH < 0.7 && threeH > 0.35, `连着用脑三个小时掉下来一截：${threeH}`);
+
+  for (let m = 0; m < 360; m += 1) e = energy.step(e, [{ type: 'turn', n: 2 }, { type: 'tool_call', n: 1 }], 1, { focus: 0.5 });
 
   const worked = energy.snapshot(e).energy;
-  assert.ok(worked < 0.5, `连着用脑两个多小时精力掉下来：${worked}`);
-  assert.ok(keep(energy.feltLine(e)), '累了有体感句');
+  assert.ok(worked < 0.25 && worked > 0.03, `连轴转九个小时：转不动了，但还没到 0：${worked}`);
+  assert.ok(keep(energy.feltLine(e)) && /转不动/.test(energy.feltLine(e)), `累了有体感句：${energy.feltLine(e)}`);
+  // 一分钟里步数再多，也就扣那么多（按时长，不按步数）
+  const few = energy.step(energy.createState('fish'), [{ type: 'turn', n: 3 }], 1, {}).energy;
+  const many = energy.step(energy.createState('fish'), [{ type: 'turn', n: 20 }, { type: 'tool_call', n: 20 }], 1, {}).energy;
+  assert.ok(1 - many < (1 - few) * 2.5 && 1 - many <= energy.DEFAULTS.perMin + 1e-9, `步数多十倍，扣的不到两倍半、不超过一分钟的上限：${few} / ${many}`);
+  // 很轻的事（一分钟一步）也慢慢回
+  let light = energy.createState('fish', { energy: 0.5 });
+  for (let m = 0; m < 60; m += 1) light = energy.step(light, m % 3 === 0 ? [{ type: 'tool_call', n: 1 }] : [], 1, {});
+  assert.ok(light.energy > 0.5, `隔几分钟动一下小工具的一个钟头，精力还在回：${light.energy}`);
   const justAfter = energy.step(e, [], 5, {});
   assert.ok(Math.abs(energy.snapshot(justAfter).energy - worked) < 0.01, '刚停下的几分钟还没开始回');
 
@@ -234,7 +247,12 @@ function night(who, minutes = 480, sleepy = 0.7) {
   const tidbit = energy.step(energy.createState('fish'), [{ type: 'created', kind: 'tidbit' }], 0, {});
   assert.ok(novel.energy < tidbit.energy, '写书比写碎碎念费脑子');
   const score = energy.step(energy.createState('fish'), [{ type: 'score_read' }], 0, {});
-  assert.ok(score.energy < 0.96, '读谱费脑子');
+  assert.ok(score.energy < 0.99, '读谱费脑子');
+  // 2026-12-20 转不动那句说清楚不是困；长期负荷拖慢恢复 / 更费劲有上限（loadCap）
+  assert.ok(/倒不困/.test(energy.feltLine(energy.step(energy.createState('fish', { energy: 0.1 }), [{ type: 'turn', n: 3 }], 1, {}))), '转不动那句说了倒不困');
+  const capRun = (ctx) => { let s = energy.createState('fish', { energy: 0.8 }); for (let m = 0; m < 60; m += 1) s = energy.step(s, [{ type: 'turn', n: 3 }], 1, ctx); for (let m = 0; m < 60; m += 1) s = energy.step(s, [], 1, ctx); return s.energy; };
+  assert.equal(capRun({ recovery: 3, effort: 2 }), capRun({ recovery: energy.DEFAULTS.loadCap.recovery, effort: energy.DEFAULTS.loadCap.effort }), '负荷再高，拖慢恢复、更费劲也只到上限');
+  assert.ok(capRun({ recovery: 1, effort: 1 }) > capRun({ recovery: 1.25, effort: 1.125 }), '上限以内负荷照样有影响');
 
   // 跟困分开：很困但没用脑 → 精力是满的；不困但连着干 → 精力低
   let sleepyIdle = stepOrgans({ wave: brainwave.createState('fish'), heart: arousal.createState('fish'), load: load.createState('fish'), energy: energy.createState('fish'), sick: sickness.createState('fish') }, [], 60, { levels: { sleepy: 0.95, focus: 0 } });
@@ -245,11 +263,11 @@ function night(who, minutes = 480, sleepy = 0.7) {
 
   for (let m = 0; m < 180; m += 1) busy = stepOrgans(busy, [{ type: 'turn', n: 2 }, { type: 'tool_call', n: 1 }], 1, { levels: { sleepy: 0.1, focus: 0.7 } });
 
-  assert.ok(busy.energy.energy < 0.4, '不困但连着干三个小时：精力低');
+  assert.ok(busy.energy.energy < 0.7, `不困但连着干三个小时：精力掉下来：${busy.energy.energy}`);
   // 两人不同
   const drain = (who) => energy.step(energy.createState(who), [{ type: 'turn', n: 20 }], 0, {}).energy;
   assert.ok(drain('fish') < drain('sister'), '小鲸鱼用脑掉得快，姐姐耐得住长回合');
-  ok('精力：用脑（想一步、用工具、写书、读谱）会掉，歇一阵才开始回，睡着回得快；跟困是两回事；两人不同');
+  ok('精力：按用脑时长掉（一分钟步数再多也有上限、越累掉得越慢、很轻的事也慢慢回），写书读谱另扣，歇一阵才开始回，睡着回得快；跟困是两回事；两人不同');
 }
 
 // ⑦ 生病：病源出现后不适上升，好转后下降

@@ -46,10 +46,10 @@ import { trashAction } from '../src/trash.js'; // 2026-11-28 垃圾：扎袋放�
 import { cleanRoom } from '../src/chores.js'; // 2026-11-28 打扫
 import { robotAction } from '../src/robots.js'; // 2026-11-28 扫地机器人
 import { bodyStatus } from '../src/body-status.js'; // 2026-11-28 自己的身体近况（她们必须知情）
-import { HOME_TOOL, useRealClock, lookAround, goTo, stopText, writeWatchLog, readWatchLog, homeMoment, ownerCallAction } from '../src/home.js'; // 2026-10-31 灯塔的家；11-05 call 她自己定管父亲叫什么
+import { HOME_TOOL, useRealClock, lookAround, stopText, writeWatchLog, readWatchLog, homeMoment, ownerCallAction } from '../src/home.js'; // 2026-10-31 灯塔的家；11-05 call 她自己定管父亲叫什么
 import { writeToolsetFor } from '../src/toolset-copy.js'; // 2026-11-05 改了叫法，她那份工具集跟着重抄
 import { KITCHEN_TOOL, kitchenAction, kitchenNutritionAction } from '../src/kitchen.js';
-import { BATHROOM_TOOL, bathroomAction } from '../src/bathroom.js';
+import { BATHROOM_TOOL, bathroomAction, goMaybeToilet } from '../src/bathroom.js';
 import { ACTIVITY_TOOL, activityAction } from '../src/activity.js';
 import { SELF_BOOK_TOOL, selfBookAction } from '../src/self-book.js';
 import { PIANO_TOOL, playPiano } from '../src/piano.js';
@@ -58,7 +58,7 @@ import { tasteKitchen, tastedLine } from '../src/tongue.js'; // 2026-11-05 舌�
 import { CHESS_TOOL, CHESS_ACTIONS, CHESS_KINDS, PLAYERS as CHESS_PLAYERS, chessAction } from './chess-game.js'; // 2026-11-05 国际象棋 + 中国象棋（kind）
 import { boardPngFor } from './chess-render.js';
 import { takePhoto, PHOTO_TOOL, portraitFile, realNowMs } from '../src/photo.js'; // 2026-10-31 拍照
-import { touch, TOUCH_TOOL } from '../src/touch.js'; // 2026-10-31 姐妹俩的触碰
+import { touch, TOUCH_TOOL, TOUCH_TOOL_KINDS } from '../src/touch.js'; // 2026-10-31 姐妹俩的触碰
 import { goSibNote } from '../src/claim-check.js'; // 2026-11-11 挪过去时看一眼姐姐（跟姐姐那边同步）
 import { BOARD_TOOL, writeBoard, replyBoard, listBoard } from '../src/mind-board.js'; // 2026-10-31 脑子里的小黑板
 import { createSelfNow, SELF_NOW_TOOL } from '../src/self-now.js'; // 2026-10-31 此刻的我
@@ -2182,6 +2182,7 @@ if (cfg.socialV2?.sticker?.enabled !== false && cfg.socialV2?.tools?.collectStic
         if (!data?.ok) {
           return { content: [{ type: 'text', text: `睡不下去：${errorText(data?.error, '未知错误')}` }], isError: true };
         }
+        if (data.held) return { content: [{ type: 'text', text: `还没睡下。${data.note || ''}` }] }; // 2026-12-06 睡前憋着先说一句
         const untilText = data.untilText || (data.until ? new Date(data.until).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' }) : '');
         return { content: [{ type: 'text', text: `睡下了${data.natural ? '，睡到自然醒' : (untilText ? `，睡到 ${untilText}` : '')}${data.capped ? `（你要的更久，压到了 ${data.maxHours || 14} 小时的上限）` : ''}。睡着期间群里和别人的消息不会到你面前，主人私聊你才会叫醒你。${data.tidy ? `\n\n${data.tidy}` : ''}` }] };
       } catch (error) {
@@ -2602,7 +2603,7 @@ if (cfg.socialV2?.voice?.enabled !== false && cfg.socialV2?.tools?.sendVoice !==
           const how = {};
           const t1 = Date.now();
           source = await synthesizeIntoLibrary(said, { voice: ttsVoice, rate, how });
-          throat.synthesized({ how: how.how, file: path.join('E:\\qq-bridge', 'audio', source), ms: Date.now() - t1 });
+          throat.synthesized({ how: how.how, file: path.join('D:\\qq-bridge', 'audio', source), ms: Date.now() - t1 });
           if (!note) note = said.slice(0, 40);
         }
         const data = await agentApi('/api/socialV2/send-voice', {
@@ -2930,7 +2931,7 @@ server.tool(
       const tellSister = (sentKey, sentOk) => {
         try {
           const c = getConfig() || {};
-          noticeTogetherPhoto({ root: ROOT, who: 'fish', album: r.album, what, key: sentKey, ok: sentOk, ids: { ownerId: c.ownerQQ, siblingId: Object.keys(c.knownPeople || {}).find((q) => c.knownPeople[q] === '克劳德姐姐') || '', houseIds: Object.keys(c.houseGroups || {}), groupNames: c.houseGroups || {} } });
+          noticeTogetherPhoto({ root: ROOT, who: 'fish', album: r.album, what, key: sentKey, ok: sentOk, ids: { ownerId: c.ownerQQ, siblingId: Object.keys(c.knownPeople || {}).find((q) => c.knownPeople[q] === '克劳德姐姐') || '', sanmeiId: Object.keys(c.knownPeople || {}).find((q) => c.knownPeople[q] === '三妹') || '', houseIds: Object.keys(c.houseGroups || {}), groupNames: c.houseGroups || {} } }); // 12-16 sanmeiId：画面里有三妹时她也记一条
         } catch { /* 记不上不影响拍照 */ }
       };
       if (!wantSend) { tellSister('', true); return { content: [{ type: 'text', text: `拍好了，存在 ${r.saved.rel}${r.outfit ? `（穿的是衣柜里的「${r.outfit}」）` : ''}；今天还能拍 ${r.left} 张。` + '这张没发出去，上面就是拍出来的样子。' }, { type: 'image', mimeType: r.mime, data: r.buffer.toString('base64') }] }; }
@@ -2991,12 +2992,13 @@ server.tool(
   TOUCH_TOOL.name,
   TOUCH_TOOL.description,
   {
-    kind: z.enum(['hug', 'kiss_cheek', 'kiss_forehead', 'pat_head', 'hold_hand', 'poke', 'lean', 'tuck', 'nudge', 'shake', 'carry', 'blanket', 'other']).describe(TOUCH_TOOL.kindDescribe),
+    kind: z.enum(TOUCH_TOOL_KINDS).describe(TOUCH_TOOL.kindDescribe), // 12-16 加了 ruarua 尾巴、翅膀
     how: z.string().max(60).optional().describe(TOUCH_TOOL.howDescribe),
-    room: z.string().max(20).optional().describe(TOUCH_TOOL.roomDescribe) // 2026-11-11 抱到哪间屋
+    room: z.string().max(20).optional().describe(TOUCH_TOOL.roomDescribe), // 2026-11-11 抱到哪间屋
+    to: z.enum(['sister', 'sanmei']).optional().describe(TOUCH_TOOL.toDescribe) // 2026-12-16 三妹搬来了，能碰她（跟姐姐同步）
   },
-  async ({ kind, how, room }) => {
-    try { return homeOk((await touch(ROOT, { from: 'fish', kind, how, room })).text); } catch (error) { return homeFail(error); }
+  async ({ kind, how, room, to }) => {
+    try { return homeOk((await touch(ROOT, { from: 'fish', to: to || 'sister', kind, how, room })).text); } catch (error) { return homeFail(error); }
   }
 );
 
@@ -3015,10 +3017,10 @@ server.tool(
     try {
       const root = ROOT;
       if (action === 'go') {
-        const r = goTo(root, 'fish', String(room || ''), { minutes, why: text });
+        const r = goMaybeToilet(root, 'fish', String(room || ''), { minutes, why: text }); // 2026-12-08 说了去上厕所就真上
         homeMoment(root, 'fish', 'go', { room: r.room });
         const sibNote = r.room === 'auto' ? '' : goSibNote(root, 'fish', r.room, text);
-        return homeOk(`好，去${r.name}待一会儿了。${sibNote}${r.walk ? `\n${r.walk}` : ''}
+        return homeOk(`${r.toiletText || `好，去${r.name}待一会儿了。`}${sibNote}${r.walk ? `\n${r.walk}` : ''}
 
 ${lookAround(root, 'fish', Date.now())}`);
       }
@@ -3073,9 +3075,9 @@ server.tool(
     dish: z.string().max(40).optional().describe('cook：做什么；eat：吃长桌上的哪道菜'),
     uses: z.array(z.object({ name: z.string().min(1).max(40), qty: z.number().min(0).optional(), unit: z.string().max(8).optional().describe('单位：克、斤、毫升、升、勺、盒、份……不写按厨房里记的') })).max(40).optional().describe('cook：用了哪些、各用多少；长桌上做好的菜也能当料（按份）'),
     how: z.string().max(300).optional().describe('cook：怎么做的（可以不写）；wash：写「洗碗机」用洗碗机（「快洗」更快），不写是手洗；discard：写「倒进处理器」就倒进水槽下的厨余处理器冲走，不进垃圾桶'),
-    portions: z.number().int().min(1).max(20).optional().describe('cook：做了几份；不写就是自己一份加 with 里每人一份'),
+    portions: z.number().int().min(1).max(80).optional().describe('cook：做了几份；不写就是自己一份加 with 里每人一份。按个数的（汤圆、饺子、包子、馄饨……）写一共几个，吃的时候一回吃一碗的量'),
     name: z.string().max(80).optional().describe('eat：吃什么；discard：扔什么；move：挪哪样；heat：热什么（照抄 look 里那一份的全名也行）'),
-    qty: z.number().min(0).optional().describe('eat / discard / move：多少；discard、move 不写就整样'),
+    qty: z.number().min(0).optional().describe('eat / discard / move：多少；discard、move 不写就整样；eat 按个数的点心（汤圆、饺子……）写吃几个，不写吃一碗的量'),
     unit: z.string().max(8).optional().describe('eat / discard / move：qty 的单位，不写按厨房里记的'),
     bad: z.boolean().optional().describe('discard：true 就把放坏了的一起清掉'),
     room: z.string().max(20).optional().describe(KITCHEN_TOOL.roomDescribe),
@@ -3130,16 +3132,23 @@ server.tool(SELF_BOOK_TOOL.name, SELF_BOOK_TOOL.description, {
   text: z.string().max(120).optional().describe('book_add / todo_add：写什么'),
   due: z.string().max(20).optional().describe('todo_add：什么时候前，比如 11-12 或 11-12 18:00'),
   id: z.number().int().optional().describe('book_remove：第几条；todo_done / todo_drop：# 后面的号'),
-  key: z.string().optional().describe('除了 look 都要：会话 key，格式 group:群号 或 private:QQ号'),
-  token: z.string().optional().describe('除了 look 都要：会话令牌（唤醒提示里【会话令牌】那一行）')
+  // 2026-12-03 做法本（src/howto-book.js）
+  title: z.string().max(60).optional().describe('howto_add / howto_view / howto_patch：做法的标题'),
+  when: z.string().max(400).optional().describe('howto_add：什么时候用'),
+  steps: z.string().max(4000).optional().describe('howto_add：怎么做'),
+  pitfalls: z.string().max(2000).optional().describe('howto_add：踩过的坑'),
+  old: z.string().max(4000).optional().describe('howto_patch：要换掉的原文'),
+  new: z.string().max(4000).optional().describe('howto_patch：换成什么（不填就是删掉 old 那段）'),
+  key: z.string().optional().describe('除了 look、howto_view 都要：会话 key，格式 group:群号 或 private:QQ号'),
+  token: z.string().optional().describe('除了 look、howto_view 都要：会话令牌（唤醒提示里【会话令牌】那一行）')
 }, async (args) => {
   try {
     let allowed = true;
 
-    if (args.action !== 'look') {
+    if (args.action !== 'look' && args.action !== 'howto_view') {
       const c = getConfig() || {}, { key, token } = args;
 
-      if (!key || !token) return homeFail(new Error('写本本和待办要填 key 和 token（唤醒提示里【会话令牌】那一行）。'));
+      if (!key || !token) return homeFail(new Error('写本本、待办、做法要填 key 和 token（唤醒提示里【会话令牌】那一行）。'));
       try { await agentApi(`/api/socialV2/state?key=${encodeURIComponent(key)}`, { headers: { 'x-agent-token': token } }); } catch (e) {
         if (!/未启用|允许范围/.test(String(e?.message ?? e))) return homeFail(new Error('key 和 token 对不上。'));
       }
@@ -3232,6 +3241,7 @@ server.tool(
     move: z.string().max(20).optional().describe(CHESS_TOOL.moveDescribe),
     game: z.string().max(40).optional().describe(CHESS_TOOL.gameDescribe),
     image: z.boolean().optional().describe(CHESS_TOOL.imageDescribe),
+    text: z.string().max(120).optional().describe(CHESS_TOOL.textDescribe), // 12-16 观战插嘴
     limit: z.number().int().min(1).max(100).optional().describe('list：看几盘，默认 15'),
     key: z.string().optional().describe('send：会话 key，格式 group:群号 或 private:QQ号'),
     token: z.string().optional().describe('send：会话令牌（见唤醒提示中的【会话令牌】）')
@@ -3662,7 +3672,7 @@ async function synthesizeFeiyu(text, voice, ttsDir, how = {}) {
 
 // how：给声带器官带回这句是怎么来的（synth 现场合成 / cache 合成过 / edge 备用合成音）
 async function synthesizeIntoLibrary(text, { voice, rate = '+8%', how = {} } = {}) {
-  const libRoot = path.join('E:\\qq-bridge', 'audio');
+  const libRoot = path.join('D:\\qq-bridge', 'audio');
   const ttsDir = path.join(libRoot, 'tts');
   fs.mkdirSync(ttsDir, { recursive: true });
   if (FEIYU_TTS.enabled !== false && !/^[a-z]{2}-[A-Z]{2}-/.test(String(voice || ''))) {
@@ -3807,7 +3817,7 @@ server.tool(
 // 而它原本一行日志都不写（bridge 有 state/bridge.log，这个没有），
 // 崩了什么、是 OOM 还是未捕获异常，全无从得知，只能靠猜。
 // 这里把未捕获异常 / 未处理拒绝 / 退出码都写进 state/mcp-snowluma.log。
-const MCP_LOG = 'E:\\qq-bridge\\state\\mcp-snowluma.log';
+const MCP_LOG = 'D:\\qq-bridge\\state\\mcp-snowluma.log';
 function logCrash(kind, detail) {
   try {
     const body = detail?.stack || String(detail?.message ?? detail ?? '');

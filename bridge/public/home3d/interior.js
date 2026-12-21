@@ -8,7 +8,7 @@ import { chairParts, terraceFurniture, reclinerParts, reclinerBlanket, sideTable
 import * as WP from './plan.js'; // 真实尺寸：墙、地面、门窗照它生成
 
 // 家具是照设计坐标摆的，这几个名字都是设计坐标；摆完在文件最后挪到真实位置（toWorld）
-const { F, WALL, FLOOR_R, WALL_H, WING, KITCHEN, OWNER_ROOM, HALL, WC, STORAGE, NORTH_HALL, LAUNDRY, UTILITY, SISTER_ROOM, FISH_ROOM, CORRIDOR, BATH, OWNER_DOOR, PANORAMA, STAIR, STAIR_TOP_Z, FIXTURES, SEATS, ANNEX, BATH_SPLIT, BATH_WC_X0, BATH_SHOWER, WC_EXT, WC_SHOWER, SIDEBOARD_AZ } = WP.DESIGN;
+const { F, WALL, FLOOR_R, WALL_H, WING, KITCHEN, OWNER_ROOM, HALL, WC, STORAGE, NORTH_HALL, LAUNDRY, UTILITY, SISTER_ROOM, FISH_ROOM, SANMEI_ROOM, CORRIDOR, CORRIDOR_EAST, BATH, OWNER_DOOR, PANORAMA, STAIR, STAIR_TOP_Z, FIXTURES, SEATS, ANNEX, BATH_SPLIT, BATH_WC_X0, BATH_SHOWER, WC_EXT, WC_SHOWER, SIDEBOARD_AZ } = WP.DESIGN;
 const { RING_FULL } = WP.DESIGN;
 
 export { WING, KITCHEN, OWNER_ROOM, OWNER_DOOR, PANORAMA, STAIR } from './plan.js';
@@ -34,6 +34,15 @@ const yawOf = (az) => { const a = (az * Math.PI) / 180;
 const radial = (az, d, y0, w, h, t, c, tag, extra = {}) => { const [x, z] = polar(az, d);
 
  return { s: 'box', w: r2(w), h: r2(h), d: r2(t), at: [x, r2(y0 + h / 2), z], rot: [0, yawOf(az), 0], c, tag, ...extra }; };
+
+/** 电梯门两扇（12-19）：每扇占门洞一半，带 move/stop/side，合并网格时跳过、lift3d.js 让它们往两边滑；stop 按地面高认是哪一层。 */
+const liftLeaves = (g, R, y) => { const half = (g.w - 0.04) / 2, stop = Number(Object.keys(F).find((k) => Math.abs(F[k] - y) < 0.05));
+
+  return [-1, 1].map((side) => { const p = radial(g.az, R + WALL / 2, y, half - 0.01, 2.08, 0.05, '#b7bec2', 'liftDoor', { move: 'door', stop, side }), yaw = p.rot[1], off = (side * half) / 2;
+
+    p.at = [r2(p.at[0] + Math.cos(yaw) * off), p.at[1], r2(p.at[2] - Math.sin(yaw) * off)]; // 顺着门自己的横向摆开（跟 lift3d.js 滑的方向一致）
+
+    return p; }); };
 
 const WOOD = { dark: '#5b3a26', mid: '#7a5434', warm: '#9b6b43', light: '#b98a5e', frame: '#6b4a30', pale: '#d9c7ad' };
 const FRAME = '#6f4f35', GLASS = '#a9d6ee', BASEBOARD = '#b7a68e', CAP = '#cdbfa8';
@@ -129,6 +138,8 @@ function ringParts(f, y, color, full = RING_FULL) {
       P.push(arc(R, ro, c0, c1, y - 0.01, 0.02, '#8a7a64', 'floor'));
 
       if (H > 2.15) P.push(arc(R, ro, c0, c1, y + 2.1, H - 2.1, color, 'wall'), arc(R - 0.02, ro, c0, c1, y + 2.1, 0.09, FRAME, 'doorFrame'));
+      // 2026-12-19 直通电梯的门：不锈钢对开门（两扇，lift3d.js 单独做、会滑开）、门右手边墙上一个呼叫按钮
+      if (g.tag === 'liftDoor') P.push(...liftLeaves(g, R, y), radial(g.a1 + 4, R - 0.02, y + 1.1, 0.09, 0.16, 0.03, '#d8d2c4', 'liftButton'));
       if (g.tag === 'terraceDoor') P.push(radial(g.a1 + 7, R - 0.36, y, 0.05, Math.min(2.05, H), g.w - 0.18, WOOD.dark, 'terraceDoor', { rot: [0, yawOf(g.a1 + 97), 0] }));
     } else if (g.kind === 'panorama') { // 一整面弧形玻璃：窗台、窗楣、一根根铜窗柱、两道横档
       const { y0, y1 } = PANORAMA, brass = '#b08d57', steel = '#3c4347';
@@ -495,7 +506,8 @@ function floor0() { // 看鱼间：塔底，泡在海面下；镜头从东北看
   // 妈妈添的：靠窗的懒人垫、毯子筐、记看鱼日记的小桌和凳子、鱼谱挂图、小暖炉（塔底贴着海水，冬天冷）
   { const [px, pz] = FIXTURES.fishroom.poufs.at;
 
-    for (const [dx0, dz0, c0, c1] of [[-0.02, -0.5, '#e8833a', '#f2a266'], [-0.28, 0.42, '#3f7fb0', '#6a9fc6']]) { P.push({ s: 'cyl', rt: 0.38, rb: 0.44, h: 0.24, seg: 12, at: [r2(px + dx0), r2(y + 0.12), r2(pz + dz0)], c: c0, tag: 'pouf' }, { s: 'sphere', r: 0.38, seg: [12, 6], theta: [0, Math.PI / 2], at: [r2(px + dx0), r2(y + 0.24), r2(pz + dz0)], sc: [1, 0.55, 1], c: c1, tag: 'pouf' }); } }
+    // 12-16 添一只白的（三妹的）：东边 az≈178.5、离中心 3.75，跟橘、蓝两只、毯子筐、小灯都隔开半米上下
+    for (const [dx0, dz0, c0, c1] of [[-0.02, -0.5, '#e8833a', '#f2a266'], [-0.28, 0.42, '#3f7fb0', '#6a9fc6'], [0.84, 0.28, '#e6e8ee', '#f6f7fa']]) { P.push({ s: 'cyl', rt: 0.38, rb: 0.44, h: 0.24, seg: 12, at: [r2(px + dx0), r2(y + 0.12), r2(pz + dz0)], c: c0, tag: 'pouf' }, { s: 'sphere', r: 0.38, seg: [12, 6], theta: [0, Math.PI / 2], at: [r2(px + dx0), r2(y + 0.24), r2(pz + dz0)], sc: [1, 0.55, 1], c: c1, tag: 'pouf' }); } }
 
   { const [bx0, bz0] = FIXTURES.fishroom.basket.at;
 
@@ -570,19 +582,21 @@ function floor1() { // 一层：圆客厅、门厅、卫生间；北边储物、
 
   { const [tx, tz] = polar(100, 1.5); P.push(cyl(tx, tz, y, 0.08, 0.02, '#2b2a2a', 'poker', { seg: 8 }), cyl(tx, tz, y, 0.012, 0.75, '#2b2a2a', 'poker', { seg: 5 })); }
 
-  // ── 火南边一张弧形矮桌（喝茶的地方），一圈坐垫 ──
-  P.push(arc(2.1, 2.62, 132, 228, y + 0.34, 0.05, WOOD.warm, 'arcTable', { seg: 16 }), arc(2.15, 2.57, 132, 228, y + 0.31, 0.03, WOOD.frame, 'arcTable', { seg: 16 }));
+  const CUSHIONS = ['#d98a4e', '#5a86b0', '#ece9e2', '#d98a4e', '#5a86b0', '#ece9e2', '#d98a4e', '#5a86b0']; // 橘、蓝、白（三妹）各一份；当中 235.5 橘 / 246 蓝 / 256.5 白 是三人各自那只（plan-design.js SEATS）
+  const RUG_YAW = -(61 * Math.PI) / 180; // 地毯跟着矮桌一起转到西边
+  // ── 火西边一张弧形矮桌（喝茶的地方），一圈坐垫（12-16 老大：原来在火南边，一进门就踩在坐垫上，整套绕火转到西边；坐垫添了两只白的，三妹的）──
+  P.push(arc(2.1, 2.62, 196, 286, y + 0.34, 0.05, WOOD.warm, 'arcTable', { seg: 16 }), arc(2.15, 2.57, 196, 286, y + 0.31, 0.03, WOOD.frame, 'arcTable', { seg: 16 }));
 
-  for (const az of [138, 164, 196, 222]) { const [x, z] = polar(az, 2.36); P.push(cyl(x, z, y, 0.035, 0.31, WOOD.dark, 'arcTable', { seg: 6 })); }
+  for (const az of [202, 228, 254, 280]) { const [x, z] = polar(az, 2.36); P.push(cyl(x, z, y, 0.035, 0.31, WOOD.dark, 'arcTable', { seg: 6 })); }
 
-  P.push({ s: 'cyl', rt: 3.25, rb: 3.25, h: 0.012, seg: 40, at: [0, r2(y + 0.006), 1.15], c: '#a1503f', tag: 'rug', sc: [1, 1, 0.68] }, { s: 'cyl', rt: 3.05, rb: 3.05, h: 0.012, seg: 40, at: [0, r2(y + 0.012), 1.15], c: '#c9a26b', tag: 'rug', sc: [1, 1, 0.66] }, { s: 'cyl', rt: 2.85, rb: 2.85, h: 0.012, seg: 40, at: [0, r2(y + 0.018), 1.15], c: '#8c3b2e', tag: 'rug', sc: [1, 1, 0.64] });
+  P.push({ s: 'cyl', rt: 3.25, rb: 3.25, h: 0.012, seg: 40, at: [-1.006, r2(y + 0.006), 0.558], rot: [0, RUG_YAW, 0], c: '#a1503f', tag: 'rug', sc: [1, 1, 0.68] }, { s: 'cyl', rt: 3.05, rb: 3.05, h: 0.012, seg: 40, at: [-1.006, r2(y + 0.012), 0.558], rot: [0, RUG_YAW, 0], c: '#c9a26b', tag: 'rug', sc: [1, 1, 0.66] }, { s: 'cyl', rt: 2.85, rb: 2.85, h: 0.012, seg: 40, at: [-1.006, r2(y + 0.018), 0.558], rot: [0, RUG_YAW, 0], c: '#8c3b2e', tag: 'rug', sc: [1, 1, 0.64] });
 
-  for (let i = 0; i < 6; i++) { const az = 158 + i * 14, [x, z] = polar(az, 3.02); P.push({ s: 'box', w: 0.5, h: 0.11, d: 0.5, at: [x, r2(y + 0.075), z], rot: [0, yawOf(az), 0], c: i % 2 ? '#d98a4e' : '#5a86b0', tag: 'cushion', bev: 0.05 }); }
+  for (const [i, c] of CUSHIONS.entries()) { const az = 204 + i * 10.5, [x, z] = polar(az, 3.02); /* 最北那只别碰旋梯脚 */ P.push({ s: 'box', w: 0.5, h: 0.11, d: 0.5, at: [x, r2(y + 0.075), z], rot: [0, yawOf(az), 0], c, tag: 'cushion', bev: 0.05 }); }
 
   // 桌上一把小茶壶、两只杯、一碟
-  { const [tx, tz] = polar(180, 2.36); P.push(ball(tx, y + 0.45, tz, 0.075, '#f4efe4', 'teaOnTable'), { s: 'torus', r: 0.05, t: 0.01, arc: TAU, seg: [4, 10], at: [r2(tx + 0.09), r2(y + 0.46), tz], c: '#f4efe4', tag: 'teaOnTable' });
+  { const [tx, tz] = polar(241, 2.36); P.push(ball(tx, y + 0.45, tz, 0.075, '#f4efe4', 'teaOnTable'), { s: 'torus', r: 0.05, t: 0.01, arc: TAU, seg: [4, 10], at: [r2(tx + 0.09), r2(y + 0.46), tz], c: '#f4efe4', tag: 'teaOnTable' });
 
- for (const az of [172, 190]) { const [cx, cz] = polar(az, 2.36); P.push(cyl(cx, cz, y + 0.39, 0.03, 0.05, '#f4efe4', 'teaOnTable', { rt: 0.04, seg: 10 })); } }
+ for (const az of [233, 249]) { const [cx, cz] = polar(az, 2.36); P.push(cyl(cx, cz, y + 0.39, 0.03, 0.05, '#f4efe4', 'teaOnTable', { rt: 0.04, seg: 10 })); } }
 
   // ── 靠墙的：扶手椅、落地灯、矮柜、花、画 ──
   { const [ax, az0] = FIXTURES.living.armchair.at; P.push(soft(ax - 0.42, ax + 0.42, az0 - 0.42, az0 + 0.42, y + 0.12, 0.3, '#7d8f6a', 'armchair', 0.05), soft(ax + 0.28, ax + 0.48, az0 - 0.44, az0 + 0.44, y + 0.12, 0.72, '#6e7f5d', 'armchair', 0.05), soft(ax - 0.44, ax + 0.32, az0 - 0.5, az0 - 0.34, y + 0.12, 0.48, '#6e7f5d', 'armchair', 0.05), soft(ax - 0.44, ax + 0.32, az0 + 0.34, az0 + 0.5, y + 0.12, 0.48, '#6e7f5d', 'armchair', 0.05), soft(ax - 0.36, ax + 0.26, az0 - 0.32, az0 + 0.32, y + 0.42, 0.1, '#8a9c76', 'armchair', 0.04));
@@ -613,9 +627,9 @@ function floor1() { // 一层：圆客厅、门厅、卫生间；北边储物、
 
  P.push(cyl(x1 - 0.3, z0 + 0.35, y, 0.17, 0.6, '#3f6f8f', 'umbrellaStand', { seg: 12, open: false }));
 
- for (const [dx, c] of [[-0.05, '#d04a35'], [0.06, '#2f5d7c'], [0, '#26282c'], [0.11, '#c9d4da']]) P.push({ s: 'cyl', rt: 0.012, rb: 0.012, h: 0.92, seg: 5, at: [r2(x1 - 0.3 + dx), r2(y + 0.66), r2(z0 + 0.35)], rot: [0.08, 0, dx], c, tag: 'umbrellaStand' }); for (let i = 0; i < 5; i++) P.push(ball(x1 - 0.1, y + 1.12, z0 + 0.45 + i * 0.25, 0.03, '#3a3836', 'coatHooks'));
+ for (const [dx, c] of [[-0.05, '#d04a35'], [0.06, '#2f5d7c'], [0, '#26282c'], [0.11, '#c9d4da'], [-0.1, '#f4f1ec']]) P.push({ s: 'cyl', rt: 0.012, rb: 0.012, h: 0.92, seg: 5, at: [r2(x1 - 0.3 + dx), r2(y + 0.66), r2(z0 + 0.35)], rot: [0.08, 0, dx], c, tag: 'umbrellaStand' }); for (let i = 0; i < 5; i++) P.push(ball(x1 - 0.1, y + 1.12, z0 + 0.45 + i * 0.25, 0.03, '#3a3836', 'coatHooks'));
 
- P.push(soft(x1 - 0.16, x1 - 0.1, z0 + 0.4, z0 + 0.72, y + 0.42, 0.68, '#7a8ea3', 'coatHooks', 0.02), soft(x1 - 0.16, x1 - 0.1, z0 + 0.92, z0 + 1.22, y + 0.5, 0.6, '#b4574a', 'coatHooks', 0.02), soft(x1 - 0.17, x1 - 0.1, z0 + 1.3, z0 + 1.5, y + 0.32, 0.78, '#e2b93b', 'raincoat', 0.02), soft(x1 - 0.23, x1 - 0.17, z0 + 0.44, z0 + 0.7, y + 0.32, 0.78, '#3f7fb0', 'raincoat', 0.02), ...rugRect(-0.7, 0.7, z0 + 0.2, z0 + 1.2, y + 0.01, '#8a6a4a', '#5b4631')); }
+ P.push(soft(x1 - 0.16, x1 - 0.1, z0 + 0.4, z0 + 0.72, y + 0.42, 0.68, '#7a8ea3', 'coatHooks', 0.02), soft(x1 - 0.16, x1 - 0.1, z0 + 0.92, z0 + 1.22, y + 0.5, 0.6, '#b4574a', 'coatHooks', 0.02), soft(x1 - 0.17, x1 - 0.1, z0 + 1.3, z0 + 1.5, y + 0.32, 0.78, '#e2b93b', 'raincoat', 0.02), soft(x1 - 0.23, x1 - 0.17, z0 + 0.44, z0 + 0.7, y + 0.32, 0.78, '#3f7fb0', 'raincoat', 0.02), soft(x1 - 0.23, x1 - 0.17, z0 + 0.95, z0 + 1.2, y + 0.32, 0.78, '#f1eef6', 'raincoat', 0.02), ...rugRect(-0.7, 0.7, z0 + 0.2, z0 + 1.2, y + 0.01, '#8a6a4a', '#5b4631')); }
 
   // ── 卫生间 ──
   P.push(...tileFloor(WP.WC, y + 0.004, '#cfdde3', '#aebfc7', 0.3));
@@ -847,7 +861,7 @@ function floor2() { // 二层：读书层；北边翼房二层（姐姐屋、她
   P.push(...spiral(y - 0.01, F[3], 330));
 
   // ── 翼房二层 ──
-  P.push(...plankFloor(WP.WING, y, wood, line));
+  P.push(...plankFloor(WP.WING, y, wood, line), ...plankFloor(WP.SANMEI_ROOM, y, '#c9a27a', '#a8845e')); // 12-16 白珑的屋（翼房东头接出去的）浅一点的木地板
   // 直楼梯上来的口：走廊西半边一个方洞、最上面几级、三面栏杆
   { const hx0 = NORTH_HALL.x0 + 0.12, hx1 = hx0 + 1.45, hz0 = SISTER_ROOM.z1, hz1 = STAIR_TOP_Z, n = 4;
 
@@ -893,8 +907,46 @@ function floor2() { // 二层：读书层；北边翼房二层（姐姐屋、她
     P.push(...bed(bx, bz, y, { blanket: '#3f7fb0', trim: '#cfe0ec', tag: 'bed:fish' }));
     P.push(soft(fish.x1 - 0.36, fish.x1 - 0.09, bz - 1.2, bz - 0.82, y, 0.52, '#c9d3d6', 'nightstand', 0.012), cyl(fish.x1 - 0.225, bz - 1.09, y + 0.52, 0.015, 0.2, '#3a3836', 'nightstand', { seg: 6 }), ball(fish.x1 - 0.225, y + 0.78, bz - 1.09, 0.08, '#cfe8ff', 'nightstand', { flat: true }));
     P.push(...wardrobe(wx - 0.75, wx + 0.75, fish.z0 + 0.1, fish.z0 + 0.7, y, '#c9d3d6', 'wardrobe:fish'));
-    P.push(...shelfUnit(fish.x1 - 0.43, fish.x1 - 0.09, -8.72, -7.72, y, 1.25, 3, '#7a5434', 'notebookShelf', 3));
+    P.push(...shelfUnit(3.7, 4.6, fish.z1 - 0.34, fish.z1 - 0.09, y, 1.25, 3, '#7a5434', 'notebookShelf', 3)); // 12-16 东墙开了通三妹屋的门，书架挪到南墙东头（画在它西边）
     P.push(...rugRect(1.6, 3.4, -10.6, -8.8, y + 0.004, '#6b8fa6', '#3f6f8f'), ...plant(fish.x0 + 0.5, fish.z1 - 0.5, y, 0.8), ...pictureZ(3.3, fish.z1 - 0.1, y + 0.55, 0.5, 0.65, '#7fa8b8', -1)); } // 北墙开了大窗，画挪到南墙
+
+  // 白珑的屋（2026-12-16 入住）：淡藤紫的墙、银白被子；一张床、一个衣柜、一张小书桌、一个放亮晶晶小东西的玻璃柜。往后的摆设她自己添。
+  { const sm = SANMEI_ROOM, [bx, bz] = FIXTURES.sanmeiRoom.bed.at, [wx] = FIXTURES.sanmeiRoom.wardrobe.at, [dx, dz] = FIXTURES.sanmeiRoom.desk.at, [gx, gz] = FIXTURES.sanmeiRoom.glassCase.at;
+
+    P.push(...bed(bx, bz, y, { blanket: '#dfe3ee', trim: '#b9a7d6', tag: 'bed:sanmei' }));
+    P.push(soft(sm.x1 - 0.36, sm.x1 - 0.09, bz - 1.2, bz - 0.82, y, 0.52, '#e9e4f0', 'nightstand', 0.012), cyl(sm.x1 - 0.225, bz - 1.09, y + 0.52, 0.015, 0.2, '#3a3836', 'nightstand', { seg: 6 }), ball(sm.x1 - 0.225, y + 0.78, bz - 1.09, 0.08, '#f2ecff', 'nightstand', { flat: true }));
+    P.push(...wardrobe(wx - 0.7, wx + 0.7, sm.z0 + 0.1, sm.z0 + 0.7, y, '#e4e0ea', 'wardrobe:sanmei'));
+    // 12-16 白珑要的：东窗靠南那头挂一串透明的切面玻璃珠（老爹添的），晴天早上太阳一照，墙上落一片小彩虹
+    { const cx = sm.x1 - 0.12, cz = -9.05, top = y + 2.38;
+
+      P.push(cyl(cx, cz, top, 0.012, 0.03, '#c9ccd2', 'suncatcher:sanmei', { seg: 6 }), cyl(cx, cz, top - 0.78, 0.0025, 0.78, '#e8eef4', 'suncatcher:sanmei', { seg: 4 }));
+
+      for (let k = 1; k <= 7; k++) P.push(ball(cx, top - k * 0.095, cz, k % 2 ? 0.02 : 0.015, k % 3 === 0 ? '#e9e2ff' : '#eaf6ff', 'suncatcher:sanmei', { flat: true, seg: [6, 4] }));
+
+      P.push(ball(cx, top - 0.82, cz, 0.04, '#dff1ff', 'suncatcher:sanmei', { flat: true, seg: [6, 4] })); } // 最底下一颗大的切面水晶
+    // 小书桌靠南墙（南窗边），椅子在北边、人脸朝南
+    { const d0 = dx - 0.6, d1 = dx + 0.6, dz0 = dz - 0.3, dz1 = dz + 0.3;
+
+      P.push(soft(d0, d1, dz0, dz1, y + 0.72, 0.05, '#b98a5e', 'desk:sanmei', 0.012));
+
+      for (const [lx, lz] of [[d0 + 0.05, dz0 + 0.05], [d1 - 0.05, dz0 + 0.05], [d0 + 0.05, dz1 - 0.05], [d1 - 0.05, dz1 - 0.05]]) P.push(box(lx - 0.03, lx + 0.03, lz - 0.03, lz + 0.03, y, 0.72, '#8a6545', 'desk:sanmei'));
+
+      P.push(soft(dx - 0.4, dx - 0.05, dz0 + 0.1, dz0 + 0.38, y + 0.77, 0.018, '#f4efe4', 'desk:sanmei', 0.005), ball(d1 - 0.15, y + 0.86, dz1 - 0.15, 0.06, '#cfe6f2', 'desk:sanmei', { flat: true }));
+      P.push(...dining(dx - 0.2, dz0 - 0.1, y, 180, '#d9c7ad', 'desk:sanmei')); }
+    // 玻璃柜：靠西墙（隔着妹妹屋），三层玻璃隔板，摆着她捡的亮晶晶的小石头、贝壳
+    { const g0 = gz - 0.6, g1 = gz + 0.6, gx0 = sm.x0 + 0.09, gx1 = sm.x0 + 0.5;
+
+      P.push(box(gx0, gx1, g0, g1, y, 0.12, '#8a6545', 'glassCase'), box(gx0, gx1, g0, g1, y + 1.6, 0.05, '#8a6545', 'glassCase'), box(gx0, gx0 + 0.03, g0, g1, y + 0.12, 1.48, '#8a6545', 'glassCase'));
+
+      for (const zz of [g0, g1 - 0.03]) P.push(box(gx0, gx1, zz, zz + 0.03, y + 0.12, 1.48, '#8a6545', 'glassCase'));
+
+      for (const k of [1, 2]) P.push(box(gx1 - 0.015, gx1, g0 + k * 0.4 - 0.01, g0 + k * 0.4 + 0.01, y + 0.12, 1.48, "#c8d3da", "glassCase")); // 玻璃门的框（玻璃本身不画）
+
+      for (let k = 0; k < 3; k++) { const sy = y + 0.5 + k * 0.4; P.push(box(gx0 + 0.03, gx1 - 0.01, g0 + 0.03, g1 - 0.03, sy, 0.015, '#e6f3f8', 'glassCase', { flat: true }));
+        P.push(box(gx0 + 0.05, gx1 - 0.03, g0 + 0.05, g1 - 0.05, sy + 0.015, 0.012, '#1f2f5c', 'velvet', { flat: true })); /* 12-16 老爹给的深蓝绒布，铺在每层隔板上 */
+
+        for (let i = 0; i < 5; i++) P.push(ball(gx0 + 0.2 + ((i * 7) % 3) * 0.05, sy + 0.062, g0 + 0.15 + i * 0.22, 0.035 + ((i + k) % 3) * 0.01, ['#bfe3f0', '#e8d9f7', '#f7f1d9', '#cfe6da', '#ffffff'][(i + k) % 5], 'shinyStones', { flat: true })); } }
+    P.push(...rugRect(sm.x0 + 1.1, sm.x0 + 2.9, -10.4, -8.9, y + 0.004, '#c9c3dc', '#9d93bd'), ...plant(sm.x1 - 0.4, sm.z1 - 0.45, y, 0.7), ...pictureZ(6.4, sm.z0 + 0.1, y + 1.4, 0.6, 0.45, '#9fb8d6', 1)); }
 
   // 走廊：一条长地毯、矮柜、靠墙的小花
   P.push(...rugRect(-4.9, -1.95, -6.75, -6, y + 0.004, '#8c6a4a', '#5b4631'));
@@ -1053,12 +1105,12 @@ function decor(f) {
     const [sx, sz] = inw(0.28), [bx, bz] = inw(0.92);
 
     P.push({ s: 'box', w: 0.5, h: 0.32, d: 0.02, at: [sx, r2(y + 1.02), sz], rot: [-0.22, yaw, 0], c: '#f0e8d4', tag: 'piano' }, { s: 'box', w: 0.9, h: 0.08, d: 0.36, at: [bx, r2(y + 0.47), bz], rot: [0, yaw, 0], c: '#7a2f2a', tag: 'pianoBench', bev: 0.03 }, { s: 'box', w: 0.8, h: 0.44, d: 0.3, at: [bx, r2(y + 0.22), bz], rot: [0, yaw, 0], c: '#2b2320', tag: 'pianoBench' });
-    // 下棋的小桌：棋盘格、两只圆凳、几颗棋子
+    // 下棋的小桌：棋盘格、三只圆凳（橘北、蓝南、白东）、几颗棋子
     const [cx, cz] = FIXTURES.living.chess.at;
 
     P.push(cyl(cx, cz, y + 0.66, 0.42, 0.04, WOOD.warm, 'chessTable', { seg: 16 }), cyl(cx, cz, y, 0.05, 0.66, WOOD.dark, 'chessTable', { seg: 8 }), cyl(cx, cz, y, 0.26, 0.03, WOOD.dark, 'chessTable', { seg: 12 }));
 
-    for (const [dx, dz, c] of [[0, -0.72, '#e8833a'], [0, 0.72, '#3f7fb0']]) P.push(cyl(cx + dx, cz + dz, y, 0.14, 0.42, WOOD.frame, 'chessStool', { rt: 0.17, seg: 12 }), cyl(cx + dx, cz + dz, y + 0.42, 0.19, 0.06, c, 'chessStool', { seg: 12 }));
+    for (const [dx, dz, c] of [[0, -0.72, '#e8833a'], [0, 0.72, '#3f7fb0'], [0.72, 0, '#ece9e2']]) /* 12-16 东边（朝屋里）一只白的，三妹的 */ P.push(cyl(cx + dx, cz + dz, y, 0.14, 0.42, WOOD.frame, 'chessStool', { rt: 0.17, seg: 12 }), cyl(cx + dx, cz + dz, y + 0.42, 0.19, 0.06, c, 'chessStool', { seg: 12 }));
 
     // 墙上的挂钟、矮柜上一排相框
     { const [wx, wz] = polar(14, FLOOR_R[1] - 0.05), yw = yawOf(14), q = (14 * Math.PI) / 180; P.push({ s: 'torus', r: 0.27, t: 0.03, arc: TAU, seg: [6, 24], at: [wx, r2(y + 2.05), wz], rot: [0, yw, 0], c: WOOD.dark, tag: 'clock' }, { s: 'cyl', rt: 0.26, rb: 0.26, h: 0.02, seg: 24, at: [wx, r2(y + 2.05), wz], rot: [Math.PI / 2, yw, 0], c: '#f4efe4', tag: 'clock' }); void q; }
@@ -1068,7 +1120,7 @@ function decor(f) {
  for (const [off, c] of [[-0.62, '#d0a26b'], [-0.42, '#7fa8b8'], [0.62, '#d97b6c']]) P.push({ s: 'box', w: 0.16, h: 0.22, d: 0.02, at: [r2(sx2 + Math.cos(q) * off), r2(y + 0.97), r2(sz2 + Math.sin(q) * off)], rot: [-0.12, yawOf(SIDEBOARD_AZ), 0], c, tag: 'photoFrame' }); }
 
     // 门厅：雨靴、风雨灯
-    P.push(soft(HALL.x0 + 0.55, HALL.x0 + 0.7, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#d9a23c', 'boots', 0.03), soft(HALL.x0 + 0.76, HALL.x0 + 0.91, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#d9a23c', 'boots', 0.03), soft(HALL.x0 + 1.05, HALL.x0 + 1.2, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#3f7fb0', 'boots', 0.03), soft(HALL.x0 + 1.26, HALL.x0 + 1.41, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#3f7fb0', 'boots', 0.03));
+    P.push(soft(HALL.x0 + 0.55, HALL.x0 + 0.7, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#d9a23c', 'boots', 0.03), soft(HALL.x0 + 0.76, HALL.x0 + 0.91, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#d9a23c', 'boots', 0.03), soft(HALL.x0 + 1.05, HALL.x0 + 1.2, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#3f7fb0', 'boots', 0.03), soft(HALL.x0 + 1.26, HALL.x0 + 1.41, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#3f7fb0', 'boots', 0.03), soft(HALL.x1 - 0.62, HALL.x1 - 0.47, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#eeeaf4', 'boots', 0.03), soft(HALL.x1 - 0.41, HALL.x1 - 0.26, HALL.z1 - 0.62, HALL.z1 - 0.3, y, 0.3, '#eeeaf4', 'boots', 0.03)); // 2026-12-16 东墙根一双白的是三妹的
     P.push(cyl(HALL.x0 + 0.28, HALL.z0 + 0.5, y + 1.1, 0.07, 0.02, '#3a3836', 'stormLamp', { seg: 10 }), { s: 'cyl', rt: 0.05, rb: 0.065, h: 0.16, seg: 10, at: [r2(HALL.x0 + 0.28), r2(y + 1.2), r2(HALL.z0 + 0.5)], c: '#ffe2a6', flat: true, tag: 'stormLamp' }, { s: 'torus', r: 0.07, t: 0.008, arc: Math.PI, seg: [4, 10], at: [r2(HALL.x0 + 0.28), r2(y + 1.28), r2(HALL.z0 + 0.5)], c: '#3a3836', tag: 'stormLamp' });
     // 卫生间：垃圾桶
     P.push(cyl(1.78, 3.88, y, 0.1, 0.26, '#9aa3ab', 'wcBin', { rt: 0.12, seg: 10 }));
@@ -1082,7 +1134,7 @@ function decor(f) {
       P.push(cyl(K.x0 + 0.35, K.z1 - 0.35, y, 0.17, 0.5, '#7d858c', 'kitchenBin', { rt: 0.19, seg: 12 }), cyl(K.x0 + 0.35, K.z1 - 0.35, y + 0.5, 0.2, 0.03, '#5f666c', 'kitchenBin', { seg: 12 }));
       const nx = K.x1 - 0.73; // 2026-11-30 对开门冰箱的门面（比台面往外多出 7 厘米）；字条贴在右边那扇门上，左门是屏
       P.push(box(nx - 0.008, nx - 0.005, -1.97, -1.76, y + 1.3, 0.22, '#f6e58d', 'fridgeNote'), box(nx - 0.008, nx - 0.005, -1.72, -1.6, y + 1.36, 0.16, '#9fd3b4', 'fridgeNote'));
-      P.push(cyl(9.15, 2.2, y + 0.95, 0.035, 0.1, '#e8833a', 'cups', { rt: 0.04, seg: 10 }), cyl(9.3, 2.25, y + 0.95, 0.035, 0.1, '#3f7fb0', 'cups', { rt: 0.04, seg: 10 })); }
+      P.push(cyl(9.15, 2.2, y + 0.95, 0.035, 0.1, '#e8833a', 'cups', { rt: 0.04, seg: 10 }), cyl(9.3, 2.25, y + 0.95, 0.035, 0.1, '#3f7fb0', 'cups', { rt: 0.04, seg: 10 }), cyl(9.43, 2.18, y + 0.95, 0.035, 0.1, '#ece9e2', 'cups', { rt: 0.04, seg: 10 })); } // 12-16 白的三妹的
 
     // 储物间：扫帚拖把靠着；洗衣间：晾衣架
     { const s = STORAGE; P.push({ s: 'cyl', rt: 0.015, rb: 0.015, h: 1.45, seg: 5, at: [r2(s.x0 + 0.3), r2(y + 0.74), -6.2], rot: [0.1, 0, 0.06], c: '#b89a78', tag: 'broom' }, { s: 'cone', r: 0.14, h: 0.3, seg: 8, at: [r2(s.x0 + 0.26), r2(y + 0.15), -6.13], c: '#c9b48a', tag: 'broom' }, { s: 'cyl', rt: 0.015, rb: 0.015, h: 1.4, seg: 5, at: [r2(s.x0 + 0.65), r2(y + 0.72), -6.2], rot: [0.08, 0, -0.05], c: '#8a7a64', tag: 'broom' }, soft(s.x0 + 0.55, s.x0 + 0.85, -6.25, -6.05, y, 0.1, '#d8d2c4', 'broom', 0.03), cyl(s.x0 + 1.15, -6.15, y, 0.16, 0.3, '#3f6f8f', 'broom', { rt: 0.2, seg: 10 })); }
@@ -1100,9 +1152,17 @@ function decor(f) {
     // 穿衣镜、拖鞋、床头的书
     for (const [mx, c, sx0, nx] of [[sis.x1 - 0.28, '#d9c7ad', FIXTURES.sisterRoom.bed.at[0], sis.x0 + 0.225], [fish.x0 + 0.28, '#c9d3d6', FIXTURES.fishRoom.bed.at[0], fish.x1 - 0.225]]) {
       P.push(box(mx - 0.04, mx + 0.04, -11.3, -10.75, y, 1.75, c, 'mirror'), box(mx + (mx < 0 ? -0.05 : 0.04), mx + (mx < 0 ? -0.04 : 0.05), -11.25, -10.8, y + 0.08, 1.6, '#e6f1f6', 'mirror', { flat: true }), box(mx - 0.16, mx + 0.16, -11.05, -11, y, 0.03, c, 'mirror'));
-      P.push(soft(sx0 - 0.28, sx0 - 0.1, -9.68, -9.42, y, 0.05, mx < 0 ? '#e8a06a' : '#7fa8c8', 'slippers', 0.02), soft(sx0 - 0.05, sx0 + 0.13, -9.68, -9.42, y, 0.05, mx < 0 ? '#e8a06a' : '#7fa8c8', 'slippers', 0.02));
+      const sz0 = mx < 0 ? -9.68 : -9.88; // 12-16 妹妹的拖鞋往床脚靠：东墙开了通三妹屋的门，走过去那条路在 z -9.4
+
+      P.push(soft(sx0 - 0.28, sx0 - 0.1, sz0, sz0 + 0.26, y, 0.05, mx < 0 ? '#e8a06a' : '#7fa8c8', 'slippers', 0.02), soft(sx0 - 0.05, sx0 + 0.13, sz0, sz0 + 0.26, y, 0.05, mx < 0 ? '#e8a06a' : '#7fa8c8', 'slippers', 0.02));
       P.push(soft(nx - 0.11, nx + 0.11, -12.13 + 0.26, -12.13 + 0.39, y + 0.52, 0.03, mx < 0 ? '#8c3b2e' : '#2f5d7c', 'bedsideBook', 0.006));
     }
+
+    // 12-16 三妹屋：床边一双白拖鞋、床头柜上一本书（穿衣镜没地方挂：西墙开了门、放着玻璃柜，东墙是窗）
+    { const sx0 = FIXTURES.sanmeiRoom.bed.at[0], nx = SANMEI_ROOM.x1 - 0.225;
+
+      P.push(soft(sx0 - 0.28, sx0 - 0.1, -9.68, -9.42, y, 0.05, '#eeeae4', 'slippers', 0.02), soft(sx0 - 0.05, sx0 + 0.13, -9.68, -9.42, y, 0.05, '#eeeae4', 'slippers', 0.02));
+      P.push(soft(nx - 0.11, nx + 0.11, -12.13 + 0.26, -12.13 + 0.39, y + 0.52, 0.03, '#6b5a8e', 'bedsideBook', 0.006)); }
 
     // 读书层：地球仪
     { const [gx, gz] = polar(115, 2.6); P.push(cyl(gx, gz, y, 0.16, 0.03, WOOD.dark, 'globe', { seg: 12 }), cyl(gx, gz, y, 0.022, 0.75, WOOD.dark, 'globe', { seg: 6 }), ball(gx, y + 0.98, gz, 0.24, '#5f93b0', 'globe'), ball(gx + 0.08, y + 1.06, gz - 0.14, 0.1, '#7d9a55', 'globe'), { s: 'torus', r: 0.27, t: 0.01, arc: TAU, seg: [4, 20], at: [gx, r2(y + 0.98), gz], rot: [0, 0, 0.4], c: '#b08d57', tag: 'globe' }); }
@@ -1120,17 +1180,17 @@ function decor(f) {
 export function watchRecliners() {
   const seat = SEATS.find((s) => s.n === '值班室的躺椅'), P = [];
 
-  for (const who of ['sister', 'fish']) {
+  for (const who of Object.keys(seat.seats)) { // 12-16 白珑那把（银白的）也在
     const [x, z, face] = seat.seats[who];
 
-    for (const back of [false, true]) P.push(...reclinerParts(x, z, F[3], face, { color: who === 'sister' ? '#e39a5f' : '#5b8fbf', back, tag: `recliner:watchRoom:${who}:${back ? 'back' : 'up'}` }));
+    for (const back of [false, true]) P.push(...reclinerParts(x, z, F[3], face, { color: ({ sister: '#e39a5f', fish: '#5b8fbf', sanmei: '#d9dde6' })[who] || '#cccccc', back, tag: `recliner:watchRoom:${who}:${back ? 'back' : 'up'}` }));
   }
 
   return P;
 }
 
 /** 外廊两把椅子搬进值班室时放哪：靠东墙，「风大就搬进值班室」（src/home.js）。 */
-export const storedChairs = () => [...chairParts(85, WP.FLOOR_R[3] - 1, F[3], '#e8833a', 'chair:sister'), ...chairParts(125, WP.FLOOR_R[3] - 1, F[3], '#3f7fb0', 'chair:fish')];
+export const storedChairs = () => [...chairParts(85, WP.FLOOR_R[3] - 1, F[3], '#e8833a', 'chair:sister'), ...chairParts(125, WP.FLOOR_R[3] - 1, F[3], '#3f7fb0', 'chair:fish'), ...chairParts(45, WP.FLOOR_R[3] - 1, F[3], '#e6e8ee', 'chair:sanmei')]; // 12-16 三妹的白椅子也搬进来
 
 /** 每层的家具零件（第 4 层灯室和外廊在外面那套里就有）。 */
 // ── 2026-11-10 老大添的：锻炼区（看鱼间）、直饮水机（厨房、二楼走廊）、全屋新风 ──────────
@@ -1380,6 +1440,8 @@ export function floorParts(floor) {
 
   if (solidWalls) { const y = F[floor] + WALL_H.full, c = '#efe8da'; P.push(cyl(0, 0, y, WP.FLOOR_R[floor] + WALL, 0.04, c, 'ceiling', { seg: 48 }), box(WP.WING.x0 - 0.2, WP.WING.x1 + 0.2, WP.WING.z0 - 0.2, WP.WING.z1 + 0.1, y, 0.04, c, 'ceiling'), box(WP.ANNEX.x0 - 0.1, WP.ANNEX.x1 + 0.2, WP.ANNEX.z0, WP.ANNEX.z1 + 0.1, y, 0.04, c, 'ceiling'));
 
+ if (floor === 2) P.push(box(WP.SANMEI_ROOM.x0, WP.SANMEI_ROOM.x1 + 0.2, WP.SANMEI_ROOM.z0 - 0.2, WP.SANMEI_ROOM.z1 + 0.1, y, 0.04, c, 'ceiling'));
+
  if (floor === 1) P.push(box(WP.KITCHEN.x0 - 0.1, WP.KITCHEN.x1, WP.KITCHEN.z0 - 0.1, WP.KITCHEN.z1 + 0.1, y, 0.04, c, 'ceiling'), box(WP.OWNER_ROOM.x0, WP.OWNER_ROOM.x1 + 0.1, WP.OWNER_ROOM.z0 - 0.1, WP.OWNER_ROOM.z1 + 0.1, y, 0.04, c, 'ceiling')); }
 
   return toWorld(P, floor);
@@ -1392,7 +1454,7 @@ const GOODS_SLOTS = Object.freeze({
   wcShower: { f: 1, x: 3.76, z: 1.55, y: 1.14, dx: 0.12, dz: 0, cols: 5, rows: 1 },
   tubShelf: { f: 2, x: 5.05, z: BATH.z0 + 0.3, y: 1.14, dx: 0, dz: 0.2, cols: 1, rows: 9 },
   bathBasin: { f: 2, x: 2.36, z: BATH.z0 + 0.14, y: 0.87, dx: 0.095, dz: 0, cols: 12, rows: 1 },
-  showerShelf: { f: 2, x: 5.05, z: -5.2, y: 1.14, dx: 0, dz: 0.16, cols: 1, rows: 5 },
+  showerShelf: { f: 2, x: 5.05, z: -5.22, y: 1.14, dx: 0, dz: 0.13, cols: 1, rows: 6 }, // 2026-12-16 三妹的沐浴球进来是第六样：挨紧一点，还在架板（-5.28～-4.5）上
   dryerShelf: { f: 1, x: 4.93, z: -5.5, y: 1.8, dx: 0, dz: 0.17, cols: 1, rows: 8 },
   storageShelf: { f: 1, x: STORAGE.x1 - 0.5, z: -8.1, y: 0.93, dx: 0.16, dz: 0.14, cols: 3, rows: 3 },
   laundryShelf: { f: 1, x: LAUNDRY.x1 - 1.1, z: WING.z0 + 0.23, y: 1.39, dx: 0.17, dz: 0, cols: 7, rows: 1 }
@@ -1404,7 +1466,7 @@ const hashColor = (name) => { let h = 7;
 
  return ['#c9a26b', '#7d8f6a', '#b4574a', '#6f9db8', '#d0a26b', '#8a6a9a', '#e0c070'][h % 7]; };
 
-const OWNER_C = { sister: '#e8833a', fish: '#3f7fb0' };
+const OWNER_C = { sister: '#e8833a', fish: '#3f7fb0', sanmei: '#ece4f6' }; // 2026-12-16 三妹的是白里带点淡紫
 const colorOf = (it) => OWNER_C[it.owner] || NAMED.find(([re]) => re.test(it.name))?.[1] || hashColor(it.name);
 
 /** 一样东西的小模型。 */
@@ -1476,10 +1538,12 @@ function goodsPartsDesign(bathroom, floor, chess = null) {
   }
 
   if (floor === 2) {
-    for (const [i, it] of place('towelRack').filter((it) => /巾/.test(it.name)).slice(0, 4).entries()) {
-      const z = -5.48 + i * 0.33, rx = BATH_SPLIT + 0.12, c = colorOf(it);
+    const towels = place('towelRack').filter((it) => /巾/.test(it.name)).slice(0, 6), tight = towels.length > 4; // 2026-12-16 三妹来了，六条
 
-      P.push(soft(rx - 0.02, rx + 0.02, z - 0.14, z + 0.14, y0 + 0.62, 0.6, c, 'goods', 0.008));
+    for (const [i, it] of towels.entries()) {
+      const z = -5.48 + i * (tight ? 0.2 : 0.33) - (tight ? 0.05 : 0), hw = tight ? 0.09 : 0.14, rx = BATH_SPLIT + 0.12, c = colorOf(it);
+
+      P.push(soft(rx - 0.02, rx + 0.02, z - hw, z + hw, y0 + 0.62, 0.6, c, 'goods', 0.008));
     }
 
     const paper2 = place('bathPaper').find((it) => /纸/.test(it.name));
@@ -1502,7 +1566,8 @@ const spotAt = (az, d) => polar(az, d);
 const annexArea = (x0, f) => ({ shape: 'annex', x0, x1: ANNEX.x1, z0: ANNEX.z0, z1: ANNEX.z1, R: FLOOR_R[f] + WALL });
 
 // 第 7、8 个：一人一把的座位 { sister: [x, z, 脸朝], fish: [...] }、能不能放倒（2026-11-12 躺椅）
-const seatSpots = (room) => SEATS.filter((x) => x.room === room).map((x) => [x.re, x.at[0], x.at[1], x.face, x.h, Boolean(x.solo), ...(x.seats ? [x.seats, Boolean(x.recline)] : [])]);
+// 12-16 see：只认她那句话用的字，并进认字里（spot 是程序按座位名写的，认宽一点不碍事）；any：说坐没说坐哪就坐这个（logic.js 的 indoorPick）
+const seatSpots = (room) => SEATS.filter((x) => x.room === room).map((x) => Object.assign([x.see ? new RegExp(`${x.re.source}|${x.see.source}`) : x.re, x.at[0], x.at[1], x.face, x.h, Boolean(x.solo), ...(x.seats ? [x.seats, Boolean(x.recline)] : [])], x.any ? { any: true } : {}));
 
 /** 站位直接写真实坐标（2026-11-28 家政区那几处：靠墙的放大以后换算会跳）。 */
 const W = (re, x, z, face) => Object.assign([re, x, z, face], { real: true });
@@ -1510,23 +1575,24 @@ const W = (re, x, z, face) => Object.assign([re, x, z, face], { real: true });
 const DESIGN_ROOMS = Object.freeze({
   fishroom: { floor: 0, label: [0.3, -1.6], spot: spotAt(232, 3.75), face: 240, spots: [...seatSpots('fishroom'), [/2号跑步机/, FIXTURES.fishroom.treadmill2.at[0], FIXTURES.fishroom.treadmill2.at[1], 225, 0, true], [/跑步机/, FIXTURES.fishroom.treadmill1.at[0], FIXTURES.fishroom.treadmill1.at[1], 225, 0, true], [/哑铃/, ...spotAt(35, 3.05), 35], [/龙门架/, ...spotAt(345, 2.85), 345], [/瑜伽|垫上/, FIXTURES.fishroom.mat.at[0], FIXTURES.fishroom.mat.at[1], 200]], area: C(0, 0, FLOOR_R[0]) },
   hall: { floor: 1, label: [0.2, 4.5], spot: [0.2, 4.4], face: 0, area: B(HALL) },
-  wc: { floor: 1, label: [2.5, 3.5], spot: [2.45, 3.3], face: 0, spots: [[/淋浴/, 4.18, 2, 0]], area: { shape: 'parts', parts: [B(WC), B(WC_EXT)], x0: WC.x0, x1: WC_EXT.x1, z0: WC_EXT.z0, z1: WC.z1 } },
+  wc: { floor: 1, label: [2.5, 3.5], spot: [2.45, 3.3], face: 0, spots: [[/淋浴|冲个?澡|洗个?澡/, 4.18, 2, 0], [/马桶|厕所|卫生间|憋|大号|小号|肚子/, 3.15, 2.95, 180], [/洗手|洗把?脸|刷牙|镜|吹头|吹风|梳头/, 2.45, 3.05, 270]], area: { shape: 'parts', parts: [B(WC), B(WC_EXT)], x0: WC.x0, x1: WC_EXT.x1, z0: WC_EXT.z0, z1: WC.z1 } },
   // spots：接口写了她在屋里哪儿（src/home.js 的 spot）就站那儿：[认字, x, z, 脸朝哪]
-  living: { floor: 1, label: [2.9, -3], spot: [-2.6, 1.3], face: 120, spots: [...seatSpots('living'), [/折叠晾衣架|晾衣架/, -4.15, 0, 270]], area: C(0, 0, FLOOR_R[1]) }, // 火边、矮桌西头
-  kitchen: { floor: 1, label: [8.2, -1.5], spot: [9.55, 0], face: 90, spots: [...seatSpots('kitchen'), [/长桌/, 7.6, 2, 0], [/水槽|洗碗/, 9.55, -1.3, 90], [/冰箱/, 9.4, -2.045, 90]], area: B(KITCHEN) }, // 站在灶台前，面朝东（冲着日出）；2026-11-30 洗碗机就在水槽边，站水槽前；开冰箱站冰箱前（加在最后，前面几个的参考图编号不变）
-  owner: { floor: 1, label: [12.5, 1.9], spot: [12.5, 2.6], face: 270, spots: seatSpots('owner'), bed: [FIXTURES.owner.bed.at[0], FIXTURES.owner.bed.at[1], 0.62], area: B(OWNER_ROOM) },
+  living: { floor: 1, label: [2.9, -3], spot: [0.9, 1.75], face: 333, spots: [...seatSpots('living'), [/折叠晾衣架|晾衣架/, -4.15, 0, 270]], area: C(0, 0, FLOOR_R[1]) }, // 火边（12-16 矮桌挪到西边后，站在火南边朝着火）
+  kitchen: { floor: 1, label: [8.2, -1.5], spot: [9.55, 0], face: 90, spots: [...seatSpots('kitchen'), [/长桌/, 7.6, 2, 0], [/水槽|洗碗|[碗杯碟盘锅].{0,12}洗(?!手)|洗.{0,3}[碗杯碟盘锅]/, 9.55, -1.3, 90], [/冰箱/, 9.4, -2.045, 90], [/灶台|灶前|灶边|掌勺|做(?:早|午|晚)?饭|做菜/, 9.55, 0, 90]], area: B(KITCHEN) }, // 站在灶台前，面朝东（冲着日出）；2026-11-30 洗碗机就在水槽边，站水槽前；开冰箱站冰箱前（加在最后，前面几个的参考图编号不变）
+  owner: { floor: 1, label: [12.5, 1.9], spot: [12.5, 2.6], face: 270, spots: [...seatSpots('owner'), [/衣柜|换衣服|换好衣服|换身/, 13.2, 2, 0]], bed: [FIXTURES.owner.bed.at[0], FIXTURES.owner.bed.at[1], 0.62], area: B(OWNER_ROOM) },
   storage: { floor: 1, label: [-3.5, -7.2], spot: [-3.3, -6.6], face: 0, area: B(STORAGE) },
   northHall: { floor: 1, label: [0, -6.3], spot: [0.2, -6.15], face: 0, area: B(NORTH_HALL) },
-  laundry: { floor: 1, label: [3.5, -7.2], spot: [3.3, -6.6], face: 0, spots: [[/洗衣机|烘干/, 4.2, -4.95, 90], [/^(?!.*(?:落地|号杆)).*晾/, 3.3, -6.18, 180], [/落地晾衣架|落地架/, 3.02, -5.29, 270], [/一号杆/, 3.07, -6.34, 180], [/二号杆/, 3.37, -5.72, 180], [/三号杆/, 3.42, -5.32, 180]], area: { shape: 'parts', parts: [B(LAUNDRY), annexArea(ANNEX.x0, 1)], x0: LAUNDRY.x0, x1: LAUNDRY.x1, z0: LAUNDRY.z0, z1: ANNEX.z1 } },
+  laundry: { floor: 1, label: [3.5, -7.2], spot: [3.3, -6.6], face: 0, spots: [[/洗衣机|烘干|烘好|[一二三123]号机|出机|机子/, 4.2, -4.95, 90], [/^(?!.*(?:落地|号杆)).*晾/, 3.3, -6.18, 180], [/落地晾衣架|落地架/, 3.02, -5.29, 270], [/一号杆/, 3.07, -6.34, 180], [/二号杆/, 3.37, -5.72, 180], [/三号杆/, 3.42, -5.32, 180]], area: { shape: 'parts', parts: [B(LAUNDRY), annexArea(ANNEX.x0, 1)], x0: LAUNDRY.x0, x1: LAUNDRY.x1, z0: LAUNDRY.z0, z1: ANNEX.z1 } },
   // 2026-11-28 家政间（干湿分离，从洗衣间西边隔出来）：站位直接写真实坐标
   utility: { floor: 1, label: [2.3, -9.3], spot: [3.25, -9.5], spotReal: true, face: 270, spots: [W(/家政柜/, 3.3, -10.7, 270), W(/拖把池/, 3.2, -12.3, 270), W(/湿区|地漏|水桶/, 3.25, -11.9, 0)], area: B(UTILITY) },
   reading: { floor: 2, label: [2, 1.6], spot: [0.8, 3.9], face: 180, spots: seatSpots('reading'), area: C(0, 0, FLOOR_R[2]) }, // 朝海的窗台座边上
-  corridor: { floor: 2, label: [-3.4, -6.5], spot: [-3, -6.3], face: 90, area: B(CORRIDOR) },
+  corridor: { floor: 2, label: [-3.4, -6.5], spot: [-3, -6.3], face: 90, area: { shape: 'parts', parts: [B(CORRIDOR), B(CORRIDOR_EAST)], x0: CORRIDOR.x0, x1: CORRIDOR_EAST.x1, z0: CORRIDOR_EAST.z0, z1: CORRIDOR.z1 } }, // 12-16 往北拐到白珑门口那截也算走廊
   // bed：床在哪（[x, z, 床面高]），睡着的时候躺在这儿，头朝北（枕头那头）
-  sisterRoom: { floor: 2, label: [-2.6, -9.6], spot: [-1.9, -9.1], face: 90, spots: seatSpots('sisterRoom'), bed: [FIXTURES.sisterRoom.bed.at[0], FIXTURES.sisterRoom.bed.at[1], 0.62], area: B(SISTER_ROOM) }, // 晃晃椅边上
-  fishRoom: { floor: 2, label: [2.6, -9.6], spot: [2.4, -9.2], face: 0, spots: seatSpots('fishRoom'), bed: [FIXTURES.fishRoom.bed.at[0], FIXTURES.fishRoom.bed.at[1], 0.62], area: B(FISH_ROOM) },
+  sisterRoom: { floor: 2, label: [-2.6, -9.6], spot: [-1.9, -9.1], face: 90, spots: [...seatSpots('sisterRoom'), [/衣柜|换衣服|换好衣服|换身/, -1.2, -11, 0]], bed: [FIXTURES.sisterRoom.bed.at[0], FIXTURES.sisterRoom.bed.at[1], 0.62], area: B(SISTER_ROOM) }, // 晃晃椅边上
+  fishRoom: { floor: 2, label: [2.6, -9.6], spot: [2.4, -9.2], face: 0, spots: [...seatSpots('fishRoom'), [/衣柜|换衣服|换好衣服|换身/, 1.2, -11, 0]], bed: [FIXTURES.fishRoom.bed.at[0], FIXTURES.fishRoom.bed.at[1], 0.62], area: B(FISH_ROOM) },
+  sanmeiRoom: { floor: 2, label: [6.9, -9.6], spot: [6.6, -9.3], face: 90, spots: [...seatSpots('sanmeiRoom'), [/衣柜|换衣服|换好衣服|换身/, 6.15, -11, 0], [/门口/, 5.75, -8.45, 270] /* 12-16 门口：跟三妹私聊时站这儿 */], bed: [FIXTURES.sanmeiRoom.bed.at[0], FIXTURES.sanmeiRoom.bed.at[1], 0.62], area: B(SANMEI_ROOM) },
   middleDoor: { floor: 2, label: [0, -10.1], spot: [0, -10.1], face: 180, area: B({ x0: -0.5, x1: 0.5, z0: -10.6, z1: -9.6 }) },
-  bath: { floor: 2, label: [2.95, -6.4], spot: [3.1, -6.3], face: 0, spots: [...seatSpots('bath'), [/淋浴/, 4.66, -4.6, 90], [/马桶/, 2.5, -5.08, 90], [/洗手/, 2.9, -6.72, 0], [/毛巾架/, 4.024, -5.5, 270]], area: { shape: 'parts', parts: [B(BATH), annexArea(BATH_WC_X0, 2)], x0: BATH_WC_X0, x1: BATH.x1, z0: BATH.z0, z1: ANNEX.z1 } },
+  bath: { floor: 2, label: [2.95, -6.4], spot: [3.1, -6.3], face: 0, spots: [...seatSpots('bath'), [/淋浴|冲个?澡|洗个?澡/, 4.66, -4.6, 90], [/马桶|厕所|憋|大号|小号|肚子/, 2.5, -5.08, 90], [/洗手|洗把?脸|刷牙|镜|吹头|吹风|梳头/, 2.9, -6.72, 0], [/毛巾架/, 4.024, -5.5, 270]], area: { shape: 'parts', parts: [B(BATH), annexArea(BATH_WC_X0, 2)], x0: BATH_WC_X0, x1: BATH.x1, z0: BATH.z0, z1: ANNEX.z1 } },
   watchRoom: { floor: 3, label: [0.9, 1.9], spot: spotAt(222, 2.9), face: 235, spots: seatSpots('watchRoom'), area: C(0, 0, FLOOR_R[3]) } // 小桌边
 });
 
@@ -1562,11 +1628,13 @@ export const FURNITURE = Object.freeze({
   notebookShelf: { panel: 'library', title: '小书架（图书馆）' },
   'wardrobe:sister': { panel: 'wardrobe', who: 'sister', title: '姐姐的衣柜' },
   'wardrobe:fish': { panel: 'wardrobe', who: 'fish', title: '妹妹的衣柜' },
+  'wardrobe:sanmei': { panel: 'wardrobe', who: 'sanmei', title: '白珑的衣柜' }, // 12-16 白珑的衣柜也能点
   logbook: { panel: 'watchlog', title: '守灯日志' },
   watchTable: { panel: 'watchlog', title: '守灯日志' },
   'bed:sister': { panel: 'person', who: 'sister', title: '姐姐的床' },
   'bed:fish': { panel: 'person', who: 'fish', title: '妹妹的床' },
-  arcTable: { panel: 'tea', title: '弧形矮桌（喝茶的地方）', box: [-1.95, 2, 1.95, 2.75, 0.6] }, // 半圈桌子按零件算外框不准，给个实的：[x0, z0, x1, z1, 高]
+  'bed:sanmei': { panel: 'person', who: 'sanmei', title: '白珑的床' },
+  arcTable: { panel: 'tea', title: '弧形矮桌（喝茶的地方）', box: [-2.65, -0.8, -1.5, 2.55, 0.6] } /* 12-16 转到火西边；x 只到 -1.5，不罩住火塘（石圈半径 1.25） */, // 半圈桌子按零件算外框不准，给个实的：[x0, z0, x1, z1, 高]
   cushion: { panel: 'tea', title: '弧形矮桌（喝茶的地方）', each: true },
   // 洗漱和日用品（2026-11-08）
   washbasin: { panel: 'bathroom', title: '洗手池', places: ['wcSink'] },
@@ -1851,6 +1919,7 @@ export const ROOMS = Object.freeze(Object.fromEntries(Object.entries(DESIGN_ROOM
   if (r.spots) out.spots = r.spots.map((row) => { const [re, x, z, ...rest] = row, o = [re, ...(row.real ? [x, z] : at(x, z)), ...rest];
 
     if (rest[3]) o[6] = seatsAt(rest[3], at);
+    if (row.any) o.any = true; // 12-16 说坐没说坐哪就坐这个
 
     return o; });
   if (r.bed) out.bed = [...at(r.bed[0], r.bed[1]), r.bed[2]];

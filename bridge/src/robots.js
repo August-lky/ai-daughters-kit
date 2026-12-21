@@ -114,7 +114,7 @@ function dustApplier(root) {
 
       if (!r) return;
 
-      const period = (['kitchen', 'living', 'fishRoom', 'sisterRoom', 'reading', 'lamp', 'watchRoom', 'hall', 'wc', 'bath'].includes(room) ? 7 : 20) * DAY;
+      const period = (['kitchen', 'living', 'fishRoom', 'sisterRoom', 'sanmeiRoom', 'reading', 'lamp', 'watchRoom', 'hall', 'wc', 'bath'].includes(room) ? 7 : 20) * DAY;
       const d = Math.min(1, Math.max(0, at - Number(r.at)) / period);
       const k = ROBOT_DUST_K * Math.max(0, Math.min(1, Number(frac)));
 

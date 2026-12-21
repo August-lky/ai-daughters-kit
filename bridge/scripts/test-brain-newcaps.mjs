@@ -261,7 +261,7 @@ const H = 3600e3;
     const before = seen.length;
     brainSelfRead({ brain: 'sister', how: 'moment', query: '查'.repeat(100), items: [{ epId: 'e1' }], post });
     brainSelfRead({ brain: 'sister', items: [], post });
-    noteToolRead({ name: 'Read', input: { file_path: 'E:\\x\\脑子\\长期\\日常.md' } }, { post });
+    noteToolRead({ name: 'Read', input: { file_path: 'D:\\x\\脑子\\长期\\日常.md' } }, { post });
     noteToolRead({ name: 'Grep', input: { pattern: '日常' } }, { post });
     noteToolRead({ name: 'Read', input: {} }, { post });
     noteToolRead(undefined, { post });
@@ -274,7 +274,7 @@ const H = 3600e3;
     const mom = reads.find((x) => x.body.how === 'moment');
     assert.deepEqual([mom.body.brain, mom.body.query.length, mom.body.items], ['sister', 60, [{ epId: 'e1' }]]);
     const rd = reads.find((x) => x.body.how === 'read');
-    assert.deepEqual([rd.body.brain, rd.body.query, rd.body.items], ['sister', '日常.md', [{ path: 'E:\\x\\脑子\\长期\\日常.md' }]]);
+    assert.deepEqual([rd.body.brain, rd.body.query, rd.body.items], ['sister', '日常.md', [{ path: 'D:\\x\\脑子\\长期\\日常.md' }]]);
     ok('brain-client：想起 / 降权 / 整理建议 / 留瞬间 / 她自己翻的请求格式；服务没起、报错、超时（1.5 秒）都静默当没有，不抛错不拖唤醒');
   } finally { server.close(); }
 }

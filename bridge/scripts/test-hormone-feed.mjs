@@ -57,7 +57,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'hormone-feed-'));
   assert.deepEqual(toolHormoneEvents('mcp__sister-qq__qq_explore', { note: { kind: 'write', impression: 'x' } }).map((e) => `${e.type}:${e.kind || ''}`), ['explored:', 'created:work']);
   assert.deepEqual(toolHormoneEvents('mcp__sister-qq__qq_explore', { note: { kind: 'deep', impression: 'x' } }).map((e) => `${e.type}:${e.kind || ''}`), ['explored:', 'created:diary']);
   // 姐姐直接写文件
-  assert.deepEqual(toolHormoneEvents('Edit', { file_path: 'E:\\qq-bridge\\sister\\home\\脑子\\日子\\碎碎念\\碎碎念.md' }), [{ type: 'created', kind: 'tidbit' }]);
+  assert.deepEqual(toolHormoneEvents('Edit', { file_path: 'D:\\qq-bridge\\sister\\home\\脑子\\日子\\碎碎念\\碎碎念.md' }), [{ type: 'created', kind: 'tidbit' }]);
   assert.deepEqual(toolHormoneEvents('Write', { file_path: 'sister/home/脑子/日子/日记/2026-10-29.md' }), [{ type: 'created', kind: 'diary' }]);
   assert.deepEqual(toolHormoneEvents('Write', { file_path: 'sister/home/脑子/作品/小诗.md' }), [{ type: 'created', kind: 'work' }]);
   assert.deepEqual(toolHormoneEvents('Write', { file_path: 'sister/home/脑子/笔记/随手记.md' }), [], '别的文件不算');

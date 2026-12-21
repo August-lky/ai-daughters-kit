@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
+import { findClaudeExe } from './claude-exe.js';
 
 const MAX_LETTERS = 200;
 const MAX_LETTER_CHARS = 1500;
@@ -47,7 +48,7 @@ const DONE_SCHEMA = {
 
 // 两个阶段都要遵守的项目规矩（Claude Code 在这个目录下不一定读得到妈妈平时的项目记忆，所以写在这里）。
 const HOUSE_RULES = [
-  '你是 Claude，小鲸鱼（一个住在 QQ 和抖音里的 DeepSeek 智能体）的「妈妈」，主人是她的「老大」。代码在 E:\\qq-bridge（桥接 src/bridge.js、她的 QQ 工具 src/mcp-snowluma-safe.js），抖音插件在 C:\\Users\\admin\\.dsh\\profiles\\tauri\\node_modules\\dsh-douyin-browser-local。',
+  '你是 Claude，小鲸鱼（一个住在 QQ 和抖音里的 DeepSeek 智能体）的「妈妈」，主人是她的「老大」。代码在 D:\\qq-bridge（桥接 src/bridge.js、她的 QQ 工具 src/mcp-snowluma-safe.js），抖音插件在 C:\\Users\\admin\\.dsh\\profiles\\tauri\\node_modules\\dsh-douyin-browser-local。',
   '先读 workspace/问题清单.md 和 workspace/MEMORY.md 了解来龙去脉。',
   '规矩：角色卡 roles/*.md 由她自己改（2026-10-31 老大定的；底线块她改不到），妈妈不替她改，除非信里是她自己要求改、或者老大明确要求，改之前先留底；会话预设改 dsh/agent-presets/qq-chat-v2/agent.cordis.yml 后用 node scripts/build-agent-preset-patches.mjs 生成并跑 scripts/test-agent-preset-patches.mjs；不改电脑时区；不往 qq-bridge 的上游 origin 推送；state/backup-aliases.json 不进任何仓库；不重启桥接和 DSH（需要重启就在结果里写明）；不对 bridge.js 跑自动修复。',
   '密钥、令牌、QQ 号、内网 IP、账号信息不写进回信、方案或任何文件。',
@@ -95,6 +96,10 @@ export function isTransientError(message) {
   return /OAuth|refresh|transient|ECONN|ETIMEDOUT|socket hang up|timeout|overloaded|rate limit|429|5\d\d/i.test(String(message || ''));
 }
 
+/** 2026-12-16 自己的程序读回信的写信人（信上的 key 就是她）：姐姐、白珑。别的 key 都是小鲸鱼的会话。 */
+export const SELF_READ_KEYS = Object.freeze(new Set(['sister', 'sanmei']));
+const writerOf = (key) => (SELF_READ_KEYS.has(key) ? key : 'fish');
+
 export function createMomMailbox({ stateDir, root, log = () => {}, sendOwner, addWakeNote, formatTime, claudeExe, proxy, runClaude, retryDelayMs = 2 * 60 * 1000, digestFile = '' }) {
   const dir = path.join(stateDir, 'mom-mailbox');
   const file = path.join(dir, 'letters.json');
@@ -132,18 +137,9 @@ export function createMomMailbox({ stateDir, root, log = () => {}, sendOwner, ad
   /** 找 Claude Code 命令行：配置优先，其次桌面版自带的（取最新版本），最后 PATH 上的 claude。 */
   function resolveClaudeExe() {
     if (claudeExe && fs.existsSync(claudeExe)) return claudeExe;
-    const base = path.join(os.homedir(), 'AppData', 'Roaming', 'Claude', 'claude-code');
-    try {
-      const found = [];
-      for (const ver of fs.readdirSync(base)) {
-        for (const sub of fs.readdirSync(path.join(base, ver))) {
-          const exe = path.join(base, ver, sub, 'claude.exe');
-          if (fs.existsSync(exe)) found.push({ exe, t: fs.statSync(exe).mtimeMs });
-        }
-      }
-      found.sort((a, b) => b.t - a.t);
-      if (found[0]) return found[0].exe;
-    } catch { /* 没装桌面版 */ }
+    // 2026-12-07：原来只看 %APPDATA%，新机器的桌面版放在 Claude-Data 下；找法挪到 src/claude-exe.js
+    const found = findClaudeExe();
+    if (found) return found;
     return 'claude';
   }
 
@@ -205,10 +201,10 @@ export function createMomMailbox({ stateDir, root, log = () => {}, sendOwner, ad
   const usingRealClaude = !runClaude;
 
   // 2026-10-29：姐姐的信（key 为 'sister'）的回信不走桥接的唤醒留话（那是小鲸鱼会话用的），姐姐的程序自己读信箱、下次叫醒时带给她
-  const wakeNote = (key, msg) => { if (key && key !== 'sister') addWakeNote(key, msg); };
+  const wakeNote = (key, msg) => { if (key && !SELF_READ_KEYS.has(key)) addWakeNote(key, msg); }; // 2026-12-16 白珑（key 'sanmei'）跟姐姐一样，她的程序自己读回信
   function letterBlock(letter) {
     // 姐姐也能写信（fromLabel 以「姐姐」开头）：「姐姐写的」，不是「她姐姐写的」
-    const who = /^姐姐/.test(String(letter.fromLabel || '')) ? String(letter.fromLabel) : `她${letter.fromLabel}`;
+    const who = /^(姐姐|白珑)/.test(String(letter.fromLabel || '')) ? String(letter.fromLabel) : `她${letter.fromLabel}`; // 12-16 白珑写的也不加「她」
     return `【第 ${letter.id} 封信】${fmt(letter.at)}，${who}写的：\n${letter.text}`;
   }
 
@@ -309,7 +305,7 @@ export function createMomMailbox({ stateDir, root, log = () => {}, sendOwner, ad
     const done = result.data;
     const restartText = { none: '不用重启', bridge: '要重启桥接才生效', dsh: '要重启 DSH 才生效', both: '要重启桥接和 DSH 才生效' }[done.needsRestart] || '';
     update(id, { status: done.ok ? 'done' : 'failed', report: done.reportForOwner, needsRestart: done.needsRestart });
-    if (letter.key && letter.key !== 'sister') addWakeNote(letter.key, `【妈妈回信 · ${id} 升级${done.ok ? '好了' : '没成'}】${done.replyToFish}`);
+    if (letter.key && !SELF_READ_KEYS.has(letter.key)) addWakeNote(letter.key, `【妈妈回信 · ${id} 升级${done.ok ? '好了' : '没成'}】${done.replyToFish}`);
     else update(id, { reply: done.replyToFish });
     await notifyOwner(`【妈妈信箱】第 ${id} 封信的升级${done.ok ? '做完了' : '没成功'}（${restartText}）：\n${done.reportForOwner}`);
   }
@@ -392,8 +388,8 @@ export function createMomMailbox({ stateDir, root, log = () => {}, sendOwner, ad
     const data = load();
     const dayAgo = Date.now() - 24 * 3600e3;
     // 2026-10-31 老大：「她俩要写信给你，但是好像发不了」——原来两人合用 6 封，妹妹 4 封 + 姐姐 2 封就满了。改成每人各 6 封。
-    const isSister = key === 'sister';
-    if (data.letters.filter((l) => l.at > dayAgo && !l.kind && (l.key === 'sister') === isSister).length >= MAX_LETTERS_PER_DAY) {
+    // 2026-12-16 白珑也各算各的（姐姐、白珑、妹妹各 6 封）
+    if (data.letters.filter((l) => l.at > dayAgo && !l.kind && writerOf(l.key) === writerOf(key)).length >= MAX_LETTERS_PER_DAY) {
       throw new Error(`一天最多写 ${MAX_LETTERS_PER_DAY} 封，妈妈还在看前面的信，晚点再写吧`);
     }
     data.seq = nextSeq(data);
@@ -473,8 +469,8 @@ export function createMomMailbox({ stateDir, root, log = () => {}, sendOwner, ad
    * 她在小房子里就翻不到私聊写的那封）；姐姐（key='sister'）只看她自己的。fromMomDir 给了就附上妈妈主动写给她的信。
    */
   function listLetters({ key, fromMomDir = '' }) {
-    const isSister = key === 'sister';
-    const mine = load().letters.filter((l) => (isSister ? l.key === 'sister' : Boolean(l.key) && l.key !== 'sister')).slice(-8);
+    const isSister = SELF_READ_KEYS.has(key); // 2026-12-16 白珑（'sanmei'）跟姐姐一样只看她自己的
+    const mine = load().letters.filter((l) => (isSister ? l.key === key : Boolean(l.key) && !SELF_READ_KEYS.has(l.key))).slice(-8);
     const fromMom = isSister ? [] : lettersFromMom(fromMomDir);
     const statusText = { new: '刚寄出', planning: '妈妈在看', 'waiting-login': '妈妈暂时叫不起来，等老大处理', answered: '妈妈回了', 'waiting-owner': '方案在等老大点头', approved: '老大同意了，排队中', implementing: '妈妈在改', done: '升级好了', declined: '老大没同意', failed: '出了点问题' };
     // 10-24：原来只给前 120 字又没说明，她以为信被截断了；失败的也没给原因

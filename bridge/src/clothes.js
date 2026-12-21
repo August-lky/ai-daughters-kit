@@ -10,7 +10,8 @@
 // 穿多久、换不换、洗不洗都是她们自己定；这里只记事实，身上的感觉由 body-felt 读 feel() 说。
 import fs from 'node:fs';
 import path from 'node:path';
-import { brainOf } from './brains.js';
+import { brainOf, PROJECT_ROOT } from './brains.js';
+import { brainDirOf, homeResidents, others } from './residents.js'; // 2026-12-16 住户表
 
 const FILE = '衣物.json';
 const H = 3600e3;
@@ -19,8 +20,12 @@ export const UNDER = Object.freeze(['内衣', '内裤', '袜子']); // 换贴身
 // 抽屉里按名字归类（她们自己上网找来添的「蓝色蕾丝内裤」「小熊袜」也算）；数量是这一类所有件加起来
 const UNDER_RE = Object.freeze({ 内衣: /内衣|文胸|胸罩|胸衣|bra/i, 内裤: /内裤/, 袜子: /袜/ });
 export const SOUR_AFTER_H = 6;
-const NAME = { fish: '妹妹', sister: '姐姐' };
-const other = (who) => (who === 'fish' ? 'sister' : 'fish');
+const NAME = { fish: '妹妹', sister: '姐姐', sanmei: '三妹' }; // 2026-12-16 三妹登记上
+// 2026-12-16 住户表：原来只认「对方」，现在是家里其他人（白珑入住前就是姐妹俩彼此，跟原来一样）
+/** 这句话里点到了家里其他人里的谁。 */
+const namedOthers = (who, t) => others(who).filter((o) => NAME[o] && t.includes(NAME[o]));
+/** 洗谁的：说了「一起 / 俩」带上家里其他人，点了谁的名带谁。 */
+const washList = (who, t) => [who, ...(BOTH.test(t) ? others(who) : namedOthers(who, t))];
 /** 说的时候常省掉前面那截（「老大送的夹克」说「夹克」、「设定里的女仆裙」说「女仆裙」）。 */
 const shortName = (n) => String(n).replace(/^(?:老大|老爹|妹妹|姐姐|我)(?:送的|挑的|画的)|^设定里的/, '');
 /** 一句话里点到了衣柜里哪几件：整名（或省掉前缀的名）对上的都算；一件都没对上，再看去掉最后两个字（「米白羊羔绒外套」→「米白羊羔绒」），只取最长的那一件。 */
@@ -37,7 +42,7 @@ export function namesIn(names, text) {
 }
 
 const fileOf = (root) => path.join(root, '共享', '家', FILE);
-let worksOfDefault = (who) => { try { return brainOf(who === 'fish' ? 'whale' : 'sister').works; } catch { return ''; } };
+let worksOfDefault = (who) => { try { return who === 'sanmei' ? path.join(brainDirOf(PROJECT_ROOT, who), '作品') : brainOf(who === 'fish' ? 'whale' : 'sister').works; } catch { return ''; } }; // 2026-12-16 白珑的脑子目录在住户表
 /** 测试用：她们的「作品」目录换成临时的。 */
 export function _setWorksOf(fn) { worksOfDefault = fn; }
 
@@ -85,7 +90,7 @@ export function loadClothes(root, now, opts = {}) {
   const s = readJson(fileOf(root), null) || { v: 1 };
   const worksOf = opts.worksOf || worksOfDefault;
 
-  for (const who of ['fish', 'sister']) {
+  for (const who of homeResidents()) { // 2026-12-16 住进家里的人（住户表）
     const wd = wardrobeOf(worksOf(who));
 
     s[who] ||= opts.seed === false ? blankPerson(now) : (opts.seed || ((w, n, d) => seedPerson(root, w, n, d)))(who, now, wd);
@@ -121,7 +126,7 @@ export function loadClothes(root, now, opts = {}) {
 export function saveClothes(root, s) {
   const out = JSON.parse(JSON.stringify(s));
 
-  for (const who of ['fish', 'sister']) if (out[who]) delete out[who]._drawerQty;
+  for (const who of homeResidents()) if (out[who]) delete out[who]._drawerQty;
 
   writeJson(fileOf(root), out);
 }
@@ -201,7 +206,7 @@ const BOTH = /两个人|两人|一起|我们|俩|姐妹/;
  */
 export function takeForWash(root, who, what, now, opts = {}) {
   const s = loadClothes(root, now, opts), t = String(what || ''), pieces = [];
-  const whoList = BOTH.test(t) || t.includes(NAME[other(who)]) ? [who, other(who)] : [who];
+  const whoList = washList(who, t);
   const basket = WHOLE_BASKET.test(t);
 
   for (const w of whoList) {
@@ -232,7 +237,7 @@ export function takeForWash(root, who, what, now, opts = {}) {
 export function piecesFromText(root, what, now, opts = {}) {
   const s = loadClothes(root, now, opts), t = String(what || ''), out = [];
 
-  for (const w of ['fish', 'sister']) if (t.includes(NAME[w]) || !t.includes(NAME[other(w)])) for (const n of namesIn(Object.keys(s[w].outer), t)) out.push({ who: w, outer: n });
+  for (const w of homeResidents()) if (t.includes(NAME[w]) || namedOthers(w, t).length === 0) for (const n of namesIn(Object.keys(s[w].outer), t)) out.push({ who: w, outer: n });
 
   return out;
 }
@@ -326,7 +331,7 @@ export function seedPerson(root, who, now, wd) {
   const L = bath?.laundry || {};
   const busy = [...(L.washers || []), ...(L.dryers || []), ...(L.line || []), ...(L.roof || [])].filter(Boolean).map((m) => String(m.what || ''));
 
-  for (const t of busy) if (t.includes(NAME[who]) || !t.includes(NAME[other(who)])) for (const n of namesIn(wd.outer, t)) if (n !== p.on) p.outer[n] = { where: 'wash', wornH: 0 };
+  for (const t of busy) if (t.includes(NAME[who]) || namedOthers(who, t).length === 0) for (const n of namesIn(wd.outer, t)) if (n !== p.on) p.outer[n] = { where: 'wash', wornH: 0 };
 
   return p;
 }
@@ -359,7 +364,7 @@ export function washLinen(root, who, what, now, opts = {}) {
   if (!TOWEL_RE.test(t) && !SHEET_RE.test(t)) return;
 
   const s = loadClothes(root, now, opts);
-  const whoList = BOTH.test(t) || t.includes(NAME[other(who)]) ? [who, other(who)] : [who];
+  const whoList = washList(who, t);
 
   for (const w of whoList) {
     const p = s[w];

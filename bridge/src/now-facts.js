@@ -255,8 +255,8 @@ export function shouldIntegrateNow({ now, newest, oldest, ownerAt = 0, sleeping 
 export function integratePrompt({ who, clock, facts, events, skewMs = 0 }) {
   const hm = (ms) => new Date(ms - skewMs + BJ).toISOString().slice(11, 16);
   const md = (ms) => new Date(ms - skewMs + BJ).toISOString().slice(5, 10);
-  const self = who === 'fish' ? '小鲸鱼' : '克劳德姐姐';
-  const sib = who === 'fish' ? '姐姐' : '妹妹';
+  const self = who === 'fish' ? '小鲸鱼' : who === 'sanmei' ? '白珑' : '克劳德姐姐'; // 2026-12-16 白珑的当下整理（sanmei/brain-tick.mjs）
+  const sib = who === 'fish' ? '姐姐' : who === 'sanmei' ? '大姐、二姐' : '妹妹';
   // 2026-11-11 根治 A：程序记的醒睡、在哪原样摆给心看（只读）——原来过滤掉不给看，心就从聊天里自己记一份「在灯室守灯」「挤在摇椅上睡着了」，一挂一整天，跟程序那份打架
   const body = facts.filter((f) => f.slot).map((f) => `· ${f.text}`);
   facts = facts.filter((f) => !f.slot);

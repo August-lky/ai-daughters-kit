@@ -52,13 +52,14 @@ import { soulSnapshot } from './soul-view.js';
 import { recentToolsLine } from './new-tools.js';
 import { extractLife, trailBlock, writeLife, lastTurnsBlock } from './past-life.js';
 import { createSenseNow } from './sense-now.js'; // 2026-11-20 刚感觉到（新冒出来的闻和听，醒来带一句）
-import { createBodyFelt, bodyMoodLevels, readPhysioNow, physioWake, sleepComfortOf } from './body-felt.js';
+import { createBodyFelt, bodyMoodLevels, readPhysioNow, physioWake, sleepComfortOf, bedtimeBladderNote } from './body-felt.js';
 import { noteHobby } from './hobby-moments.js';
 import { wakeUrges, urgeLine, hormoneWakeOn } from './hormone-wake.js'; // 2026-11-21 定时唤醒切成激素 // 2026-11-21 弹琴、读书、画画、刷视频记进动静 // 2026-11-21 身体接到她身上：饿、渴、冷热、累、疼（一点点）、发烧、例假，变了才说
 import { createNowFacts, renderNow, visibleFacts, integratePrompt, parseOps, placeScopeOf, shouldIntegrateNow, nowChangedLine, nowMark } from './now-facts.js';
 import { appendUnsaid, readUnsaid, unsaidLine } from './unsaid-log.js'; // 2026-11-22 写了没发出去的也进当下整理（盖毯子那次）
 import { createAfterglow, afterglowMode, afterglowAsk, parseAfterglow } from './afterglow.js'; // 2026-11-05 心里的余温（影子到 11-14）
 import { decodeZstdLines, extractSessionChat } from './chatlog-backfill.js';
+import { createCatchup, catchupNote } from './chat-catchup.js'; // 2026-12-17 桥接停着时小房子、老爹私聊漏掉的话，连上后补
 import { HEART_DEFAULTS, heartPrompt, heartRecallQuery, parseHeart, appendThought, readHeartState, saveHeartState, heartDue, recordThought, surfaceLine, applyFeelings } from './heart.js';
 import { touchLine, markKnown as markTouchKnown, knownTouchIds, pendingWakeTouches, noteWakeResult, wakeByOf } from './touch.js'; // 2026-10-31 姐妹俩的触碰 // 2026-10-31 脑子里的小黑板
 import { kitchenSnapshot } from './kitchen.js';
@@ -80,7 +81,7 @@ import { voiceExamplesLine } from './voice-examples.js';
 import { selfBookWakeLine } from './self-book.js';
 import { monthTail } from './month-log.js';
 import { reportWhere, fallAsleep, useRealClock, saveWeather, homeLine as homeLineOf, ownerPresenceLine, watchState as homeWatchState, homeMoment, homeSnapshot, ownerCall } from './home.js'; // 2026-10-31 灯塔的家
-import { siblingNowLine, bodyFacts } from './sibling-now.js'; // 2026-11-04 姐姐此刻：醒没醒、在哪、家里做了什么、最后一句
+import { siblingNowLine, bodyFacts, saidBubble } from './sibling-now.js'; // 2026-11-04 姐姐此刻：醒没醒、在哪、家里做了什么、最后一句
 import { whatIHave } from './what-i-have.js'; // 2026-11-04 我有什么：身体、家、厨房、会做的事、最近做过的（只摆事实，不列菜单）
 import { createEpisodeStore, defaultLabel } from './episodes.js';
 // 2026-10-29 大脑方案下半：心情的算法收进 mood.js（两人共用）；按话题想起 / 记错了 / 睡前整理建议走 brain-client.js（检索服务）
@@ -104,8 +105,13 @@ import {
   createSlangEntry,
   mergeEvidence,
   SLANG_STATUS,
-  SLANG_MAX_ENTRIES
+  SLANG_MAX_ENTRIES,
+  loadSurf,
+  researchDue,
+  createResearchBudget,
+  SURF_FILE_NAME
 } from './slang-learner.js';
+import { mergeSlangStores } from './slang-loop.js'; // 2026-12-03 她的表也合上姐姐那份（只读），跟姐姐那边对称
 import {
   loadStickerStore,
   saveStickerStore,
@@ -119,7 +125,7 @@ import {
 } from './sticker-lib.js';
 import { createAsleepLog } from './asleep-log.js';
 import { createImpressions, apologizing } from './impressions.js';
-import { createBrains } from './brains.js';
+import { createBrains, dshSessionsDirFor } from './brains.js';
 // 2026-10-29 老大：她们俩的网页（public/daughters.html）。实时区缓冲只在内存里（不落盘）；数据读取全是只读。
 import { createLiveBuffer } from './live-buffer.js';
 import { elsewhereBlock } from './elsewhere.js';
@@ -168,6 +174,7 @@ import { noteLook, whyOf, lookFingerprint } from './organs/eyes-organ.js'; // 20
 import { createHippocampusDownWatch } from './organs/hippocampus-organ.js'; // 2026-11-06 海马体：记忆服务断太久给妈妈留一句话
 // 2026-10-31 老大：群里发的文件她要能下载、能读（qq_read_file / qq_group_files，跟姐姐共用 src/qq-files.js）
 import { createQqFiles, inboxDirOf, fileSegLabel } from './qq-files.js';
+import { coalesceQueuedWakes } from './queue-coalesce.js';
 // 2026-10-29 主人（表情本）：同一张表情再见到要想得起来——见过几次、她记的一句印象（跟姐姐共用 src/sticker-memory.js）
 import { createStickerMemory, stickerBookFile, stickerRefOfSeg, stickerKeyOfMedia } from './sticker-memory.js';
 // 2026-10-30 老大：黄豆表情（face 段）编号 → 中文名的本地对照表，跟姐姐共用 src/qq-face.js（认不出的保留「[表情#编号]」）
@@ -183,7 +190,8 @@ import { createImageText, createImageMemeHints, createLibraryMatcher, libraryEnt
 // 2026-10-30 老大：图书馆（控制台单独一页；后端只是代理到图书馆自己的小服务 127.0.0.1:3212，见 src/library-console.js）
 import { createLibraryConsole, isLibraryPath } from './library-console.js';
 // 2026-11-08 老大（姐姐回复岔开、慢）：小房子里看姐姐在不在想，前后脚的话标出来（两人共用 src/house-turns.js）
-import { createHouseTurn, readHouseTurn, shouldYield, crossNote, houseTurnFile, isSending } from './house-turns.js';
+import { createHouseTurn, readHouseTurn, crossNote, houseTurnFile, readOtherHouseTurns, yieldToWhom, sendingOther } from './house-turns.js';
+import { createHouseGlance, createHouseFollow } from './house-wake.js'; // 2026-12-17 小房子不再每句都叫她：老爹照叫、姐妹按她的唤醒设置，没人叫的 15 分钟保底看一眼 // 12-16 三个人：看别人里有谁（姐姐、白珑）
 // 2026-10-31 会话互通（行尾别写注释：audit-bridge-harness 按「分号结尾」剥 import，会把下一行一起吞掉）
 import { createSessionLink, ensureLinkToken, pickLiveRows, liveSyncText, liveSyncId, LIVE_SYNC_DEFAULTS } from './session-link.js';
 import { readRelayEntries, readyBatches, relayTexts } from './douyin-owner-relay.js';
@@ -355,6 +363,7 @@ function loadSleepState() {
 // 睡前日记：哪个"夜晚"已经提醒过（见 /api/socialV2/sleep）。重启后不重复挡。
 const BEDTIME_DIARY_FILE = path.join(STATE_DIR, 'bedtime-diary.json');
 let bedtimeDiaryAskedFor = String(readJsonSafe(BEDTIME_DIARY_FILE, null)?.nightOf || '');
+let bedtimeBladderAskedAt = 0; // 2026-12-06 睡前憋着先说一句（src/body-felt.js bedtimeBladderNote），十五分钟里只说一次
 
 function saveSleepState() {
   try {
@@ -1126,8 +1135,9 @@ function loadConfig() {
       enabled: true,
       extractMinMessages: 10,
       extractCooldownMs: 5 * 60 * 1000,
-      inferenceThresholds: [2, 4, 8],
-      injectMax: 8,
+      inferenceThresholds: [1, 3, 8],
+      injectMax: 12,
+      researchPerDay: 40,
       learnerPreset: 'qq-chat',
       workspaceTitle: 'QQ 黑话学习',
       autoResearch: true,
@@ -2050,6 +2060,9 @@ async function main() {
     return pickGroupName(g, { alias, cached: chatLogGroupNames[g] || '', sister: chatLogSisterGroupName(g), title: sessionTitleForV2(`group:${g}`) });
   }
   const isSisterQQ = (uid) => /姐姐/.test(String(cfg.knownPeople?.[String(uid ?? '')] || ''));
+  const isSanmeiQQ = (uid) => /三妹|白珑/.test(String(cfg.knownPeople?.[String(uid ?? '')] || '')); // 2026-12-16 小房子交错标注认她
+  const isSisterlyQQ = (uid) => isSisterQQ(uid) || isSanmeiQQ(uid); // 2026-12-16 家里的姐妹（大姐、三妹）
+  const SANMEI_CALLS = ['三妹', '白珑', '珑珑']; // 2026-12-16 二姐嘴里三妹的叫法（第一个是统一用的）
   /** 会话 key → 聊天记录里的「会话」（老大 / 姐姐 / 群 / 别的私聊）。 */
   async function chatLogSessionFor(key) {
     if (String(key).startsWith('group:')) return { type: 'group', name: await chatLogGroupName(String(key).slice(6)) };
@@ -2089,6 +2102,7 @@ async function main() {
       const isOwner = Boolean(cfg.ownerQQ) && uid === String(cfg.ownerQQ);
       if (isOwner) void syncOwnerPresence(ROOT, plain, { hasReply: Array.isArray(event?.message) && event.message.some((seg) => seg?.type === 'reply'), log: (m) => log(m) }); // 2026-11-06 身12：他在 QQ 说到家了 / 出门了，同步进老爹在家
       const sisterSpeaker = isSisterQQ(uid) && (kind === 'private' || Boolean(cfg.houseGroups?.[String(id)]));
+      const sanmeiSpeaker = isSanmeiQQ(uid) && (kind === 'private' || Boolean(cfg.houseGroups?.[String(id)])); // 2026-12-16 想念按人拆开：三妹（私聊、小房子）进「想三妹」那一格，原来按群里的话算；也跟姐姐一样叫得醒她
       const nick = String(event?.sender?.card || event?.sender?.nickname || '').trim();
       const atMe = Boolean(quoteTargetIsSelf) || (Array.isArray(event?.message) && event.message.some((seg) => seg?.type === 'at' && String(seg.data?.qq) === String(event?.self_id ?? '')));
       const lower = plain.toLowerCase();
@@ -2097,15 +2111,17 @@ async function main() {
       // 2026-10-31 睡眠阶段影子：睡着时来的每一条都算一次「按睡眠阶段会不会醒」（实际：只有老大私聊会叫醒她，见 handleMessage 里的 exitSleep）。只算只记，原文只过一遍字眼。
       // 2026-11-02 转真：先问会不会醒，真叫醒，再连同「实际叫醒了没」记账（live 关着时照旧只有老大私聊叫醒）
       if (sleepState.sleeping) {
-        const stim = { kind, fromOwner: isOwner, fromSister: sisterSpeaker, house: Boolean(cfg.houseGroups?.[String(id)]), atMe, nameMention, text: plain, names: [...names, ...SLEEP_CALL_NAMES] };
+        const stim = { kind, fromOwner: isOwner, fromSister: sisterSpeaker || sanmeiSpeaker, house: Boolean(cfg.houseGroups?.[String(id)]), atMe, nameMention, text: plain, names: [...names, ...SLEEP_CALL_NAMES] };
         const live = sleepWakeLiveV2();
         const verdict = live ? sleepStages?.judge(stim) : null;
         const woke = live ? verdict?.wake === true : kind === 'private' && isOwner;
         sleepStages?.stimulus({ ...stim, actualWake: woke });
-        if (live && woke) wakeBySleepStageV2(key, verdict, isOwner ? OWN() : '姐姐');
+        if (live && woke) wakeBySleepStageV2(key, verdict, isOwner ? OWN() : sanmeiSpeaker ? '三妹' : '姐姐');
       }
       const novelty = kind === 'group' ? hormoneNovelty.score(key, plain) : undefined;
-      for (const ev of incomingHormoneEvents({ where: kind, isOwner, isSister: sisterSpeaker, atMe, nameMention, text: plain, novelty, via: hormoneViaOf(event) })) hormoneRecord(ev);
+      // 2026-12-16 老大定了小房子算私聊：老爹在小房子说的话按老爹的话记（msg_from_owner），原来按群里的话（group_msg）
+      const hormoneWhere = kind === 'group' && isOwner && Boolean(cfg.houseGroups?.[String(id)]) ? 'private' : kind;
+      for (const ev of incomingHormoneEvents({ where: hormoneWhere, isOwner, isSister: sisterSpeaker || sanmeiSpeaker, sib: sanmeiSpeaker && !sisterSpeaker ? 'sanmei' : '', atMe, nameMention, text: plain, novelty, via: hormoneViaOf(event) })) hormoneRecord(ev);
       const who = whoLabel({ isOwner, userId: uid, sender: nick, knownPeople: cfg.knownPeople, ownerName: OWN() });
       chatLogNote(key, who, chatLogCompact(textContent) || plain || '（引用了你的话）');
       // 2026-10-30 事件日志（记忆迁 SQLite）+ 统一状态中心：只记，永不抛错、不阻塞
@@ -2119,7 +2135,7 @@ async function main() {
     const k = String(key);
     if (k.startsWith('group:')) return cfg.houseGroups?.[k.slice(6)] ? 'house' : 'group';
     if (cfg.ownerQQ && k === `private:${cfg.ownerQQ}`) return 'owner';
-    return isSisterQQ(k.slice(8)) ? 'sister' : 'other';
+    return isSisterQQ(k.slice(8)) || isSanmeiQQ(k.slice(8)) ? 'sister' : 'other'; // 12-16 三妹私聊跟姐姐私聊同一档
   }
 
   /** 她发出去了（文字一批、语音、表情、图片都走这里）：记激素影子记录（一批算一次）+ 聊天记录（一条一行）。 */
@@ -2129,10 +2145,13 @@ async function main() {
       if (list.length === 0) return;
       const k = String(key);
       let target = 'other';
+      let sib = ''; // 2026-12-16 想念按人拆开：发给三妹只动「想三妹」那一格；小房子里两位都听得到，三妹那格另记一条
       if (k.startsWith('group:')) target = cfg.houseGroups?.[k.slice(6)] ? 'sister' : 'group';
       else if (cfg.ownerQQ && k === `private:${cfg.ownerQQ}`) target = 'owner';
       else if (isSisterQQ(k.slice(8))) target = 'sister';
-      for (const t of list) { const ev = sentHormoneEvent(target, t); if (ev) hormoneRecord(ev); } // 2026-11-10 按条算；11-26 她说自己黏不黏（只带标签） // 2026-11-10：跟姐姐一样按条算，原来一次发几条只算一条
+      else if (isSanmeiQQ(k.slice(8))) { target = 'sister'; sib = 'sanmei'; }
+      const alsoSanmei = target === 'sister' && k.startsWith('group:') && Object.values(cfg.knownPeople || {}).some((n) => /三妹|白珑/.test(String(n)));
+      for (const t of list) { const ev = sentHormoneEvent(target, t, sib); if (ev) hormoneRecord(ev); if (alsoSanmei) hormoneRecord(sentHormoneEvent('sister', t, 'sanmei')); } // 2026-11-10 按条算；11-26 她说自己黏不黏（只带标签） // 2026-11-10：跟姐姐一样按条算，原来一次发几条只算一条
       const at = Date.now();
       for (const t of list) chatLogNote(k, '小鲸鱼', t, at);
       // 2026-10-30 事件日志（记忆迁 SQLite）+ 统一状态中心（她答应的事）：只记，永不抛错、不阻塞
@@ -2159,6 +2178,7 @@ async function main() {
   const slangSubmitTimes = new Map();   // key -> [timestamp]：AI 提交黑话候选限频（内存态）
   const feedbackTimes = new Map();      // key -> [timestamp]：AI 反馈限频（内存态）
   const slangResearchingIds = new Set(); // 正在研究中的候选 id，防止重复排队
+  const slangResearchBudget = createResearchBudget(cfg.slang?.researchPerDay ?? 40, () => realNow().getTime()); // 2026-12-03 第一次见就查，每天有上限
   const learnerSessions = new Set();    // sessionId -> 学习会话（不映射 QQ，不发送）
   const learnerCollectors = new Map();  // sessionId -> turn collector
   const learnerWaiters = new Map();     // sessionId -> [{resolve,reject,timer}]
@@ -2200,11 +2220,14 @@ async function main() {
   const memePinyin = createPinyinProvider({ script: path.join(ROOT, 'brain', 'meme_pinyin.py'), log: (m) => log(m) });
   const fishMemeBook = createMemeBook({ brain: brainOf('whale'), recycle: memoryRecycle, pinyin: memePinyin, skewMs: () => clockSkewMs, ownerName: OWN, log: (m) => log(`[meme-book] ${m}`) });
   const sisterMemeBook = createMemeBook({ brain: brainOf('sister'), recycle: memoryRecycle, skewMs: () => clockSkewMs, log: (m) => log(`[meme-book] ${m}`) });
-  const memeConsole = createMemeConsole({ books: { whale: fishMemeBook, sister: sisterMemeBook } });
+  // 2026-12-16 白珑：老大教梗也给她一份（写进她脑子的 长期/梗本.json，sanmei/home/脑子；她学、划掉走 sister/qq-mcp.mjs QQ_MCP_WHO=sanmei 那份）
+  // brains.json 里没登记她（老配置、测试台）就不接，照原来两个人
+  const sanmeiMemeBook = (() => { try { return createMemeBook({ brain: brainOf('sanmei'), who: 'sanmei', name: '白珑', recycle: memoryRecycle, skewMs: () => clockSkewMs, log: (m) => log(`[meme-book] ${m}`) }); } catch { return null; } })();
+  const memeConsole = createMemeConsole({ books: { whale: fishMemeBook, sister: sisterMemeBook, ...(sanmeiMemeBook ? { sanmei: sanmeiMemeBook } : {}) } });
   // 图书馆控制台页的后端：老大手填的梗勾「教给她们」就写进她们各自的梗本（跟 /api/memes/teach 同一个 teach）
   const libraryConsole = createLibraryConsole({
     dataHome: path.join(ROOT, 'library', 'data'), ownDir: path.join(SISTER_BRAIN.notes, '读书', '收书'),
-    teach: { fish: (p) => fishMemeBook.teach(p), sister: (p) => sisterMemeBook.teach(p) }
+    teach: { fish: (p) => fishMemeBook.teach(p), sister: (p) => sisterMemeBook.teach(p), ...(sanmeiMemeBook ? { sanmei: (p) => sanmeiMemeBook.teach(p) } : {}) }
   });
   // ── 回收站（2026-10-31 老大：放进控制台能看能还原、进私人备份、超过 30 天自动删）──
   // 两处合成「两人各一份」：state/memory-recycle（轻量记忆 + 两人梗本划掉的）和图书馆书架的回收站（姐姐这边）。
@@ -2212,7 +2235,7 @@ async function main() {
   const recycleBin = createRecycleBin({
     dir: memoryRecycle.dir,
     social: { getState: (key) => getSocialV2State(key), save: () => saveSocialV2State() },
-    memes: { fish: fishMemeBook, sister: sisterMemeBook },
+    memes: { fish: fishMemeBook, sister: sisterMemeBook, ...(sanmeiMemeBook ? { sanmei: sanmeiMemeBook } : {}) },
     skewMs: () => clockSkewMs,
     shelf: createShelfTrash({
       dataHome: path.join(ROOT, 'library', 'data'), repo: process.env.DLOLIB_REPO || path.resolve(ROOT, '..', 'digital-life-library'),
@@ -2220,7 +2243,7 @@ async function main() {
     }),
     log: (m) => log(m)
   });
-  if (typeof process.on === 'function') process.on('exit', () => { try { fishMemeBook.flush(); sisterMemeBook.flush(); memePinyin.close(); } catch { /* 退出时写不下就算了 */ } });
+  if (typeof process.on === 'function') process.on('exit', () => { try { fishMemeBook.flush(); sisterMemeBook.flush(); sanmeiMemeBook?.flush(); memePinyin.close(); } catch { /* 退出时写不下就算了 */ } });
 
   // ── 文件（2026-10-31 老大：群里发的文件她要能下载、能读）──
   // 存进她自己脑子里的 收件/；满了（200 个 / 500MB）最旧的挪进回收站目录 state/memory-recycle/收件/whale/。下载走 safe-fetch（内网防护），单个 20MB。
@@ -2929,7 +2952,7 @@ async function main() {
   }
 
   // 网关返回的 QQ 空间文本里带两种原始标记，模型看不懂，转成人读的：
-  //   @{uin:10100,nick:某某某🐳[em]e327831[/em],who:1}  →  @某某某🐳
+  //   @{uin:10111,nick:某某某🐳[em]e327831[/em],who:1}  →  @某某某🐳
   //   [em]e327831[/em]                                        →  ［表情］
   function readableQzoneText(raw) {
     return String(raw ?? '')
@@ -3654,7 +3677,7 @@ async function main() {
       let added = 0;
       let updated = 0;
       const researchCandidates = [];
-      const thresholds = Array.isArray(cfg.slang?.inferenceThresholds) ? cfg.slang.inferenceThresholds.map(Number).filter(Boolean) : [2, 4, 8];
+      const thresholds = Array.isArray(cfg.slang?.inferenceThresholds) ? cfg.slang.inferenceThresholds.map(Number).filter(Boolean) : [1, 3, 8];
       const seenContents = new Set();
       for (const item of items) {
         if (seenContents.has(item.content)) continue;
@@ -3664,16 +3687,15 @@ async function main() {
         const evidence = src ? [{ key, sender: src.sender, text: src.text, time: src.time }] : [];
         const result = upsertSlangEntry(slangEntries, item.content, { evidence, countIncrement: 1 });
         if (result.created) added += 1; else updated += 1;
-        if (result.entry && result.entry.status === SLANG_STATUS.CANDIDATE && thresholds.includes(result.entry.count) && result.entry.count > result.entry.lastInferenceCount) {
-          researchCandidates.push(result.entry);
-        }
+        if (researchDue(result.entry, thresholds)) researchCandidates.push(result.entry);
       }
       const win = slangWindows.get(key) ?? [];
       slangWindows.set(key, win.slice(messages.length));
       saveSlangStore();
       log(`黑话提取：${key} 新增 ${added} 条，更新 ${updated} 条`);
-      if (researchCandidates.length && cfg.slang?.autoResearch !== false) {
-        queueSlangTask(() => runSlangResearch(researchCandidates));
+      const goResearch = cfg.slang?.autoResearch !== false ? slangResearchBudget.take(researchCandidates) : [];
+      if (goResearch.length) {
+        queueSlangTask(() => runSlangResearch(goResearch));
       }
     } catch (error) {
       if (/会话|session|not found|404/i.test(String(error?.message ?? error))) {
@@ -3810,6 +3832,24 @@ async function main() {
   }
 
   // freshKey：唤醒时传会话 key——天气、太阳半天不变，没变就不重发（2026-11-02 唤醒瘦身）；普通投递不传，照旧每次带。
+  // 2026-12-03 黑话表合上姐姐那份（只读）和「网上这几天在玩的」（scripts/meme-surf.mjs 写的 state/meme-surf.json）。按文件修改时间缓存，不每次都读。
+  const slangSideCache = new Map();
+  function readJsonCached(file, fallback) {
+    try {
+      const m = fs.statSync(file).mtimeMs, c = slangSideCache.get(file);
+      if (c && c.m === m) return c.v;
+      const v = file.endsWith(SURF_FILE_NAME) ? loadSurf(file) : JSON.parse(fs.readFileSync(file, 'utf8'));
+      slangSideCache.set(file, { m, v });
+      return v;
+    } catch { return fallback; }
+  }
+  function slangBlockNow() {
+    const sisterStore = readJsonCached(path.join(ROOT, 'sister', 'state', 'slang.json'), []);
+    const surf = readJsonCached(path.join(STATE_DIR, SURF_FILE_NAME), []);
+    return buildSlangContext(mergeSlangStores(slangEntries, Array.isArray(sisterStore) ? sisterStore : []), cfg.slang?.injectMax ?? 12, { surf, nowMs: realNow().getTime() });
+  }
+
+  // 2026-12-03 黑话表只在叫醒时带（freshKey），一个会话给一次、变了再给；原来每条消息都带，表现在不空了，每次带太占地方。
   function withSlangContext(promptText, freshKey = '') {
     const now = realNow();
     const once = (name, text) => (freshKey ? freshOnlyV2(freshKey, name, text) : text);
@@ -3823,8 +3863,10 @@ async function main() {
     // 2026-11-03 老大：月亮和星星（src/sky.js，按花鸟岛真实的天算；半小时一档，没变不重发）
     try { const k = once('sky', skyLineOf(now.getTime(), homeWeather.state()).text); if (k) parts.push(k); } catch { /* 同上 */ }
     if (cfg.slang?.enabled !== false) {
-      const block = buildSlangContext(slangEntries, cfg.slang?.injectMax ?? 8);
-      if (block) parts.push(block);
+      try {
+        const block = freshKey ? freshOnlyV2(freshKey, 'slang', slangBlockNow()) : '';
+        if (block) parts.push(block.trim());
+      } catch { /* 黑话表拼不出来就不带 */ }
     }
     return parts.join('\n\n') + '\n\n' + promptText;
   }
@@ -3919,14 +3961,18 @@ async function main() {
   // 新消息合进这一轮的快照（标上是哪儿的）；她回话照旧用工具写那处的 key。群和别的朋友私聊照旧各开各的（群里谁都能说话，不跟握着老爹权限的会话放一起）。
   const familyOnV2 = () => cfg.familySession?.enabled === true && Boolean(cfg.ownerQQ) && currentMode === 'reserved2';
   const familyHomeKeyV2 = () => `private:${cfg.ownerQQ}`;
-  /** 家里除了老爹私聊之外的那几处（小房子、姐姐私聊）。开关关着就是空的。 */
+  /** 家里除了老爹私聊之外的那几处（小房子、姐姐私聊、三妹私聊）。开关关着就是空的。 */
   function familySatellitesV2() {
     if (!familyOnV2()) return [];
     const out = Object.keys(cfg.houseGroups || {}).map((gid) => `group:${gid}`);
     const sk = sisterPrivateKeyV2();
     if (sk) out.push(sk);
+    const mk = sanmeiPrivateKeyV2(); // 2026-12-16 三妹私聊跟姐姐私聊同等：并进家里那个会话
+    if (mk) out.push(mk);
     return out;
   }
+  /** 家里别处的叫法（提示里列「家里这几处」用）。 */
+  const familyPlacesTextV2 = () => ['小房子', '姐姐私聊', ...(sanmeiPrivateKeyV2() ? ['三妹私聊'] : [])].join('、');
   const isFamilySatelliteV2 = (key) => familySatellitesV2().includes(spKeyV2(key));
   /** 这一处的事落在哪个会话：家里的几处都落在老爹私聊那个会话。 */
   const sessionKeyOfV2 = (key) => (isFamilySatelliteV2(key) ? familyHomeKeyV2() : key);
@@ -4352,7 +4398,11 @@ async function main() {
     try {
       const entries = [...queued.entries()];
       queued.clear();
-      for (const [key, items] of entries) {
+      for (const [key, rawItems] of entries) {
+        // 2026-12-03：同一会话攒下的多次唤醒并成一次（正文投递时现拼，不丢东西）；
+        // 不并的话 DSH 一恢复就连发十几条，她正忙全进会话队列，之后一直在回旧唤醒。
+        const { items, merged } = coalesceQueuedWakes(rawItems);
+        if (merged > 0) log(`[补投] ${key} 攒下的 ${merged + 1} 次唤醒并成 1 次`);
         let sent = 0;
         let failed = 0;
         for (let i = 0; i < items.length; i++) {
@@ -4803,10 +4853,10 @@ async function main() {
     });
     const ownerKeyForConsole = () => (cfg.ownerQQ ? `private:${cfg.ownerQQ}` : '');
     const fishForConsole = {
-    home: () => { const snap = homeSnapshot(ROOT, Date.now(), homeWeather.state()); try { snap.kitchen = kitchenSnapshot(ROOT, Date.now()); } catch { /* 厨房读不到就不带 */ } try { snap.bathroom = bathroomSnapshot(ROOT, Date.now()); } catch { /* 洗漱读不到就不带 */ } try { snap.chessBoard = chessBoardView(ROOT); } catch { /* 棋局读不到就是空棋盘 */ } try { snap.trash = trashSnapshot(ROOT); snap.robots = robotsNow(ROOT, realNow().getTime()); snap.mess = messSnapshot(ROOT, realNow().getTime(), snap.trash); for (const w of ['fish', 'sister']) if (snap.where?.[w]) { const doing = readPhysioNow(w === 'fish' ? STATE_DIR : path.join(ROOT, 'sister', 'state'), w)?.systems?.acts?.doing || ''; snap.where[w].holding = holdingNow(ROOT, w, snap.where[w], doing); } } catch { /* 2026-11-28 垃圾、乱、手上拿着的读不到就不带 */ } try { snap.sky = skyAt(realNow().getTime(), homeWeather.state()); } catch { /* 天上算不出就不带 */ } return snap; }, // 2026-10-31 灯塔的家（public/home.html）；11-03 带上厨房和天上
+    home: () => { const snap = homeSnapshot(ROOT, Date.now(), homeWeather.state()); try { snap.kitchen = kitchenSnapshot(ROOT, Date.now()); } catch { /* 厨房读不到就不带 */ } try { snap.bathroom = bathroomSnapshot(ROOT, Date.now()); } catch { /* 洗漱读不到就不带 */ } try { snap.chessBoard = chessBoardView(ROOT); } catch { /* 棋局读不到就是空棋盘 */ } try { snap.trash = trashSnapshot(ROOT); snap.robots = robotsNow(ROOT, realNow().getTime()); snap.mess = messSnapshot(ROOT, realNow().getTime(), snap.trash); for (const w of ['fish', 'sister', 'sanmei']) if (snap.where?.[w]) { const doing = readPhysioNow(w === 'fish' ? STATE_DIR : path.join(ROOT, w, 'state'), w)?.systems?.acts?.doing || ''; /* 12-16 白珑：sanmei/state */ snap.where[w].holding = holdingNow(ROOT, w, snap.where[w], doing); const busy = snap.where[w].busy; if (doing && busy?.task && Number(busy.until) > Date.now()) snap.where[w].act = doing; /* 12-19 3D 动作：手上的事（身体核心几分钟才算一次，事做完了就不带，免得回到客厅还在上厕所） */ } } catch { /* 2026-11-28 垃圾、乱、手上拿着的读不到就不带 */ } try { snap.sky = skyAt(realNow().getTime(), homeWeather.state()); } catch { /* 天上算不出就不带 */ } for (const w of ['fish', 'sister', 'sanmei']) { try { const said = snap.where?.[w] ? saidBubble(ROOT, w, { realNow: realNow().getTime() }) : null; if (said) snap.where[w].said = said; } catch { /* 12-19 3D 聊天气泡：读不到就不冒 */ } } return snap; }, // 2026-10-31 灯塔的家（public/home.html）；11-03 带上厨房和天上
     homeAct: (body) => ownerAct(ROOT, body), // 2026-11-03 老大在家：热一热、吃掉喝掉、洗碗、掖被子（POST /api/daughters/home-act）
       // 2026-10-31 灵魂页（public/soul.html，src/soul-view.js）：两人的灵魂内核、为什么改、此刻的我、心
-      soul: () => soulSnapshot({ brainOf, heartFiles: { fish: HEART_STATE_FILE, sister: path.join(ROOT, 'sister', 'state', 'heart.json') }, heartCfg: { sister: { everyMs: 6 * 3600e3, maxThinksPerDay: 2 } } }),
+      soul: () => soulSnapshot({ root: ROOT, brainOf, heartFiles: { fish: HEART_STATE_FILE, sister: path.join(ROOT, 'sister', 'state', 'heart.json'), sanmei: path.join(ROOT, 'sanmei', 'state', 'heart.json') } /* 12-16 三妹那份 */, heartCfg: { sister: { everyMs: 6 * 3600e3, maxThinksPerDay: 2 } } }),
       hormonesEnabled: () => hormoneFeed?.enabled === true,
       effort: () => ({ value: String(cfg.dsh?.reasoningEffort || REASONING_EFFORT_DEFAULT), options: REASONING_EFFORT_OPTIONS.slice() }),
       online: () => ({ qq: snowlumaHealthSnapshot(), dshReady, mode: currentMode, paused: socialV2.paused }),
@@ -6830,19 +6880,29 @@ async function main() {
         // 走桥接这条路是因为看信、回信的 Claude 在桥接里排队；信上的 key 固定是 'sister'，回信由姐姐的程序自己读信箱带给她（见 mom-mailbox.js 的 wakeNote）。
         if (req.method === 'POST' && url.pathname === '/api/mom/letter') {
           const body = await readBody();
-          try { sendJson(momMailbox.writeLetter({ key: 'sister', fromLabel: '姐姐', text: body.letter })); }
+          // 2026-12-16 白珑（sister/qq-mcp.mjs QQ_MCP_WHO=sanmei 那份）也走这里：信上 key 是 sanmei、署名白珑，回信她的程序自己读（sanmei/brain-tick.mjs）
+          const writer = body.who === 'sanmei' ? { key: 'sanmei', fromLabel: '白珑（三妹）' } : { key: 'sister', fromLabel: '姐姐' };
+          try { sendJson(momMailbox.writeLetter({ ...writer, text: body.letter })); }
           catch (error) { sendJson({ ok: false, error: error?.message ?? String(error) }, 400); }
           return;
         }
         if (req.method === 'GET' && url.pathname === '/api/mom/letters') {
-          sendJson(momMailbox.listLetters({ key: 'sister' }));
+          sendJson(momMailbox.listLetters({ key: url.searchParams.get('who') === 'sanmei' ? 'sanmei' : 'sister' })); // 12-16 白珑看她自己的
           return;
         }
         // 2026-11-05 看病：姐姐的 clinic 工具（sister/qq-mcp.mjs）。只收 who / do 两个词，动手的是 src/clinic.js 里的程序。
         if (req.method === 'POST' && url.pathname === '/api/clinic') {
           const body = await readBody();
-          try { sendJson(await hostClinic.sisterRequest(body)); }
+          try { sendJson(await (body.from === 'sanmei' ? hostClinic.sanmeiRequest(body) : hostClinic.sisterRequest(body))); } // 12-16 白珑：只体检
           catch (error) { sendJson({ ok: false, text: `看病这会儿出错了：${error?.message ?? error}` }, 200); }
+          return;
+        }
+        // 2026-12-16 白珑的 feel_unwell：递给大姐（能动手的只有大姐），二姐当下记一条
+        if (req.method === 'POST' && url.pathname === '/api/clinic/unwell') {
+          const body = await readBody();
+          if (body.from !== 'sanmei') { sendJson({ ok: false, text: '这个只给白珑用' }, 200); return; }
+          try { sendJson(await hostClinic.sanmeiUnwell({ text: body.text })); }
+          catch (error) { sendJson({ ok: false, text: `没递出去：${error?.message ?? error}` }, 200); }
           return;
         }
         // 控制台：会话坏了（比如历史里有 DeepSeek 拒收的内容，每轮都 400）就直接搬新家，不走她自己登记的那些条件。
@@ -8213,6 +8273,14 @@ async function main() {
             } else {
               // 2026-10-23 第二轮，主人：「让她自己定」—— 白天也能睡、睡到几点她定（until / hours），
               // 原来"白天只有主人让你睡才能睡"的闸拆掉了。只剩 enterSleep 里 14 小时的防故障上限。
+              // 2026-12-06 老大：半夜老憋醒——说要睡时憋着就先说一句，去不去她定；十五分钟里再叫一次睡就直接睡下
+              const bedNote = cfg.bodyFelt?.enabled !== false ? bedtimeBladderNote(STATE_DIR, 'fish', { askedAt: bedtimeBladderAskedAt }) : '';
+              if (bedNote) {
+                bedtimeBladderAskedAt = Date.now();
+                log(`[sleep] 睡前憋着，先跟她说一声，这回没睡下（${bedNote}）`);
+                sendJson({ ok: true, key, sleeping: false, held: true, note: `${bedNote}要去就先 bathroom toilet 去一趟再睡；不去也行，再调一次 qq_sleep 就睡下。` });
+                return;
+              }
               const bjHour = (realNow().getUTCHours() + 8) % 24;
               const isNightHere = bjHour >= 22 || bjHour < 8;
               // 2026-10-22 主人要求过睡前先写日记（原来这里会挡一次）；2026-10-24 主人改成「所有事情都让她自己决定」，
@@ -10328,7 +10396,7 @@ async function main() {
 
 
   // ── 句中的 @（2026-10-22 主人：「一句话只能使用一次@，第二次的@会变成纯文本」） ──
-  // 以前只有 atUserId 那一个人是真 @，她在正文里写的「@群友95」原样当文字发出去，对方收不到提醒。
+  // 以前只有 atUserId 那一个人是真 @，她在正文里写的「@群友105」原样当文字发出去，对方收不到提醒。
   // 现在群聊正文里的「@群名片/@昵称/@QQ号」只要能唯一对上一个群成员，就换成真正的 @ 段，留在原来的位置。
   // 对不上（或同名不止一个人）就保持文字；@全体成员 / @all 永远不转。
   const atRosterCacheV2 = new Map(); // groupId -> { names: Map(名字→QQ), ids: Set, ts }
@@ -12585,7 +12653,7 @@ async function main() {
       if (cfg.gateRemind?.enabled !== false) {
         try {
           const ownerPrivate = Boolean(cfg.ownerQQ) && srcKey === `private:${cfg.ownerQQ}`;
-          const family = ownerPrivate || isHouse || (srcKey.startsWith('private:') && isSisterQQ(srcKey.slice(8)));
+          const family = ownerPrivate || isHouse || (srcKey.startsWith('private:') && isSisterlyQQ(srcKey.slice(8))); // 12-16 三妹私聊也算
           exp += fishGateRemindV2.take({ viewer: { ownerPrivate, session: viewerLog || undefined }, family });
         } catch { /* 读不到就不递 */ }
       }
@@ -12668,7 +12736,7 @@ async function main() {
       if (snapLines) {
         promptText += `\n\n【本次消息快照】\n${renderSnapshotLines(wakeSnapshot)}\n以上消息已提供，无需重复查询；「还没读完」时用 qq_get_unread_messages(afterSeq=上面「读到」的序号) 接着读。工具返回的还是原来那种样子，消息号一样用。${wakeSnapshot.family ? '家里别处那几段送到就算看过了，不用去标已读；要回哪儿，发消息时 key 写那处的 key（令牌就用这一张）。' : ''}先处理当前消息；回复前如需确认后续补充，用 qq_wait_for_messages(purpose="reply") 补足短静默，已安静够久会立即返回，不要先长等。收尾只确认你已处理到的那个序号（# 后面的本地序号，不是 mid），传给 qq_mark_read 或 qq_set_wake_config 的 throughSeq；新到消息留待处理。`;
       } else if (wakeSnapshot) {
-        promptText += `\n\n【本次消息快照】\n${JSON.stringify(wakeSnapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 qq_get_unread_messages(afterSeq=readThroughSeq) 继续读取。${wakeSnapshot.family ? '「family」里是家里别处（小房子、姐姐私聊）的新消息，跟这里是同一个你、同一个会话：送到就算看过了，不用去标已读；要回哪儿，发消息时 key 写那处的 key（令牌就用这一张）。' : ''}先处理当前消息；回复前如需确认后续补充，用 qq_wait_for_messages(purpose="reply") 补足短静默，已安静够久会立即返回，不要先长等。收尾只确认你已处理的 readThroughSeq（本地 seq，非 QQ messageId），传给 qq_mark_read 或 qq_set_wake_config 的 throughSeq；新到消息留待处理。`;
+        promptText += `\n\n【本次消息快照】\n${JSON.stringify(wakeSnapshot)}\n以上消息已提供，无需重复查询；partial=true 时用 qq_get_unread_messages(afterSeq=readThroughSeq) 继续读取。${wakeSnapshot.family ? `「family」里是家里别处（${familyPlacesTextV2()}）的新消息，跟这里是同一个你、同一个会话：送到就算看过了，不用去标已读；要回哪儿，发消息时 key 写那处的 key（令牌就用这一张）。` : ''}先处理当前消息；回复前如需确认后续补充，用 qq_wait_for_messages(purpose="reply") 补足短静默，已安静够久会立即返回，不要先长等。收尾只确认你已处理的 readThroughSeq（本地 seq，非 QQ messageId），传给 qq_mark_read 或 qq_set_wake_config 的 throughSeq；新到消息留待处理。`;
       }
     }
     let content = [{ type: 'text', text: withSlangContext(promptText, opts.wakeReason ? key : '') }];
@@ -13360,7 +13428,7 @@ async function main() {
       if (s?.type !== 'at' || s.data?.qq == null || s.data.qq === 'all') continue;
       const q = String(s.data.qq);
       if (q === self) { atSelf = true; continue; }
-      let n = isSisterQQ(q) ? '姐姐' : (cfg.ownerQQ && q === String(cfg.ownerQQ)) ? OWN() : '';
+      let n = isSisterQQ(q) ? '姐姐' : isSanmeiQQ(q) ? SANMEI_CALLS[0] : (cfg.ownerQQ && q === String(cfg.ownerQQ)) ? OWN() : '';
       if (!n) { try { n = (resolveAt ? await resolveAt(q) : '') || ''; } catch { n = ''; } }
       atOthers.push(n || q);
     }
@@ -13374,6 +13442,7 @@ async function main() {
       self: [selfNickname, ...(Array.isArray(cfg.hormones?.names) ? cfg.hormones.names : ['小鲸鱼']), '小鲸鱼', '妹妹'],
       sib: ['姐姐', '克劳德', '小克'],
       owner: [own, '老爹', '老大', '爸爸', '老爸'].filter(Boolean),
+      kin: sanmeiPrivateKeyV2() ? [SANMEI_CALLS] : [], // 2026-12-16 三妹（sib 以外的家里人，addressee.js 的 kin）
     };
     const st = getSocialV2State(key);
     const others = [...new Set((st.recentMessages || []).slice(-15).filter((m) => m && !m.isSelf).map((m) => String(m.sender || '').replace(/（.*$/, '')))];
@@ -13525,7 +13594,7 @@ async function main() {
 
   function recordSentMessagesV2(key, messages) {
     const st = getSocialV2State(key);
-    if (cfg.houseGroups?.[String(key).slice(6)] && String(key).startsWith('group:')) for (const m of Array.isArray(messages) ? messages : []) houseTurn.noteSent(String(m ?? '')); // 2026-11-08 交错用
+    if (cfg.houseGroups?.[String(key).slice(6)] && String(key).startsWith('group:')) { for (const m of Array.isArray(messages) ? messages : []) houseTurn.noteSent(String(m ?? '')); houseGlanceV2.woke(); houseFollowV2.spoke(); } // 2026-11-08 交错用；12-17 她自己说过话，保底重新算
     const now = Date.now();
     const recentLimit = Number(cfg.socialV2?.context?.recentLimit) || 100;
     const list = Array.isArray(messages) ? messages : [];
@@ -13656,8 +13725,11 @@ async function main() {
     if (kind === 'private') return 'private';
     if (kind === 'group' && cfg.houseGroups?.[key.slice(6)]) {
       const sid = String(event?.user_id ?? event?.sender?.user_id ?? '');
-      if (knownNameV2(sid)) return `speaker:${knownNameV2(sid)}`;
+      // 2026-12-17 老大：小房子里老爹说话照叫；姐姐、三妹说话不再每句都叫（二姐 12-16「每句都醒一下，脑子跟不上」），
+      // 按她自己的唤醒设置（下面那些：@、名字、关键词、问话、概率）来，没叫到的有 15 分钟保底（houseGlanceV2）
       if (cfg.ownerQQ && sid === String(cfg.ownerQQ)) return 'speaker:老大';
+      // 12-17 接话：她刚在小房子说过话（5 分钟里），姐妹接着说的第一句算叫她（只算一句，她再开口再算）
+      if (knownNameV2(sid) && houseFollowV2.take()) return 'speaker:接话';
     }
     const tr = st.wakeConfig?.triggers ?? {};
     if (tr.anyMessage) return 'anyMessage';
@@ -13755,7 +13827,9 @@ async function main() {
   function familyPlaceNameV2(key) {
     const k = spKeyV2(key);
     if (k.startsWith('group:') && cfg.houseGroups?.[k.slice(6)]) return '小房子';
-    return k === sisterPrivateKeyV2() ? '姐姐私聊' : (ownerRelayLabelV2(k) || '家里别处');
+    if (k === sisterPrivateKeyV2()) return '姐姐私聊';
+    if (k && k === sanmeiPrivateKeyV2()) return '三妹私聊'; // 2026-12-16
+    return ownerRelayLabelV2(k) || '家里别处';
   }
   function familyFreshV2() {
     const out = [];
@@ -13923,14 +13997,14 @@ async function main() {
 
   // 共享记忆层。
   // 她同时活在 5 个会话里，但每个会话的 prompt 只装自己那一份上下文 —— 结果就是
-  // "五个人"：在主人私聊里问"群友220跟你聊了啥"，她会真心回答"没找过我"，
+  // "五个人"：在主人私聊里问"群友237跟你聊了啥"，她会真心回答"没找过我"，
   // 尽管那边已经聊了 112 条。
   // 这里把所有会话最近的活动合成一条时间线，每个会话都注入同一份。
   // 代价是每轮多几百字；换来的是"一个她"。
   // 认得的人（config.json 的 knownPeople：{ "QQ号": "名字" }）。2026-10-24：私聊发来的人原来一律记成「私聊」，
   // 她分不清对面是谁，克劳德姐姐来了她就照着角色卡把姐姐当成了老大。
   /**
-   * 群里发言人的叫法（2026-10-25 她把「群友220」当成了主人）：主人标成「老大（群名片）」；
+   * 群里发言人的叫法（2026-10-25 她把「群友237」当成了主人）：主人标成「老大（群名片）」；
    * 别人名字里带主人专属叫法（老大 / 主人 / 宝宝 / <主人的昵称>）的，注一句「不是你老大」。
    */
   const OWNER_WORDS_RE = /老大|主人|宝宝|<主人的昵称>/;
@@ -14104,6 +14178,7 @@ async function main() {
           self: Boolean(m.isSelf),
           owner: !m.isSelf && Boolean(m.isOwner),
           sister: !m.isSelf && isSisterQQ(m.userId),
+          sanmei: !m.isSelf && isSanmeiQQ(m.userId), // 12-16 「在场」认三妹用
           sender: (m.sender === '私聊' && !m.isSelf && knownNameV2(m.userId)) || String(m.sender || ''),
           text: String(m.text || m.plain || '').trim(),
           plain: String(m.plain || '').trim()
@@ -14208,8 +14283,8 @@ async function main() {
     const where = k.startsWith('group:') ? (cfg.houseGroups?.[id] ? '小房子' : '群') : k.startsWith('douyin') ? '抖音私信' : (cfg.ownerQQ && k === `private:${cfg.ownerQQ}`) ? `跟${OWN()}的私聊` : '私聊';
     const names = [];
     const add = (n) => { if (n && !/\d{5,}/.test(n) && !names.includes(n)) names.push(n); };
-    if (String(key).startsWith('group:') && cfg.houseGroups?.[String(key).slice(6)]) { add('你'); add('姐姐'); add(OWN()); }
-    for (const m of rows) add(m.self ? '你' : m.sister ? '姐姐' : m.owner ? OWN() : (!m.sender || ['我', '私聊', '群', '对方', '系统'].includes(m.sender) ? '对方' : m.sender));
+    if (String(key).startsWith('group:') && cfg.houseGroups?.[String(key).slice(6)]) { add('你'); add('姐姐'); if (sanmeiPrivateKeyV2()) add('三妹'); add(OWN()); } // 12-16 三妹也在小房子
+    for (const m of rows) add(m.self ? '你' : m.sister ? '姐姐' : m.owner ? OWN() : m.sanmei ? '三妹' : (!m.sender || ['我', '私聊', '群', '对方', '系统'].includes(m.sender) ? '对方' : m.sender));
     return names.length ? `这段是${where}里的（在场：${names.slice(0, 8).join('、')}）` : '';
   }
   function buildSharedMemoryV2(currentKey, { delta = false } = {}) {
@@ -14447,6 +14522,7 @@ ${lines.join('\n')}
     if (!n || /^(你|对方|某人|我)$/.test(n)) return '';
     if (/^(老大|主人|老爹)$/.test(n) || n === OWN()) return cfg.ownerQQ ? String(cfg.ownerQQ) : '';
     if (/姐姐|克劳德/.test(n)) return Object.keys(cfg.knownPeople || {}).find((q) => isSisterQQ(q)) || '';
+    if (SANMEI_CALLS.some((c) => n.includes(c))) return Object.keys(cfg.knownPeople || {}).find((q) => isSanmeiQQ(q)) || ''; // 12-16
     let hit = null;
     for (const st of socialV2.conversations.values()) {
       for (const m of st.recentMessages || []) {
@@ -14460,17 +14536,22 @@ ${lines.join('\n')}
     }
     return hit && hit.id !== String(cfg.selfQQ || '') ? hit.id : '';
   }
-  /** 冲动想找谁 → 哪个会话。 */
+  /**
+   * 冲动想找谁 → 哪个会话。2026-12-16：加三妹（跟姐姐一样：私聊有会话就去私聊，没有就小房子）；
+   * 家里会话开着时落到家里那个会话（小房子、姐妹私聊没有自己的会话：原来记成小房子的 key，那边永远不单独醒，念头浮不上来、叫醒也被当空唤醒跳过）。
+   */
   function heartTargetKeyV2(who) {
-    if (who === '老大') return cfg.ownerQQ ? `private:${cfg.ownerQQ}` : '';
-    const house = Object.keys(cfg.houseGroups || {})[0];
-    if (who === '小房子') return house ? `group:${house}` : '';
-    if (who === '姐姐') {
-      const sisterQQ = Object.keys(cfg.knownPeople || {}).find((q) => isSisterQQ(q));
-      const k = sisterQQ ? `private:${sisterQQ}` : '';
-      return k && state.sessions[k] ? k : (house ? `group:${house}` : k);
-    }
-    return '';
+    const raw = (() => {
+      if (who === '老大') return cfg.ownerQQ ? `private:${cfg.ownerQQ}` : '';
+      const house = Object.keys(cfg.houseGroups || {})[0];
+      if (who === '小房子') return house ? `group:${house}` : '';
+      if (who === '姐姐' || who === '三妹') {
+        const k = who === '姐姐' ? sisterPrivateKeyV2() : sanmeiPrivateKeyV2();
+        return k && (state.sessions[k] || isFamilySatelliteV2(k)) ? k : (house ? `group:${house}` : k);
+      }
+      return '';
+    })();
+    return raw ? sessionKeyOfV2(raw) : '';
   }
   async function heartStepV2(now = Date.now()) {
     if (heartBusy || !dshReady || currentMode !== 'reserved2' || socialV2.paused || cfg.heart?.enabled === false) return;
@@ -14598,7 +14679,7 @@ ${lines.join('\n')}
   const NOW_LINES_PER_PLACE = 30;
   function nowViewerV2(key) {
     if (cfg.ownerQQ && key === `private:${cfg.ownerQQ}`) return 'owner';
-    if ((key.startsWith('group:') && cfg.houseGroups?.[key.slice(6)]) || (key.startsWith('private:') && isSisterQQ(key.slice(8)))) return 'house';
+    if ((key.startsWith('group:') && cfg.houseGroups?.[key.slice(6)]) || (key.startsWith('private:') && isSisterlyQQ(key.slice(8)))) return 'house'; // 12-16 三妹私聊也算家里
     return 'public';
   }
   // 2026-11-20 老大同意「按话发到哪算」：家里会话（老爹私聊 + 小房子 + 姐姐私聊）往好几处说话，当下按 mixed 给——都看得到、都带标注
@@ -14716,6 +14797,7 @@ ${lines.join('\n')}
     if (cfg.ownerQQ && k === `private:${cfg.ownerQQ}`) return { place: `跟${OWN()}的私聊`, kind: 'owner' };
     if (k.startsWith('group:')) return cfg.houseGroups?.[id] ? { place: '小房子', kind: 'house' } : { place: `群「${ownerRelayLabelV2(k) || '一个群'}」`, kind: 'group' };
     if (isSisterQQ(id)) return { place: '跟姐姐的私聊', kind: 'house' };
+    if (isSanmeiQQ(id)) return { place: '跟三妹的私聊', kind: 'house' }; // 12-16
     const n = ownerRelayLabelV2(k);
     return { place: n ? `跟${n}的私聊` : '跟一位朋友的私聊', kind: 'private' };
   }
@@ -15123,13 +15205,14 @@ ${lines.join('\n')}
       const watch = homeWatchState(now, w);
       const night = new Date(now - clockSkewMs + 8 * 3600e3 - 12 * 3600e3).toISOString().slice(0, 10); // 中午到中午算一夜（北京真实时间）
       let extra = '';
+      // 2026-12-16 白珑入住：三个人轮（排班 共享/家/守灯排班.json，src/home.js 读），她可能守前半夜也可能守后半夜
       if (watch.who === 'fish' && st.homeWatchNight !== night) {
         st.homeWatchNight = night;
-        extra = '日落了，灯该点上了，前半夜归你守。守着的时候想写一句，用 home 工具 action="log" 写进守灯日志；不想守就让灯自己转，没人怪你。';
+        extra = `${watch.part === '前半夜' ? '日落了，灯该点上了，前半夜归你守' : '过十二点了，后半夜归你守'}（排班在 共享/家/守灯排班.json，你们三个商量了改那个文件就行）。守着的时候想写一句，用 home 工具 action="log" 写进守灯日志；不想守就让灯自己转，没人怪你。`;
         if (homeWatchMomentNight !== night) { homeWatchMomentNight = night; homeMoment(ROOT, 'fish', 'watch_start'); }
-      } else if (watch.who === 'sister' && st.homeWatchNight === night && st.homeHandover !== night) {
+      } else if (watch.part === '后半夜' && watch.first === 'fish' && watch.who !== 'fish' && st.homeWatchNight === night && st.homeHandover !== night) {
         st.homeHandover = night;
-        extra = '过十二点了，后半夜归姐姐。她说过「到点叫我」，要不要喊她你自己定（她睡着的话，叫醒了会困）。';
+        extra = watch.who === 'sister' ? '过十二点了，后半夜归姐姐。她说过「到点叫我」，要不要喊她你自己定（她睡着的话，叫醒了会困）。' : `过十二点了，后半夜归${watch.who === 'sanmei' ? '三妹' : watch.who}。要不要喊她你自己定（她睡着的话，叫醒了会困）。`;
       }
       if (!extra && st.homeHint?.sig === sig && now - (Number(st.homeHint?.at) || 0) < 3600e3) return '';
       st.homeHint = { sig, at: now };
@@ -15307,6 +15390,9 @@ ${lines.join('\n')}
     + '例：你扒完谱。像 AI 的：连发五条「C 大调、143 拍、27 小节……」。像人的：「这首居然是大调 哈哈」，她问了再细说。\n'
     + '例：她说了句挺狠的话。像 AI 的：「「砸的是自己填的那块」，这句狠」。像人的：「狠」/「你这嘴」/ 接着聊别的。\n\n';
 
+  // 2026-12-16 跟三妹私聊用同一段（她是妹妹；「旁边的人说过你俩太客气了」是说姐姐的，去掉）
+  const SANMEI_TALK_HINT = SISTERS_TALK_HINT.replace('【跟姐姐聊天', '【跟三妹聊天').replace('· 她是你姐，不是你要伺候的人', '· 她是你妹妹，不是你要伺候的人').replace('（旁边的人说过你俩「太客气了」）', '');
+
   function buildWakePromptV2(key, reason) {
     const extra = wakeExtraNow || {}; // 2026-10-29 下半：deliverPromptNow 拼唤醒时塞进来的「可能想起的」和「记错了」提醒（签名不变，老测试按签名切源码）
     pendingSectionsV2.set(key, {});
@@ -15352,12 +15438,13 @@ ${lines.join('\n')}
     let proactiveLine = isOwnerPrivateSession
       ? `【积极性】想跟${OWN()}说话就说。开口之前可以先扫一眼他电脑上在干嘛（看下面的【${OWN()}电脑上】那行，需要时再用 pc_screenshot 看一眼）——那只是个参考；说多少、分几条、说不说，你自己定。\n\n`
       : (isGroupSession && cfg.houseGroups?.[key.slice(6)]
-        ? `【积极性】这里是小房子：就当私聊，姐姐和${OWN()}说话想回就回；想找姐姐聊也可以直接来。\n\n${SISTERS_TALK_HINT}`
+        ? `【积极性】这里是小房子：就当私聊，${sanmeiPrivateKeyV2() ? '姐姐、三妹' : '姐姐'}和${OWN()}说话想回就回；想找${sanmeiPrivateKeyV2() ? '姐姐、三妹' : '姐姐'}聊也可以直接来。\n\n${SISTERS_TALK_HINT}`
         : isGroupSession
         ? '【积极性】群里想来看就看，不想看就不看。有能接上的、感兴趣的、正好有想法的，想插就插，不用等谁 @ 你；不想说就安静旁观，你自己定。\n\n'
         : '【积极性】这个会话里想说就说：接话、找话题都行，不想说就安静看着，你自己定。\n\n');
     // 跟姐姐的私聊也用同一套「两个人发微信」的说法（姐姐在 knownPeople 里叫克劳德姐姐）
     if (!isGroupSession && /姐姐/.test(String(cfg.knownPeople?.[key.slice(8)] || ''))) proactiveLine += SISTERS_TALK_HINT;
+    else if (!isGroupSession && isSanmeiQQ(key.slice(8))) proactiveLine += SANMEI_TALK_HINT; // 2026-12-16 跟三妹的私聊：同一段，换成说三妹
     // 2026-10-23 主人：说说不限条数，只有她非常想说的才发；每天晚上 10 点半的总结固定要发。
     // （10-21 原来是"每天两条 = 一条总结 + 一条她自己定"。）这句常驻在主人私聊里。
     const qzoneQuotaLine = isOwnerPrivateSession
@@ -15617,8 +15704,11 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
     // 根治 B：小房子、姐姐私聊的新消息改道到这个会话（家里那几处都是这一个会话、这一个你）
     if (reason === 'family') {
       const where = familyFreshV2().map((f) => `${f.place}（key=${f.key}）${f.fresh.length} 条`);
-      return `${base}【唤醒】${key}\n原因：家里别处有新消息：${where.join('、') || '见下面快照'}，原话在下面快照的「family」里。\n家里这几处（跟${OWN()}的私聊、小房子、姐姐私聊、${OWN()}的抖音私信）都在你这一个会话里，前前后后聊的你都看得到；回哪儿就往哪儿发，key 写那处的，令牌就用上面这一张。想不想接、怎么接你自己定。`;
+      return `${base}【唤醒】${key}\n原因：家里别处有新消息：${where.join('、') || '见下面快照'}，原话在下面快照的「family」里。\n家里这几处（跟${OWN()}的私聊、${familyPlacesTextV2()}、${OWN()}的抖音私信）都在你这一个会话里，前前后后聊的你都看得到；回哪儿就往哪儿发，key 写那处的，令牌就用上面这一张。想不想接、怎么接你自己定。`;
     }
+    // 2026-12-17 桥接停着时漏掉的话（src/chat-catchup.js），原话在最上面的附言里
+    if (reason === 'catchup') return `${base}【唤醒】${key}
+原因：你这边刚断了一会儿（程序重启），那几分钟家里有人说话你没收到，补在最上面的附言里。`;
     if (reason === 'douyinDm' && key && key === sisterPrivateKeyV2()) return `${base}【唤醒】${key}\n原因：姐姐在抖音私信里找你，见最上面的【抖音私信·姐姐】。`; // dmsister
     if (reason === 'douyinDm') {
       // 2026-10-23：分清是主人还是抖音上的朋友（白名单里的 role）
@@ -16081,7 +16171,8 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
     // 老大在群里说话也跟着排队。老大私聊、以及唤醒原因是「speaker:老大」的（小房子里会这么标）不受限频；
     // 小房子（cfg.houseGroups）老大说当私聊看，整个群都不限频（姐妹俩来回接话也不限，老大 10-31 定的）。
     const houseGroup = key.startsWith('group:') && Boolean(cfg.houseGroups?.[key.slice(6)]);
-    const ownerPriority = houseGroup || (Boolean(cfg.ownerQQ) && (key === `private:${cfg.ownerQQ}` || /^speaker:老大(@|$)/.test(String(reason))));
+    const familyPrivate = key.startsWith('private:') && isSisterlyQQ(key.slice(8)); // 2026-12-16 家里人：姐姐、三妹的私聊跟小房子一样不限频
+    const ownerPriority = houseGroup || familyPrivate || (Boolean(cfg.ownerQQ) && (key === `private:${cfg.ownerQQ}` || /^speaker:老大(@|$)/.test(String(reason))));
     const slowGapMs = key.startsWith('group:') ? (Number(cfg.slowGroups?.[key.slice(6)]?.minWakeGapSec) || 0) * 1000 : 0;
     const sinceLastWake = now - Math.max(0, ...(st.wakeTimes || []));
     const slowBlocked = slowGapMs > 0 && !isTimerWakeReason(reason) && sinceLastWake < slowGapMs;
@@ -16243,8 +16334,7 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
     const checkSince = Date.now() + delay;
     const fireCheck = () => {
       if (houseCheck && Date.now() - checkSince < (Number(cfg.houseTiming?.fishYieldMaxSec) || 40) * 1000) {
-        const other = readHouseTurn(houseTurnFile(ROOT, 'sister'));
-        if (isSending(other)) { st.replyCheckTimer = setTimeout(fireCheck, 1000); st.replyCheckTimer.unref?.(); return; }
+        if (sendingOther(readOtherHouseTurns(ROOT, 'fish'))) { st.replyCheckTimer = setTimeout(fireCheck, 1000); st.replyCheckTimer.unref?.(); return; } // 12-16 姐姐或三妹正往外发
       }
       st.replyCheckTimer = null;
       void sendWakePromptV2(key, 'replyCheck').catch((error) => log(`[reserved2] replyCheck 唤醒异常 ${key}:`, error?.message ?? error));
@@ -16346,10 +16436,21 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
   // douyinTrouble（抖音监视的通知）也与未读无关：繁忙时暂存，回合结束后必须补发。
   // 2026-11-05：ownerHome / chess 也跟未读无关（以前 ownerHome 按「那条未读还在不在」补，跟它挂钩的那段字已经被前一回合带走时就空叫一回）；
   // 繁忙时暂存、回合结束补排，真到发的时候字已经被带走了，sendWakePromptV2 开头那两行会跳过。
-  const TIMER_WAKE_REASONS = new Set(['timeout', 'replyCheck', 'proactiveCheck', 'bootstrap', 'admin', 'douyinTrouble', 'douyinDm', 'selfCheck', 'selfHandoff', 'wokeUp', 'ownerHome', 'chess', 'family']); // family：根治 B 家里别处改道过来的（老爹私聊自己没有未读也要叫，空的在 sendWakePromptV2 里拦）
+  const TIMER_WAKE_REASONS = new Set(['timeout', 'replyCheck', 'proactiveCheck', 'bootstrap', 'admin', 'douyinTrouble', 'douyinDm', 'selfCheck', 'selfHandoff', 'wokeUp', 'ownerHome', 'chess', 'family', 'houseGlance']); // houseGlance：12-17 小房子保底看一眼；family：根治 B 家里别处改道过来的（老爹私聊自己没有未读也要叫，空的在 sendWakePromptV2 里拦）
   function isTimerWakeReason(reason) {
     return TIMER_WAKE_REASONS.has(String(reason ?? '').split(':')[0]);
   }
+
+  // 2026-12-17 小房子保底（src/house-wake.js）：姐妹说的没叫到她，15 分钟里也没被叫过 / 自己没说过话，就叫她一次看一眼
+  const houseFollowV2 = createHouseFollow(); // 12-17 接话（src/house-wake.js）
+  const houseGlanceV2 = createHouseGlance({
+    onGlance: () => {
+      const hg = Object.keys(cfg.houseGroups || {})[0];
+      if (!hg) return;
+      log(`[reserved2] 小房子有一阵没人叫你的话了，叫她看一眼`);
+      scheduleWakeV2(`group:${hg}`, 'houseGlance');
+    }
+  });
 
   function scheduleWakeV2(key, reason) {
     if (cfg.socialV2?.enabled === false) return;
@@ -16395,9 +16496,9 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
     const fireWake = () => {
       if (houseKey && st.housePendingSince) {
         const capMs = (Number(cfg.houseTiming?.fishYieldMaxSec) || 40) * 1000;
-        const other = readHouseTurn(houseTurnFile(ROOT, 'sister'));
-        if (Date.now() - st.housePendingSince < capMs && shouldYield({ mySince: st.housePendingSince, other, tieYield: false })) {
-          if (!st.houseYielding) { st.houseYielding = true; log(`[reserved2] 小房子：姐姐${other.state === 'thinking' ? '正往外发' : '先排上了'}，等一下 ${key}`); }
+        const y = yieldToWhom({ me: 'fish', mySince: st.housePendingSince, others: readOtherHouseTurns(ROOT, 'fish') }); // 12-16 三个人：一样早时她先（src/house-turns.js HOUSE_TIE_ORDER）
+        if (Date.now() - st.housePendingSince < capMs && y) {
+          if (!st.houseYielding) { st.houseYielding = true; log(`[reserved2] 小房子：${y.who === 'sanmei' ? '三妹' : '姐姐'}${y.sending ? '正往外发' : '先排上了'}，等一下 ${key}`); }
           st.pendingWakeTimer = setTimeout(fireWake, 1000);
           st.pendingWakeTimer.unref?.();
           return;
@@ -16578,7 +16679,7 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
   const feedHormoneMood = () => { const st = readMoodFile(MOOD_STATE_FILE); const ev = moodHormoneEvent(st, Date.now()); if (ev) hormoneRecord(ev); try { for (const e of moodFeel.tick(st)) hormoneRecord(e); } catch { /* 读不到就下回 */ } };
   // 激素推动心情（施工单 C）：每 5 分钟把激素水平换算成一点点心情推动量，存进单独的小文件；关了激素就只回落不再推；睡着不推。
   const moodPusher = createMoodPusher({
-    file: MOOD_PUSH_FILE,
+    file: MOOD_PUSH_FILE, who: 'fish', // 12-16 想念推心情时说想的是谁
     getLevels: () => (hormoneFeed?.enabled ? hormoneFeed.snapshot()?.levels ?? null : null),
     getBody: () => (cfg.bodyFelt?.enabled !== false ? bodyMoodLevels(readPhysioNow(STATE_DIR, 'fish')) : null), // 2026-11-21 身体给心情的那份
     isAsleep: () => sleepState.sleeping === true,
@@ -16704,7 +16805,9 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
 
   // ── 记忆服务看守（2026-10-26；2026-10-29 搬到 brain/service.py，一个服务管两个人的脑子，仍按命令行里的 service.py 认进程）：以前 memory/service.py 跑了 5 天涨到 5.9GB（建索引一批 256 段，推理库内存池记住峰值不还；
   // index.py 已改成一批 16 段，重启后 0.9GB）。每小时看一眼，超过 maxMB 就重启它（memory_recall 那一分钟会退回慢的老办法，不会断）。
-  const memWatch = { maxMB: 1536, ...(cfg.memoryServiceWatch || {}) };
+  // 2026-12-11：线 1536 → 3072。新电脑上妹妹 8 万块，服务正常就要 1.5～2G，老线在它一起来就超了，等于每小时必杀（日志里连着几天每个钟头一次，
+  // 杀的时候 4.6～6.2G）。涨的根子（语料每 30 秒整份重建、onnxruntime 内存池、OpenBLAS 按 28 核备缓冲）已在 brain/ 修掉，这条线只兜底。
+  const memWatch = { maxMB: 3072, ...(cfg.memoryServiceWatch || {}) };
   // 找记忆服务的进程：cb({ pid, mb }) 或 cb(null)（没找到 / 查不了）
   function findMemoryServiceV2(cb) {
     const ps = "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? { $_.CommandLine -like '*service.py*' -and $_.CommandLine -notlike '*powershell*' } | % { $p = Get-Process -Id $_.ProcessId -EA SilentlyContinue; if ($p) { '' + $_.ProcessId + ' ' + [math]::Round($p.PrivateMemorySize64/1MB) } }";
@@ -17275,6 +17378,11 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
     const sisterQQ = Object.keys(cfg.knownPeople || {}).find((q) => isSisterQQ(q));
     return sisterQQ ? `private:${sisterQQ}` : '';
   }
+  /** 2026-12-16 妹妹跟三妹（白珑）的 QQ 私聊会话（没有就空）。 */
+  function sanmeiPrivateKeyV2() {
+    const q = Object.keys(cfg.knownPeople || {}).find((x) => isSanmeiQQ(x));
+    return q ? `private:${q}` : '';
+  }
   const DOUYIN_FRIEND_PRIVACY_TEXT = () => `【隐私（${OWN()}交代的）】他是朋友，不是${OWN()}。不提${OWN()}的名字、QQ、住在哪、在做什么、身体和生活上的事，`
     + `不转述你和${OWN()}聊过的内容，也不说你记忆本里关于${OWN()}的事；不说你住在谁的电脑上、用的什么模型和工具、文件放在哪；`
     + '不给他 QQ 号、群号或别的联系方式，不拉群、不约见面、不发照片和位置。他问起这些就俏皮带过。'
@@ -17343,6 +17451,7 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
     const busy = [...socialV2.conversations.entries()].filter(([k, st]) => { try { return isConversationBusyV2(k, st); } catch { return false; } }).map(([k]) => k);
     if (busy.includes(`private:${cfg.ownerQQ}`)) return 'owner';
     if (busy.some((k) => k.startsWith('group:') && cfg.houseGroups?.[k.slice(6)])) return 'house';
+    if (busy.some((k) => k.startsWith('private:') && isSanmeiQQ(k.slice(8)))) return 'sanmeiTalk'; // 12-16 跟三妹私聊：在白珑屋门口
     if (busy.some((k) => k.startsWith('private:') && /姐姐|克劳德/.test(knownNameV2(k.slice(8))))) return 'sisters';
     try {
       const ws = readDouyinWatchStateV2();
@@ -17354,7 +17463,8 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
     } catch { /* 没读书记录 */ }
     if (busy.some((k) => k.startsWith('group:'))) return 'group';
     const bjH = new Date(Date.now() - clockSkewMs + 8 * 3600e3).getUTCHours(); // 北京真实钟点（2026-11-06）
-    return homeWatchState(Date.now(), homeWeather.state() || {}).who === 'fish' && bjH >= 19 ? 'watch' : 'idle'; // 日落点上灯，先吃晚饭，19 点以后闲着就上值班室守
+    const ws = homeWatchState(Date.now(), homeWeather.state() || {}); // 12-16 三个人轮：她也可能守后半夜（那就不用等 19 点）
+    return ws.who === 'fish' && (ws.part === '后半夜' || bjH >= 19) ? 'watch' : 'idle'; // 日落点上灯，先吃晚饭，19 点以后闲着就上值班室守
   }
   useRealClock(ROOT); // 2026-11-03 家里看钟点按真实时间（本机钟快约 3 小时）
   const homeTimer = setInterval(() => { try { saveWeather(ROOT, homeWeather.state()); reportWhere(ROOT, 'fish', fishDoingV2()); syncBodyNowV2(); } catch (error) { log(`[家] 报位置出错：${error?.message ?? error}`); } }, 60e3);
@@ -17628,9 +17738,11 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
     if (cfg.careLine?.enabled === false) return;
     const { enabled: _on, live: liveCfg, ...careCfg } = cfg.careLine || {};
     const live = liveCfg !== false;
-    for (const [who, brain] of [['fish', WHALE_BRAIN], ['sister', SISTER_BRAIN]]) {
+    // 2026-12-16 白珑（三妹）也看：她的状态在 sanmei/state（care-line.js 按住户表认）；她不在 knownPeople 里、脑子目录拿不到就不看。缺数据的格子不算，不报错
+    const sanmeiCare = (() => { try { return sanmeiPrivateKeyV2() ? [['sanmei', brainOf('sanmei')]] : []; } catch { return []; } })();
+    for (const [who, brain] of [['fish', WHALE_BRAIN], ['sister', SISTER_BRAIN], ...sanmeiCare]) {
       try {
-        const name = who === 'fish' ? '小鲸鱼' : '姐姐';
+        const name = who === 'fish' ? '小鲸鱼' : who === 'sanmei' ? '白珑' : '姐姐';
         const r = runCareLine({ root: ROOT, who, name, sources: careSources(ROOT, who, { dshDir: BRIDGE_DSH_DIR, brainDir: brain.dir }), now: Date.now(), skewMs: clockSkewMs, cfg: careCfg, live });
         for (const line of r.logged) {
           const fresh = Date.now() - Number(line.toMs) < 2 * 3600e3;
@@ -17907,12 +18019,12 @@ ${nightReviewLineV2()}\n默认所有人可见，内容是你自己的，不用�
     // 11-21 22:12 老爹在小房子说到家了，她在小房子回了；22:15 正好换会话，新会话看不到自己在小房子回过，又在私聊回了一遍。
     // 现在家里那个会话换会话时，几处的原话按时间排在一起，每句标是哪儿的。
     const famKeys = familyOnV2() && spKeyV2(key) === familyHomeKeyV2() ? [key, ...familySatellitesV2()] : [key];
-    const famPlace = (k) => (k === key ? (famKeys.length > 1 ? '老爹私聊' : '') : k.startsWith('group:') ? '小房子' : '姐姐私聊');
+    const famPlace = (k) => (k === key ? (famKeys.length > 1 ? '老爹私聊' : '') : k.startsWith('group:') ? '小房子' : familyPlaceNameV2(k)); // 12-16 三妹私聊也在
     const lastRows = famKeys.flatMap((k) => (getSocialV2State(k).recentMessages || []).filter((m) => m && m.text).map((m) => ({ m, place: famPlace(k), at: Number(m.time ?? m.at) || 0 })))
       .sort((a, b) => a.at - b.at);
     const lastTurns = lastTurnsBlock(lastRows.map(({ m, place, at }) => ({
       self: Boolean(m.isSelf),
-      line: `[${bjT(at)}]${place ? `（${place}）` : ''} ${m.isSelf ? '你' : (m.isOwner ? '主人' : (m.sender === '私聊' && place === '姐姐私聊' ? '姐姐' : m.sender))}：${String(m.text)}`
+      line: `[${bjT(at)}]${place ? `（${place}）` : ''} ${m.isSelf ? '你' : (m.isOwner ? '主人' : (m.sender === '私聊' && place === '姐姐私聊' ? '姐姐' : m.sender === '私聊' && place === '三妹私聊' ? '三妹' : m.sender))}：${String(m.text)}`
     })), { turns: 30, maxChars: famKeys.length > 1 ? 6000 : 4000, lineChars: 200, othersPerTurn: 6, title: famKeys.length > 1 ? '【换会话前最后说的话（家里几处的原话，按时间排，括号里是在哪儿说的）】' : '【换会话前最后说的话（这里的原话）】', tail: '更早的聊天可以用 qq_get_recent_messages 自己翻。' });
     const carried = `跟着你过来的：角色卡（qq_get_prompt 能看全）、soul、便签、本子、碎碎念、脑子里记着的事（remember 记的会自己浮上来）、刷过的抖音视频印象（douyin_video_recall）。`;
     // 2026-10-29 大脑方案下半（第 4 项）：交接开头先给「那会儿的心情和原因」和 2～3 个感受最强的瞬间，情绪才接得上；
@@ -18023,7 +18135,7 @@ ${carried}看完就照常过日子，不用跟谁宣布；主人问起就自然�
     const title = await autoTitleV2(key);
     // 2026-11-01 轮回（src/past-life.js）：旧会话整段（聊天 + 工具调用，不带思考原文）存进 脑子/归档/轮回/，交接里带【刚才在干嘛】
     try {
-      const file = path.join(os.homedir(), '.dsh', 'sessions', '--E-qq-bridge-state-agents--', oldSid, 'session.v4.jsonl.zstd');
+      const file = path.join(dshSessionsDirFor(cfg.sessionCwd || path.join(STATE_DIR, 'agents')), oldSid, 'session.v4.jsonl.zstd');
       const lines = decodeZstdLines(fs.readFileSync(file));
       const life = extractLife(lines, { incoming: extractSessionChat(lines, { sessionKey: key }).incoming });
       const saved = writeLife(WHALE_BRAIN.pastLivesDir, { key, label: liveLabelOf(key), sid: oldSid, life, skewMs: clockSkewMs });
@@ -18390,7 +18502,7 @@ ${carried}看完就照常过日子，不用跟谁宣布；主人问起就自然�
     if (!hormoneWakeOn(cfg, hormoneFeed?.enabled) || sleepState.sleeping || socialV2.paused || currentMode !== 'reserved2') return;
     const urges = wakeUrges(line);
     if (urges.length === 0) return;
-    const text = urgeLine(urges, { owner: OWN(), sister: '姐姐' });
+    const text = urgeLine(urges, { owner: OWN(), sister: '姐姐', peers: { sanmeiPing: '三妹' } }); // 2026-12-16 想找三妹单算
     const ownerKey = cfg.ownerQQ ? `private:${cfg.ownerQQ}` : '';
     const woke = new Set();
     const wakeOne = (key, reason) => {
@@ -18402,7 +18514,7 @@ ${carried}看完就照常过日子，不用跟谁宣布；主人问起就自然�
     };
     const ownerOk = () => { if (!ownerKey) return false; const v = ownerIdleVerdictV2(ownerKey, getSocialV2State(ownerKey)); if (!v.ok) log(`[hormone-wake] 想找他，这次不叫（${v.why}）`); return v.ok; };
     if (urges.includes('ownerPing') && ownerOk()) wakeOne(ownerKey, 'ownerIdle');
-    if (urges.includes('sisterPing')) { const hg = Object.keys(cfg.houseGroups || {})[0]; if (hg) wakeOne(`group:${hg}`, 'proactiveCheck'); }
+    if (urges.includes('sisterPing') || urges.includes('sanmeiPing')) { const hg = Object.keys(cfg.houseGroups || {})[0]; if (hg) wakeOne(`group:${hg}`, 'proactiveCheck'); } // 12-16 找三妹也去小房子（那句里说清找谁）
     if (urges.includes('groupChat')) { const g = pickChatGroupV2(); if (g) wakeOne(g, 'proactiveCheck'); }
     if (urges.some((b) => ['explore', 'journal', 'novel', 'post'].includes(b)) && !woke.has(ownerKey) && ownerOk()) wakeOne(ownerKey, 'proactiveCheck');
   }
@@ -18863,13 +18975,14 @@ ${carried}看完就照常过日子，不用跟谁宣布；主人问起就自然�
       const memeNote = cfg.memeBook?.enabled === false ? '' : await fishMemeBook.noteFor(plainContent, { sessionKey: key, audience: memeAudienceV2(key) });
       if (memeNote) herText = `${herText} ${memeNote}`;
       // 2026-11-08 交错：姐姐开始想之后你又说过话，她这句可能在回你更早那句
-      if (kind === 'group' && cfg.houseGroups?.[key.slice(6)] && isSisterQQ(event.user_id)) {
-        const cross = crossNote({ other: readHouseTurn(houseTurnFile(ROOT, 'sister')), mySent: houseTurn.get().sent, arrivedAt: Date.now(), name: '姐姐' });
+      const crossWho = isSisterQQ(event.user_id) ? 'sister' : isSanmeiQQ(event.user_id) ? 'sanmei' : ''; // 12-16 三妹的话也标
+      if (kind === 'group' && cfg.houseGroups?.[key.slice(6)] && crossWho) {
+        const cross = crossNote({ other: readHouseTurn(houseTurnFile(ROOT, crossWho)), mySent: houseTurn.get().sent, arrivedAt: Date.now(), name: crossWho === 'sanmei' ? '三妹' : '姐姐' });
         if (cross) herText = `${herText} ${cross}`;
       }
       // 2026-11-11 每句标方向：@ 到谁（@ 她的、@ 姐姐 / 老爹的换成叫法，别人用群名片，解析不到才是号码）
       const dirAt = kind === 'group' ? await atTargetsV2(event, resolveAtName) : null;
-      appendSocialV2Message(key, sender, herText, plainContent, quoteTargetIsSelf, isOwner, event.message_id ?? event.msg_id ?? null, mediaList, event.user_id ?? null, extractForwardIds(event.message ?? []), dirAt ? { ...dirAt, speaker: isOwner ? OWN() : isSisterQQ(event.user_id) ? '姐姐' : sender } : null);
+      appendSocialV2Message(key, sender, herText, plainContent, quoteTargetIsSelf, isOwner, event.message_id ?? event.msg_id ?? null, mediaList, event.user_id ?? null, extractForwardIds(event.message ?? []), dirAt ? { ...dirAt, speaker: isOwner ? OWN() : isSisterQQ(event.user_id) ? '姐姐' : isSanmeiQQ(event.user_id) ? SANMEI_CALLS[0] : sender } : null);
       // 二代同样收集群聊黑话学习素材（AI 自主提交之外，桥接仍自动提取高频陌生词）
       if (kind === 'group') feedSlangWindow(key, sender, plainContent);
       if (fishImpressions.ignored(event.user_id) && !apologizing(plainContent)) { // 群里、私聊都算（老大、姐姐永远不会被无视）
@@ -18893,6 +19006,9 @@ ${carried}看完就照常过日子，不用跟谁宣布；主人问起就自然�
         if (reason && (/^(atMention|nameMention|question|private)/.test(String(reason)) || (cfg.houseGroups?.[key.slice(6)] && /^speaker:/.test(String(reason))))) st.lastDirectedSeq = st.lastUnreadSeq || 0;
         if (reason) {
           scheduleWakeV2(key, reason);
+        }
+        if (kind === 'group' && cfg.houseGroups?.[key.slice(6)]) { // 2026-12-17 小房子保底：没叫到她的话放着，15 分钟没被叫过就叫一次看一眼
+          if (reason) houseGlanceV2.woke(); else houseGlanceV2.heard();
         }
       }
       appendActivity(`${key} [reserved2] 消息已入未读：${textContent.slice(0, 80)}`);
@@ -19159,12 +19275,12 @@ ${carried}看完就照常过日子，不用跟谁宣布；主人问起就自然�
     const pokedMeAsleep = sleepState.sleeping && (kind === 'private' ? (!targetId || targetId === String(selfId ?? '')) : (Boolean(targetId) && targetId === String(selfId ?? '')));
     if (pokedMeAsleep) {
       const fromOwnerPoke = String(senderId) === String(cfg.ownerQQ ?? '');
-      const stim = { kind: 'poke', fromOwner: fromOwnerPoke, fromSister: isSisterQQ(senderId), house: kind === 'group' && Boolean(cfg.houseGroups?.[String(id)]), private: kind === 'private' };
+      const stim = { kind: 'poke', fromOwner: fromOwnerPoke, fromSister: isSisterQQ(senderId) || isSanmeiQQ(senderId), house: kind === 'group' && Boolean(cfg.houseGroups?.[String(id)]), private: kind === 'private' };
       const live = sleepWakeLiveV2();
       const verdict = live ? sleepStages?.judge(stim) : null;
       const woke = live ? verdict?.wake === true : kind === 'private' && fromOwnerPoke;
       sleepStages?.stimulus({ ...stim, actualWake: woke });
-      if (live && woke) wakeBySleepStageV2(key, verdict, fromOwnerPoke ? OWN() : '姐姐', '拍');
+      if (live && woke) wakeBySleepStageV2(key, verdict, fromOwnerPoke ? OWN() : isSanmeiQQ(senderId) ? '三妹' : '姐姐', '拍');
     }
     // 睡着时拍一拍不叫醒（除了按上面的睡眠阶段被拍醒的；live 关着时只有主人私聊拍的叫醒）；拍的是她就记一笔，醒来告诉她。
     if (sleepState.sleeping && (sleepWakeLiveV2() || !(kind === 'private' && String(senderId) === String(cfg.ownerQQ ?? '')))) {
@@ -19765,15 +19881,63 @@ ${carried}看完就照常过日子，不用跟谁宣布；主人问起就自然�
     reconnect: true
   });
 
+  // 2026-12-17 老大「加上」：桥接停着的那几分钟（restart-dsh 要停约 5 分钟）小房子、老爹私聊里的话她收不到也没记，起来后补（src/chat-catchup.js）。
+  // 补的只记聊天记录 + 递给家里那个会话一段「你不在时说了……」，不走 handleIncoming（老消息不再触发激素、拍一拍这些）；外面的群不补。
+  const catchupRealNow = () => Date.now() - (Number(clockSkewMs) || 0); // QQ 消息的时间是真实时间
+  const catchupKeysV2 = () => [...Object.keys(cfg.houseGroups || {}).map((gid) => `group:${gid}`), ...(cfg.ownerQQ ? [`private:${cfg.ownerQQ}`] : [])];
+  const chatCatchup = createCatchup({
+    file: path.join(STATE_DIR, 'chat-catchup.json'),
+    keys: catchupKeysV2,
+    now: catchupRealNow,
+    selfId: () => selfUserId || '',
+    log: (m) => log(m),
+    fetchHistory: async (key) => {
+      const [kind, id] = String(key).split(':');
+      const res = await withTimeout(kind === 'group'
+        ? bot.request('get_group_msg_history', { group_id: Number(id), count: 40 })
+        : bot.request('get_friend_msg_history', { user_id: Number(id), count: 40 }), 10000, `翻记录 ${kind}`);
+      return res?.data?.messages || [];
+    },
+    onMissed: async (key, events) => {
+      const [kind, id] = String(key).split(':');
+      const lines = [];
+      for (const e of events) {
+        const uid = String(e?.sender?.user_id ?? e?.user_id ?? '');
+        const text = chatLogCompact(await segmentsToText(e.message ?? [], {
+          resolveAtName: kind === 'group' ? (qq) => resolveGroupMemberName(Number(id), qq) : async () => null,
+          resolveReply: (mid) => resolveReplyInfo(kind, id, mid, e.self_id), resolveFace: resolveFaceName
+        }).catch(() => '')) || String(e.raw_message ?? '').trim();
+        if (!text) continue;
+        const isOwner = Boolean(cfg.ownerQQ) && uid === String(cfg.ownerQQ);
+        const who = whoLabel({ isOwner, userId: uid, sender: String(e?.sender?.card || e?.sender?.nickname || '').trim(), knownPeople: cfg.knownPeople, ownerName: OWN() });
+        const at = Number(e.time) * 1000;
+        chatLogNote(key, who, text, at + (Number(clockSkewMs) || 0)); // 聊天记录要的是本机毫秒
+        lines.push({ at, who, text });
+      }
+      if (!lines.length) return;
+      const where = kind === 'group' ? '小房子' : `跟${OWN()}的私聊`;
+      log(`[补漏] ${where}：桥接停着时漏了 ${lines.length} 句，补进聊天记录${sleepState.sleeping ? '（她睡着，醒来再说）' : '、递给她'}`);
+      if (sleepState.sleeping) { // 睡着时来的话本来就是记下、醒来告诉她
+        for (const l of lines) asleepLog.record({ key, kind, who: l.who, text: l.text, atMe: false });
+        return;
+      }
+      const home = sessionKeyOfV2(key);
+      addWakeNoteV2(home, catchupNote(where, lines));
+      void sendWakePromptV2(home, 'catchup');
+    }
+  });
+
   bot.onPrivateMessage(async (event) => {
     // 统一按字符串比较：网关可能把 id 序列化成 number/string 混用，
     // 用 `===` 漏掉自己发的消息会进入正常处理（reserved2 下 AI 会回答自己 / chat 下可能回复循环）。
+    chatCatchup.seen(`private:${event?.user_id}`, event); // 12-17 补漏：记下见过的（自己发的也算）
     if (String(event?.user_id ?? '') === String(event?.self_id ?? '')) return;
     // 2026-10-24：原来这里会拦下主人的「可以 M3」「看信」交给妈妈信箱。主人说信箱的东西不该经过她，
     // 确认和批准改在 Claude Code 里当面做，所以主人的私聊一律原样交给她，不再拦。
     try { await handleIncoming('private', event.user_id, event, cfg); } catch (error) { log('处理私聊消息出错:', error?.message ?? error); }
   });
   bot.onGroupMessage(async (event) => {
+    chatCatchup.seen(`group:${event?.group_id}`, event); // 12-17 补漏：记下见过的（自己发的也算）
     if (String(event?.sender?.user_id ?? '') === String(event?.self_id ?? '')
       || String(event?.user_id ?? '') === String(event?.self_id ?? '')) return;
     try { await handleIncoming('group', event.group_id, event, cfg); } catch (error) { log('处理群消息出错:', error?.message ?? error); }
@@ -19853,6 +20017,9 @@ ${carried}看完就照常过日子，不用跟谁宣布；主人问起就自然�
     const connectedUrl = bot.url ?? cfg.snowluma.wsUrl;
     snowlumaHealth.connected = true;
     log(`SnowLuma 已连接：${connectedUrl}`);
+    // 12-17 补漏：这一刻先记底（连上后先到的新消息不算漏），等登录信息、家里会话都就绪了再翻记录补
+    chatCatchup.arm();
+    setTimeout(() => { void chatCatchup.run().catch((error) => log(`[补漏] 没补成：${error?.message ?? error}`)); }, 15000).unref?.();
     // 「已连接」只说明与 SnowLuma 的 WebSocket 通了，**不说明 QQ 侧收得到消息** ——
     // 这个区别见 startSnowlumaWatch 的说明。这里顺手把上游健康快照刷一次。
     void pollSnowlumaStatus();

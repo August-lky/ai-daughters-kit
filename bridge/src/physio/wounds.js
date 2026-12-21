@@ -103,7 +103,7 @@ export const SYSTEM = {
         x.inf = clamp01(x.inf + (clean ? -fight : ramp(dirt, 0.4, 1)) * dt / (2 * MIN_PER_DAY));
       }
 
-      x.sev -= HEAL_PER_DAY * speed * (mouth ? MOUTH_HEAL_X : 1) * (x.coverLeft > 0 ? 1.3 : 1) * (x.inf > 0.5 ? 0.6 : 1) * dt / MIN_PER_DAY;
+      x.sev -= HEAL_PER_DAY * speed * (mouth ? MOUTH_HEAL_X : 1) * (x.coverLeft > 0 ? 1.3 : 1) * (x.inf > 0.5 ? 0.6 : 1) * (x.kind === 'bruise' ? 1 + 0.6 * Math.min(1, s.care?.salve ?? 0) : 1) * dt / MIN_PER_DAY; // 12-19 抹了活血化瘀药膏淤青好得快
       const hurt = x.sev * (1 + x.inf);
       pain += hurt;
       worst = Math.max(worst, hurt);

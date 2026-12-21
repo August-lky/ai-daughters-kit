@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CHESS_DIR_NAME, allGames, replay, clockOf } from './chess-game.js';
+import { isMovedIn } from './residents.js';
 
 export const CHESS_NOTE_TIMING = Object.freeze({
   quietMs: 20e3, // 最新一条来了 20 秒还没新的，才递（几步合成一条）
@@ -17,6 +18,7 @@ export const CHESS_NOTE_TIMING = Object.freeze({
 
 const roomFile = (root, who) => path.join(root, CHESS_DIR_NAME, `.在哪-${who}.json`);
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+
 const colorOf = (g, who) => (g.white === who ? 'w' : g.black === who ? 'b' : '');
 
 /** 调 chess 的参数 → 是哪一盘：写了 game 就是它；只在下一盘就是那盘；好几盘里只有一盘轮到她就是那盘；认不出给 ''。 */
@@ -74,7 +76,7 @@ export const chessActedAt = (root, who, gameId) => Number(readJson(roomFile(root
  * 妹妹那边：这条棋盘上的事递到她哪个会话（她有好几个会话；姐姐只有一个，不用挑）。
  *   1. 她上一次在哪个会话动的这盘；
  *   2. 还没动过：姐姐在哪个群动的、她也在那个群，就是那里；
- *   3. 跟老爹下的：老爹私聊；跟姐姐下的：小房子；
+ *   3. 跟老爹下的：老爹私聊；跟姐姐（2026-12-16 起也算白珑）下的：小房子；
  *   4. 都不行给 ''（不递）。老爹私聊只在 1（在那儿下的 / 在那儿开的）和 3（跟老爹下的）收到。
  * allowed(key)：这个会话现在能不能叫（桥接的 isSessionAllowedInCurrentMode）。
  */
@@ -84,11 +86,13 @@ export function fishChessTarget(root, note, { ownerKey = '', houseKey = '', allo
 
   if (ok(mine)) return mine;
 
-  const theirs = note.from === 'sister' ? chessRoomOf(root, 'sister', note.game)?.key : '';
+  // 2026-12-16 住户表：跟姐姐下、跟白珑下一个样（对方在哪个群动的、她也在就是那里；不然小房子）
+  const sib = note.from !== 'fish' && isMovedIn(note.from);
+  const theirs = sib ? chessRoomOf(root, note.from, note.game)?.key : '';
 
   if (String(theirs || '').startsWith('group:') && ok(theirs)) return theirs;
   if (note.from === 'owner' && ownerKey) return ownerKey;
-  if (note.from === 'sister' && ok(houseKey)) return houseKey;
+  if (sib && ok(houseKey)) return houseKey;
 
   return '';
 }
@@ -121,13 +125,15 @@ export function opponentJustInRoom(key, heardAt, now = Date.now(), timing = CHES
 export function planChessNotes({ notes, targetOf, running = () => false, heardAt = () => 0, actedAt = () => 0, rnow, now = Date.now(), timing = CHESS_NOTE_TIMING }) {
   const byKey = new Map();
   const seen = (notes || []).filter((n) => Number(actedAt(n.game)) > Number(n.at));
-  const out = seen.length ? [{ key: '', notes: seen, action: 'seen' }] : [];
+  const out = seen.length > 0 ? [{ key: '', notes: seen, action: 'seen' }] : [];
 
   for (const n of notes || []) {
     if (seen.includes(n)) continue;
+
     const k = targetOf(n) || '';
 
     if (!byKey.has(k)) byKey.set(k, []);
+
     byKey.get(k).push(n);
   }
 

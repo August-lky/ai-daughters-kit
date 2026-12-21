@@ -36,7 +36,7 @@ const FORBIDDEN = [
 
 {
   const rambling = FORBIDDEN.find((f) => f.name === 'Rambling 目录').re;
-  for (const line of ["path.join(ROOT, 'Rambling')", 'E:/qq-bridge/Rambling/碎碎念', 'Rambling\\成长札记']) assert.ok(rambling.test(line), `旧路径要抓到：${line}`);
+  for (const line of ["path.join(ROOT, 'Rambling')", 'D:/qq-bridge/Rambling/碎碎念', 'Rambling\\成长札记']) assert.ok(rambling.test(line), `旧路径要抓到：${line}`);
   for (const line of ['assert.match(mcp, /appendRambling\\(SISTER_BRAIN\\.rambling, text/);', 'appendRambling(file, body)']) assert.ok(!rambling.test(line), `函数名不算旧路径：${line}`);
 }
 
@@ -114,9 +114,11 @@ const must = {
     'soul', 'self', 'aboutBoss', 'promises', 'daily', 'memoryMd', 'rambling', 'ramblingDir', 'growthDir', 'growth', 'handbookDir', 'diaryDir',
     'sticky', 'handoff', 'toolset', 'extracted', 'legacyNovel', 'mergedFish', 'gallery'],
   sister: ['dir', 'identity', 'longterm', 'people', 'moments', 'days', 'recent', 'notes', 'works', 'indexDir', 'archive', 'oldDrafts',
-    'self', 'impressions', 'rambling', 'ramblingDir', 'handoff', 'toolset', 'legacyNovel', 'persona', 'chatLogs']
+    'self', 'impressions', 'rambling', 'ramblingDir', 'handoff', 'toolset', 'legacyNovel', 'persona', 'chatLogs'],
+  // 2026-12-16 白珑进了 brains.json（检索服务认她）：她的脑子目录结构在；聊天记录（chatlog-md）是她的程序整理出来的，第一次整理前还没有
+  sanmei: ['dir', 'identity', 'longterm', 'people', 'moments', 'days', 'recent', 'notes', 'works', 'indexDir', 'archive']
 };
-assert.deepEqual([...BRAIN_IDS].sort(), ['sister', 'whale']);
+assert.deepEqual([...BRAIN_IDS].sort(), ['sanmei', 'sister', 'whale']);
 for (const id of BRAIN_IDS) {
   const b = brainOf(id);
   const missing = must[id].filter((k) => !fs.existsSync(b[k]));
@@ -176,7 +178,7 @@ ok(`旧路径联接：${present}/${JUNCTIONS.length} 个还在，都指向新位
 // vbs 只能写英文路径
 const vbs = fs.readFileSync(path.join(ROOT, 'start-memory-hidden.vbs'), 'utf8');
 assert.ok(!/[^\x00-\x7f]/.test(vbs), 'start-memory-hidden.vbs 只能有英文字符（vbs/bat 写中文路径会乱码）');
-assert.ok(/brain\\service\.py|brain\\"?\s*$|CurrentDirectory = "E:\\qq-bridge\\brain"/m.test(vbs) && /python service\.py/.test(vbs), 'vbs 要指向 brain/service.py');
+assert.ok(/brain\\service\.py|brain\\"?\s*$|CurrentDirectory = "D:\\qq-bridge\\brain"/m.test(vbs) && /python service\.py/.test(vbs), 'vbs 要指向 brain/service.py');
 const ps1 = fs.readFileSync(path.join(ROOT, 'start-services.ps1'), 'utf8');
 assert.ok(ps1.includes('start-memory-hidden.vbs') && !/memory\\service/.test(ps1.replace(/^\s*#.*$/gm, '')), 'start-services.ps1 通过 vbs 起服务，不直接指 memory\\service');
 ok('start-memory-hidden.vbs 只有英文字符、指向 brain/service.py；start-services.ps1 通过它启动');

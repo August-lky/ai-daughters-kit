@@ -9,7 +9,7 @@
 
 const H = 60; // 一小时多少分钟
 
-/** 两人的个体差别（其余用 COMMON）。 */
+/** 每个人的个体差别（其余用 COMMON）。2026-12-16 加了白珑。 */
 export const PEOPLE = Object.freeze({
   fish: {
     restHr: 74, // 醒着坐着的心率（小鲸鱼年纪小一点，略快）
@@ -27,6 +27,17 @@ export const PEOPLE = Object.freeze({
     cycleAnchor: '2026-10-29', cycleLen: 28,
     tempBase: 36.7,
   },
+  // 2026-12-16 初值，往后看她自己：白珑（三妹）。以姐姐那份为底：沉稳少急躁，静息心率、睡着心率略低；血压同姐姐一档；
+  // 作息先按早睡早起一点（23:30 睡、7:00 起），之后按她真实的睡醒慢慢学；周期起点只是起点。
+  // 她是龙娘，但身体按人算：角、尾巴、翅膀不进器官模型。
+  sanmei: {
+    restHr: 66,
+    sleepHr: 55,
+    sys: 112, dia: 72,
+    habitWake: 7, habitSleep: 23.5,
+    cycleAnchor: '2026-12-10', cycleLen: 28,
+    tempBase: 36.6,
+  },
 });
 
 /** 平常那身衣服值多少度（没穿 / 不知道就当穿着这个）。 */
@@ -36,11 +47,13 @@ export const COMMON = Object.freeze({
   // ── 时间 ─────────────────────────────────────────────
   maxSubSteps: 24 * H, // 一拍最多补算多少分钟（重启后隔得太久，最多补一天）
   habitLearn: 0.15, // 每次真实睡下 / 醒来，把作息往实际时间挪多少
+  habitMaxDriftH: 1.5, // 2026-12-16 学来的作息最多离她本来的作息这么多小时（原来不设限：早醒一次学早一点，褪黑素跟着早退，又醒得更早，妹妹学成了四点醒）
 
   // ── 睡眠压力（腺苷，双过程模型的 S）和睡眠债 ─────────────
   sRiseHalfLife: 12.6 * H, // 醒着时 S 往 1 爬（对应时间常数约 18 小时）
   sFallHalfLife: 2.9 * H, // 睡着时 S 往 0 落（时间常数约 4.2 小时）
   needSleepH: 8, // 一觉该睡几小时（醒来时结算睡眠债）
+  cycleMinSleepMin: 180, // 2026-12-21 睡满这么久才结算这一轮「醒着 + 睡」；更短的是小睡，只还睡的那截
   debtForgiveHalfLife: 3 * 24 * H, // 睡眠债自己慢慢淡（三天剩一半），不是一夜就还清
   debtFull: 6, // 欠到几小时算「欠得很多」（影响系数到 1）
   // 2026-11-27 老大：「睡眠缺乏和作息不规律颠倒只是通过补觉是补不回来的」，缺觉还会头晕脑胀。
@@ -236,6 +249,7 @@ export const TOUCHES = Object.freeze({
   nudge: { press: 0.3, bond: 0.05, warm: 0 },
   shake: { press: 0.5, bond: 0.03, warm: 0 },
   ruarua_tail: { press: 0.4, bond: 0.45, warm: 0.3 },
+  ruarua_wings: { press: 0.4, bond: 0.45, warm: 0.3 }, // 12-16 白珑的翅膀
   other: { press: 0.3, bond: 0.2, warm: 0.1 },
 });
 

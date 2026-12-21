@@ -47,7 +47,7 @@ export const ROOM_SMELLS = Object.freeze({
 const FIRE_BELOW_C = 15; // 外面低于 15 度，客厅壁炉生着（假设，校准时看）
 
 // 碰法 → 离得多近（闻得到对方身上的几成）
-const CLOSE = Object.freeze({ hug: 1, carry: 1, lean: 0.9, kiss_cheek: 0.9, kiss_forehead: 0.9, hold_hand: 0.4, pat_head: 0.4, ruarua_tail: 0.6, poke: 0.3 });
+const CLOSE = Object.freeze({ hug: 1, carry: 1, lean: 0.9, kiss_cheek: 0.9, kiss_forehead: 0.9, hold_hand: 0.4, pat_head: 0.4, ruarua_tail: 0.6, ruarua_wings: 0.6, poke: 0.3 });
 const FOOD_SOURCE = Object.freeze({ 'cook-taste': ['kitchen', 1], eat: ['kitchen', 0.5], tea: ['living', 0.7] }); // 哪间屋飘出来、多浓
 const FOOD_HALF_MS = 20 * 60e3;
 const MOUTH_HALF_MS = 3 * 60e3;

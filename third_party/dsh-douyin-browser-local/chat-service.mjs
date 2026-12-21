@@ -3,7 +3,10 @@
 //   这一步在发送之前就停了，重读不会发错人。10 分钟内连着 5 次找不到才真暂停（真换了人 / 真是群聊照样停）。
 const TRANSIENT_READ_ERROR = /指定联系人已变化或属于群聊|消息窗口已经改变|会话身份发生变化|未成功打开|标题或头像回读|Timeout \d+ms exceeded|不是唯一匹配|没有唯一|位置改变|Target closed|Execution context was destroyed|画面已丢弃/;
 // 她睡着没有（桥接的 sleep-state.json；读不到就当醒着，照常看私信）
-const SLEEP_STATE_FILE = 'E:/qq-bridge/state/sleep-state.json';
+const SLEEP_STATE_FILE = 'D:/qq-bridge/state/sleep-state.json';
+// 本机补丁（2026-12-07，ondemand，备份 .bak-ondemand-1207）：老爹「刷抖音了才打开 Edge」。她闲着时插件写 state/edge-parked.json（见 dsh-plugin.mjs），
+// 这时私信服务照常算「在跑」（不停、不重建基线：闲着时来的私信，她下次刷抖音时照常发现、照常回），只是不去碰浏览器（碰了就会把 Edge 拉起来）。
+export function parkedNow(stateDir) { try { return JSON.parse(fs.readFileSync(path.join(stateDir, 'edge-parked.json'), 'utf8'))?.parked === true; } catch { return false; } }
 function asleepNow() { try { return JSON.parse(fs.readFileSync(SLEEP_STATE_FILE, 'utf8'))?.sleeping === true; } catch { return false; } }
 /** 10 分钟内第几次；没到 5 次返回 true（这次先不暂停）。 */
 function softRetry(mark, now = Date.now()) {
@@ -64,7 +67,7 @@ function recentEvents(file) {
   try { const size = fs.fstatSync(descriptor).size; const length = Math.min(size, 65_536); const buffer = Buffer.alloc(length); fs.readSync(descriptor, buffer, 0, length, size - length); const lines = buffer.toString('utf8').split('\n'); if (size > length) lines.shift(); return lines.filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }).slice(-30); }
   finally { fs.closeSync(descriptor); }
 }
-// ⚠ 本机补丁（2026-11-05，mutual，备份 chat-service.mjs.bak-five-1105；插件更新会覆盖，要重打，见 E:\qq-bridge\workspace\问题清单.md）：
+// ⚠ 本机补丁（2026-11-05，mutual，备份 chat-service.mjs.bak-five-1105；插件更新会覆盖，要重打，见 D:\qq-bridge\workspace\问题清单.md）：
 // 老大定：陌生人不能私信，只有互相关注的才行。原来白名单只认 followed（我关注了对方），单向关注也能进。
 // 现在新进白名单的人必须带 mutual:true（configure 只在浏览器读到「相互关注」时才写）；老大（role: owner）和已在名单里的朋友（role: friend）照旧放行。
 const mutualOk = (item) => item.mutual === true || item.role === 'owner' || item.role === 'friend';
@@ -269,7 +272,7 @@ export class ChatService {
     const target=path.join(directory,`${randomUUID()}-card.webm`);fs.writeFileSync(target,Buffer.from(recorded.data,'base64'));
     let timer;
     try {
-      const {scoreFile}=await import('file:///E:/qq-bridge/src/score.js');
+      const {scoreFile}=await import('file:///D:/qq-bridge/src/score.js');
       const left=Math.max(1000,deadline-Date.now());
       const late=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('听得太慢，超时了')),left);});
       const r=await Promise.race([scoreFile(target,{title:String(title).slice(0,60),start:0,seconds,separate:false,image:false,who:'fish',source:'douyin-card',deadline:Date.now()+left}),late]);
@@ -552,6 +555,8 @@ export class ChatService {
     // 但每 5 分钟确认一次私信页还在抖音上（Edge 被看门程序重开过、页没了就重新打开），只开页，不读会话。
     if (asleepNow()) { if (!this.asleepNoted) { this.asleepNoted = true; this.log('chat.asleep', { message: '她睡着了，先不看私信，醒了再看；私信页挂着。' }); } await this.keepPageWhileAsleep(); return; }
     this.asleepNoted = false;
+    if (parkedNow(this.stateDir)) { if (!this.parkedNoted) { this.parkedNoted = true; this.log('chat.parked', { message: '她这会儿没在刷抖音，Edge 关着；私信等她刷的时候再看。' }); } return; }
+    this.parkedNoted = false;
     this.assertOwned();
     this.busy = true; const signal = this.abort.signal;
     try {

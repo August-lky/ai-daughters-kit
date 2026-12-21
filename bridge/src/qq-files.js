@@ -6,7 +6,7 @@
 // 小鲸鱼：src/mcp-snowluma-safe.js → 桥接 /api/socialV2/read-file、/api/socialV2/group-files（令牌、白名单在桥接验）→ 这里，call 是桥接的 bot.call
 // 姐姐：  sister/qq-mcp.mjs → 这里，call 是她自己那个号的 OneBot call
 //
-// 用到的 OneBot 动作（SnowLuma 实现见 E:\SnowLuma\index.mjs）：
+// 用到的 OneBot 动作（SnowLuma 实现见 D:\SnowLuma\index.mjs）：
 //   get_msg                  { message_id } → 消息段里的 file 段：{ file_id, name, size, url, file_hash }（群文件段没有 busid，默认 102）
 //   get_group_file_url       { group_id, file_id, busid? } → { url }
 //   get_private_file_url     { user_id, file_id, file_hash } → { url }（私聊文件要 file_hash）

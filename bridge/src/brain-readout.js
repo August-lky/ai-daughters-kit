@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bjStamp } from './hormone-shadow.js';
 import { feltLine } from './hormones.js';
+import { isResident } from './residents.js';
 
 const MIN = 60e3;
 const DAY = 86_400e3;
@@ -114,7 +115,7 @@ export function createBrainReadout({
   who, stateDir, skewMs = () => 0, clock = () => Date.now(), getNerves = () => null, getHormones = () => null, getPhysio = () => null,
   sisterName, keepDays = 30, minGapMs = 55e3, saveEveryMs = 10 * MIN, onError = () => {},
 } = {}) {
-  if (who !== 'fish' && who !== 'sister') throw new Error(`who 只能是 fish 或 sister：${who}`);
+  if (!isResident(who)) throw new Error(`who 只能是 fish、sister 或 sanmei：${who}`); // 2026-12-16 住户表：白珑也有读数层
 
   const P = READOUT_PARAMS;
   const curFile = path.join(stateDir, `brain-readout-${who}.json`);

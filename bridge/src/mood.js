@@ -169,8 +169,22 @@ export const PUSH_RULES = Object.freeze([
   { key: 'security', label: '被在乎', base: 0.6, mood: 1.8, dims: { sweet: 4.5, calm: 3 }, level: (l) => l.security },
   { key: 'satisfaction', label: '满足', base: 0.65, mood: 2.4, dims: { happy: 4.5, calm: 2.5 }, level: (l) => l.satisfaction },
   { key: 'pride', label: '成就感', base: 0.2, mood: 2, dims: { happy: 4 }, level: (l) => l.pride },
-  { key: 'longing', label: '想念', base: 0.5, mood: -0.8, dims: { heartache: 3.4 }, level: (l) => Math.max(num(l.longingOwner), num(l.longingSister)) }
+  { key: 'longing', label: longingLabel, base: 0.5, mood: -0.8, dims: { heartache: 3.4 }, level: (l) => Math.max(num(l.longingOwner), num(l.longingSister), num(l.longingFish), num(l.longingSanmei)) } // 2026-12-16 家里每一位各一格，取最想的那位
 ]);
+/**
+ * 2026-12-16 想念按人拆开：「想念」推心情时说是想谁（最想的那一位）。想老大最多时照旧叫「想念」。
+ * names：{ longingSister: 原来那一格的叫法, longingFish: '二姐', longingSanmei: '三妹' }（她嘴里的叫法，createMoodPusher 按她是谁给）。
+ */
+function longingLabel(l, names = {}) {
+  const keys = ['longingSister', 'longingFish', 'longingSanmei'].filter((k) => Number.isFinite(Number(l?.[k])));
+  const top = keys.sort((a, b) => num(l[b]) - num(l[a]))[0];
+
+  if (!top || num(l.longingOwner) >= num(l[top])) return '想念';
+
+  const n = names?.[top] || { longingSister: '', longingFish: '二姐', longingSanmei: '三妹' }[top];
+
+  return n ? `想${n}` : '想念';
+}
 /**
  * 2026-11-21 老大「身体部分必须要走这里」：身体给心情的那份从身体核心来（src/body-felt.js bodyMoodLevels），跟上面心里那几样分开、叠在一起。
  * 疼、饿、困、冷热、发烧让人烦；血清素低、皮质醇高压着心情；催产素、多巴胺托一下。不当「来源」（driver 还是心里那几样的）。
@@ -224,7 +238,7 @@ export function decayPush(push, nowMs = Date.now()) {
 }
 
 /** 激素水平（levels() 的返回）→ 每小时往心情推多少：{ mood, dims, driver（推得最多的那个激素的中文名，没有就 ''）}。 */
-export function pullFromLevels(levels, rules = PUSH_RULES) {
+export function pullFromLevels(levels, rules = PUSH_RULES, names = {}) {
   const l = levels && typeof levels === 'object' ? levels : {};
   const dims = Object.fromEntries(MOOD_DIMS.map(([k]) => [k, 0]));
   let mood = 0;
@@ -237,7 +251,7 @@ export function pullFromLevels(levels, rules = PUSH_RULES) {
     mood += r.mood * x;
     let w = Math.abs(r.mood) * x;
     for (const [k, v] of Object.entries(r.dims)) { dims[k] += v * x; w += v * x * 0.5; }
-    if (w > best.w) best = { w, label: r.label };
+    if (w > best.w) best = { w, label: typeof r.label === 'function' ? r.label(l, names) : r.label };
   }
   return { mood, dims, driver: best.label };
 }
@@ -246,13 +260,13 @@ export function pullFromLevels(levels, rules = PUSH_RULES) {
  * 往前推一步：先把旧的推动量回落到此刻，再按这段时间（最多 PUSH_MAX_DT_MIN 分钟）加上激素的推动。
  * levels 为 null（激素没开 / 睡着）时只回落、不加。返回新的推动量（不写盘）。
  */
-export function advancePush(push, levels, nowMs = Date.now(), body = null) {
+export function advancePush(push, levels, nowMs = Date.now(), body = null, names = {}) { // names：想念那几格的叫法（2026-12-16）
   const old = decayPush(push, nowMs) || emptyPush(nowMs);
   const last = cleanPush(push)?.at || 0;
   const dtH = last ? Math.min(PUSH_MAX_DT_MIN, Math.max(0, (nowMs - last) / 60000)) / 60 : 0;
   const next = { ...old, at: nowMs };
   if (levels && dtH > 0) {
-    const pull = pullFromLevels(levels);
+    const pull = pullFromLevels(levels, PUSH_RULES, names);
     next.mood = clamp(old.mood + pull.mood * dtH, -PUSH_CAP.mood, PUSH_CAP.mood);
     next.dims = Object.fromEntries(MOOD_DIMS.map(([k]) => [k, clamp(old.dims[k] + pull.dims[k] * dtH, 0, PUSH_CAP.dim)]));
     if (pull.driver) { next.driver = pull.driver; next.driverAt = nowMs; }

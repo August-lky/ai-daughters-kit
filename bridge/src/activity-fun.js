@@ -4,11 +4,12 @@
 import { WATER_TEMP, castleAlive } from './activity-fun-state.js';
 import { HOUSE, ownerCall, readWhere, tideOf } from './home.js';
 import { eat } from './kitchen.js';
+import { homeResidents, others, pairOf, nameOf } from './residents.js';
 
 const FULL_TANK = 100;
 const BURN_PER_MIN = 2.5;
-const SKI_NAMES = Object.freeze(['橘色那台', '蓝色那台']);
-const BIKE_NAMES = Object.freeze({ fish: '蓝色那辆自行车', sister: '橘色那辆自行车' });
+const SKI_NAMES = Object.freeze(['橘色那台', '蓝色那台', '白色那台']); // 12-16 添了三妹的白色那台
+const BIKE_NAMES = Object.freeze({ fish: '蓝色那辆自行车', sister: '橘色那辆自行车', sanmei: '白色那辆自行车' }); // 12-16 三妹有了自己的白车
 const RING_METERS = 465; // 环岛路一圈（public/home3d/walk.js 的 RING_LEN，scripts/test-outing.mjs 对过）
 const MAX_CASTLES = 6;
 const WOOD_PER_FIRE = 2;
@@ -46,12 +47,24 @@ function assertRoom(room) {
 }
 
 const minutesOf = (a, max, dflt) => Math.min(max, Number(a.minutes) || dflt);
-const other = (who) => (who === 'fish' ? 'sister' : 'fish');
-/** 这地方的另一个人：姐妹俩互相算；老爹算在这儿的任一个女儿。没人返回 ''。 */
+/** 这地方的另一个人：家里人互相算（2026-12-16 住户表：姐妹俩原来那位先看，再看白珑）；老爹算在这儿的任一个女儿。没人返回 ''。 */
 function mateHere(root, who, room) {
-  if (who !== 'owner') return readWhere(root, other(who))?.room === room ? other(who) : '';
+  const folks = who === 'owner' ? homeResidents() : others(who);
 
-  return ['fish', 'sister'].find((w) => readWhere(root, w)?.room === room) || '';
+  return folks.find((w) => readWhere(root, w)?.room === room) || '';
+}
+
+const onBike = (root, w) => /自行车/.test(String(readWhere(root, w)?.spot || ''));
+
+/** 她骑哪辆：蓝的妹妹、橘的姐姐、白的三妹（2026-12-16 添了白车，各骑各的）；没有自己那辆的（老爹）骑这会儿空着的那辆。 */
+function bikeOf(root, who) {
+  if (BIKE_NAMES[who]) return BIKE_NAMES[who];
+
+  const free = Object.keys(BIKE_NAMES).find((w) => !onBike(root, w));
+
+  if (!free) throw new Error('自行车都有人骑着，等她们骑回来再骑。');
+
+  return BIKE_NAMES[free];
 }
 
 const funOf = (d) => { d.fun ||= {};
@@ -100,7 +113,7 @@ function birdBook(f) {
 
   if (rows.length === 0) return '观鸟本还是空的。';
 
-  const by = { fish: '妹妹', sister: '姐姐' };
+  const by = { fish: '妹妹', sister: '姐姐', sanmei: '三妹' };
 
   return `观鸟本上有 ${rows.length} 种：${rows.map(([name, b]) => `${name} ${b.n} 回（${b.first === 'owner' ? ownerCall('fish') : by[b.first] || b.first}先看到）`).join('；')}。`;
 }
@@ -109,7 +122,7 @@ function birdBook(f) {
 export function funLook(d, rnow, tideAt = tideOf, who = 'fish') {
   const f = d.fun || {}, out = [];
 
-  if (f.games) out.push(`沙滩排球：妹妹赢 ${f.games.fish || 0} 局，姐姐赢 ${f.games.sister || 0} 局${f.games.owner ? `，${ownerCall(who)}赢 ${f.games.owner} 局` : ''}`);
+  if (f.games) out.push(`沙滩排球：妹妹赢 ${f.games.fish || 0} 局，姐姐赢 ${f.games.sister || 0} 局${f.games.sanmei ? `，三妹赢 ${f.games.sanmei} 局` : ''}${f.games.owner ? `，${ownerCall(who)}赢 ${f.games.owner} 局` : ''}`);
   if (f.skis) out.push(`水上摩托的油：${f.skis.map((s, i) => `${SKI_NAMES[i]} ${Math.round(s.fuel)}%`).join('，')}`);
 
   const castles = (f.castles || []).filter((c) => castleAlive(c, rnow, tideAt)).length;
@@ -273,7 +286,11 @@ export function funActions({ move, record, fateOf, monthOf, tripOf = () => ({}) 
       if (c.wind > 7) throw new Error(`风 ${c.wind} 级，车把都扶不稳。`);
 
       const f = funOf(d), minutes = minutesOf(a, 120, 25), km = Math.round(minutes * 0.25 * (1 - c.wind * 0.04) * 10) / 10, laps = Math.round((km * 1000 / RING_METERS) * 10) / 10;
-      const mate = readWhere(root, other(who)), together = /自行车/.test(String(mate?.spot || ''));
+      const bikeName = bikeOf(root, who);
+      // 路上还有谁骑着：姐妹俩原来那位照旧说「她也在路上骑着」；有别人（白珑）就说名字
+      const riders = (who === 'owner' ? homeResidents() : others(who)).filter((w) => onBike(root, w));
+      const pair = pairOf(who);
+      const together = riders.length === 0 ? '' : riders.length === 1 && riders[0] === pair ? '她也在路上骑着。' : `${riders.map((w) => nameOf(w, who)).join('、')}也在路上骑着。`;
       const walk = move(root, who, 'meadow', minutes, '骑自行车', '自行车上', { kind: 'bike', level: 0.5 });
 
       tripOf(d).km = km;
@@ -281,7 +298,7 @@ export function funActions({ move, record, fateOf, monthOf, tripOf = () => ({}) 
       f.bikeKm[who] = Math.round(((f.bikeKm[who] || 0) + km) * 10) / 10;
       record(root, who, rnow, 'bike', minutes, 0.5);
 
-      return `${walk}骑着${BIKE_NAMES[who]}沿环岛路骑了 ${laps} 圈，${km} 公里，到现在一共骑了 ${f.bikeKm[who]} 公里。${together ? '她也在路上骑着。' : ''}${c.wind >= 4 ? `风 ${c.wind} 级，顶风那段骑得费劲。` : ''}`;
+      return `${walk}骑着${bikeName}沿环岛路骑了 ${laps} 圈，${km} 公里，到现在一共骑了 ${f.bikeKm[who]} 公里。${together}${c.wind >= 4 ? `风 ${c.wind} 级，顶风那段骑得费劲。` : ''}`;
     },
     volleyball(root, who, a, c, rnow, d) {
       daylight(c, '打不了排球');
@@ -315,10 +332,11 @@ export function funActions({ move, record, fateOf, monthOf, tripOf = () => ({}) 
       const f = funOf(d);
 
       f.skis ||= SKI_NAMES.map(() => ({ fuel: FULL_TANK }));
+      while (f.skis.length < SKI_NAMES.length) f.skis.push({ fuel: FULL_TANK }); // 12-16 老存档只有两台，新添的白色那台满油
 
       if (a.do === 'refuel') { for (const s of f.skis) s.fuel = FULL_TANK;
 
-        return '两台水上摩托都加满了油。'; }
+        return '三台水上摩托都加满了油。'; }
 
       daylight(c, '骑不了水上摩托');
 

@@ -342,9 +342,141 @@ export function sisterParts() {
   return P;
 }
 
-export const CHIBI = Object.freeze({ fish: fishParts, sister: sisterParts });
-/** 身高缩放：姐姐稍高一点。 */
-export const CHIBI_SCALE = Object.freeze({ fish: 0.95, sister: 1 });
+/**
+ * 三妹白珑（2026-12-16 搬进来）：白龙。照 sanmei/persona.md 和 sanmei/assets 的 Q 版图、三视图搭的：
+ * 银白长卷发（发梢带一点淡紫）、呆毛、一对往后弯的白龙角（一节一节）、尖耳朵、淡紫眼睛半垂（有点傲）、她左边角根下一朵白色结扣花配流苏；
+ * 白色高领无袖长裙、腰上一圈银珠链垂流苏、外面罩一件前面敞开的淡紫白薄纱长袍（荷叶边、袍角结扣花纹）、宽大的垂袖、臂环；
+ * 背后一对小小的淡紫龙翼，一条白色带鳞的龙尾从后腰垂到地上、往她左后方（+x）卷起来；白色高跟鞋、脚踝细链。
+ */
+export function sanmeiParts() {
+  const hairTop = '#f3f2f8', hairBot = '#d8d0ec';
+  const hairC = grad(hairTop, hairBot, 0.86, 0.1), hairC2 = grad('#e9e7f2', '#cdc3e6', 0.86, 0.1);
+  const white = '#fbfaff', robe = '#eee8f8', lilac = '#cdbdeb', silver = '#bdb8cc', horn = '#f2efe9', hornLine = '#bab2c8', wing = '#dcd0f2', wingBone = '#ece8f4';
+  const P = [];
+
+  // 头和脸：淡紫的眼睛、眼皮半垂（胸有成竹的那种），嘴角往上一点
+  P.push({ s: 'sphere', r: 1, seg: [24, 18], at: [...HEAD.c], sc: [...HEAD.r], c: SKIN, tag: 'head' });
+  const iris = ['#5a3d9c', '#cbb4f6', '#2c1d58'];
+  for (const side of [1, -1]) P.push(...eye(side, { iris, lash: '#3e3358', w: 0.058, h: 0.072, lidTilt: -0.04, lidDrop: 0.035, cut: 0.38, lidH: 0.17 }));
+  for (const side of [1, -1]) { const b = onHead(side * 0.62, -0.33, 0.003); P.push({ s: 'sphere', r: 1, seg: [10, 6], at: b.p, rot: b.rot, sc: [0.03, 0.013, 0.006], c: '#f6b8c4', flat: true, tag: 'blush' }); }
+  const m = onHead(0.02, -0.5, 0.003), smile = 1.9;
+  P.push({ s: 'torus', r: 1, t: 0.16, arc: smile, seg: [4, 12], at: m.p, rot: [m.rot[0], m.rot[1], Math.PI + (Math.PI - smile) / 2], sc: [0.017, 0.01, 0.005], c: '#a85466', flat: true, tag: 'mouth' });
+  // 尖耳朵：从头两边往外、往上斜着伸出来
+  P.push(...pair({ s: 'cone', r: 0.026, h: 0.085, seg: 8, at: [0.235, 0.665, -0.005], rot: [0, 0, -1.2], sc: [1, 1, 0.45], c: SKIN, tag: 'ear' }));
+
+  // 头发：银白，蓬，一直垂到小腿；刘海有一缕搭在两眼中间
+  P.push({ s: 'sphere', r: 1, seg: [24, 12], at: [0, 0.708, -0.01], sc: [0.236, 0.226, 0.228], theta: [0, 1.05], c: hairC, tag: 'hair' });
+  P.push({ s: 'sphere', r: 1, seg: [24, 12], at: [0, 0.7, -0.014], sc: [0.242, 0.232, 0.232], theta: [0.95, 1.1], phi: [Math.PI / 2 + 1.22, TAU - 2.44], c: hairC, tag: 'hair' });
+  for (const [ax, len, w, bend] of [[0.0, 0.7, 0.042, 0.02], [0.24, 0.62, 0.052, 0.12], [-0.22, 0.63, 0.052, -0.12], [0.5, 0.55, 0.05, 0.1], [-0.5, 0.56, 0.05, -0.1], [0.12, 0.66, 0.036, -0.06], [-0.12, 0.66, 0.036, 0.06], [0.38, 0.68, 0.034, -0.02], [-0.38, 0.68, 0.034, 0.02]]) {
+    P.push(bangLock(ax, 0.72, 0.72 - len, { width: w, bend, color: hairTop }));
+  }
+  for (const side of [1, -1]) {
+    P.push(bangLock(side * 0.86, 0.4, -0.9, { width: 0.05, bend: side * 0.07, color: hairC, lift: 0.02 }));
+    P.push(hairStrand(side * 0.95, { y0: 0.6, y1: 0.3, r0: 0.2, r1: 0.23, width: 0.05, wave: 0.025, waves: 2.5, color: hairC, phase: 1.3 }));
+    P.push(hairStrand(side * 1.3, { y0: 0.62, y1: 0.14, r0: 0.21, r1: 0.31, width: 0.07, wave: 0.04, waves: 3.5, color: hairC2, phase: 2.2 }));
+    P.push(hairStrand(side * 1.62, { y0: 0.62, y1: 0.11, r0: 0.22, r1: 0.32, width: 0.075, wave: 0.04, waves: 4, color: hairC, phase: 0.6 }));
+  }
+  P.push({ s: 'lathe', pts: [[0.21, 0.68], [0.235, 0.56], [0.252, 0.42], [0.262, 0.3], [0.268, 0.2], [0.245, 0.18], [0.222, 0.3], [0.2, 0.42], [0.175, 0.6]], seg: 22, phi: [1.5, TAU - 3.0], c: hairC, tag: 'hair' });
+  const backN = 15;
+  for (let i = 0; i < backN; i++) {
+    const a = 1.6 + (TAU - 3.2) * (i / (backN - 1));
+    P.push(hairStrand(a, { y0: 0.72, y1: 0.12 + 0.04 * Math.sin(i * 1.9), r0: 0.22, r1: 0.28 + 0.025 * Math.cos(i * 1.7), width: 0.075, wave: 0.04, waves: 4, color: i % 2 ? hairC2 : hairC, phase: i * 0.8 }));
+  }
+  P.push(...crownLocks(hairTop, hairC2));
+  // 呆毛：一根往前弯的小弧
+  P.push({ s: 'tube', pts: [[0.01, 0.885, 0.0], [0.0, 0.96, 0.02], [0.03, 1.02, 0.05], [0.07, 1.01, 0.08], [0.075, 0.975, 0.08]], r: [0.022, 0.019, 0.015, 0.01, 0.004], flat: 0.45, center: [0.03, 0.97, -0.4], seg: [16, 6], c: hairTop, tag: 'ahoge' });
+
+  // 龙角：从头顶两边长出来，先往上、再往后弯，角尖往外翘；一节一节的灰线
+  const hornPts = [[0.11, 0.86, -0.01], [0.15, 0.95, -0.05], [0.18, 1.01, -0.11], [0.19, 1.03, -0.18], [0.215, 1.0, -0.235]];
+  for (const side of [1, -1]) P.push({ s: 'tube', pts: hornPts.map(([x, y, z]) => [side * x, y, z]), r: [0.034, 0.03, 0.023, 0.014, 0.004], seg: [16, 10], c: horn, tag: 'horn' });
+  for (const [i, t] of [[0, 0.5], [1, 0.4], [2, 0.5]]) {
+    const a = hornPts[i], b = hornPts[i + 1], at = a.map((v, k) => round(v + (b[k] - v) * t)), d = b.map((v, k) => v - a[k]);
+    const pitch = round(Math.atan2(Math.hypot(d[0], d[2]), d[1])), yaw = round(Math.atan2(d[0], d[2]));
+    P.push(...pair({ s: 'torus', r: [0.03, 0.025, 0.017][i], t: 0.004, arc: TAU, seg: [4, 14], at, rot: [round(pitch - Math.PI / 2), yaw, 0], c: hornLine, tag: 'horn' }));
+  }
+
+  // 她左边角根下面一朵白色结扣花（四个小圈一个心），垂一小串流苏
+  const kc = onHead(0.78, 0.38, 0.03).p;
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + Math.PI / 4;
+    P.push({ s: 'torus', r: 0.016, t: 0.005, arc: TAU, seg: [5, 12], at: [round(kc[0] + Math.cos(a) * 0.016 * 0.6), round(kc[1] + Math.sin(a) * 0.016), round(kc[2] + Math.cos(a) * 0.016 * 0.8)], rot: [0, 0.9, 0], c: white, tag: 'knot' });
+  }
+  P.push({ s: 'sphere', r: 0.011, seg: [8, 6], at: kc, c: silver, tag: 'knot' });
+  P.push({ s: 'cyl', rt: 0.003, rb: 0.003, h: 0.05, seg: 4, at: [kc[0] + 0.005, kc[1] - 0.04, kc[2]], c: silver, tag: 'knot' });
+  P.push({ s: 'cyl', rt: 0.005, rb: 0.016, h: 0.045, seg: 8, at: [kc[0] + 0.005, kc[1] - 0.085, kc[2]], c: white, tag: 'knot' });
+
+  // 小龙翼：背后两只，像蝙蝠翼——一根翼骨伸到两边的「腕」，往下分三根细骨，骨缝之间是淡紫的膜，膜的下沿一弧一弧
+  for (const side of [1, -1]) {
+    const X = (p) => [round(side * p[0]), p[1], p[2]];
+    const root = [0.05, 0.45, -0.2], elbow = [0.17, 0.56, -0.3], wrist = [0.3, 0.62, -0.31];
+    P.push({ s: 'tube', pts: [root, elbow, wrist, [0.33, 0.665, -0.3]].map(X), r: [0.016, 0.014, 0.01, 0.003], seg: [12, 6], c: wingBone, tag: 'wing' });
+    const tips = [[0.44, 0.47, -0.28], [0.35, 0.41, -0.3], [0.23, 0.41, -0.31], [0.08, 0.4, -0.22]];
+    for (const t of tips.slice(0, 3)) P.push({ s: 'tube', pts: [wrist, t].map(X), r: [0.007, 0.0025], seg: [6, 5], c: wingBone, tag: 'wing' });
+    for (let i = 0; i < 3; i++) { // 两根骨之间一片膜：扁椭圆，长轴顺着两根骨尖连线，往腕那边鼓
+      const A = tips[i], B = tips[i + 1], W = i < 2 ? wrist : elbow;
+      const mid = [0, 1, 2].map((k) => (A[k] + B[k]) / 2), c = [0, 1, 2].map((k) => round(mid[k] * 0.62 + W[k] * 0.38));
+      const sx = round(Math.hypot(A[0] - B[0], A[1] - B[1]) * 0.56), sy = round(Math.hypot(W[0] - mid[0], W[1] - mid[1]) * 0.55), roll = round(Math.atan2(A[1] - B[1], A[0] - B[0]));
+      P.push({ s: 'sphere', r: 1, seg: [14, 8], at: X(c), sc: [sx, sy, 0.008], rot: [0, side * -0.3, side * roll], c: wing, tag: 'wing' });
+    }
+  }
+
+  // 身子：脖子、高领、白色无袖上身、露肩、腰上一圈银珠链和流苏
+  P.push({ s: 'cyl', rt: 0.035, rb: 0.04, h: 0.05, seg: 10, at: [0, 0.49, 0], c: SKIN, tag: 'neck' });
+  P.push({ s: 'cyl', rt: 0.04, rb: 0.045, h: 0.03, seg: 12, at: [0, 0.495, 0], c: white, tag: 'collar' });
+  P.push({ s: 'lathe', pts: [[0.07, 0.37], [0.088, 0.41], [0.088, 0.45], [0.07, 0.478], [0.045, 0.488]], seg: 16, c: white, tag: 'torso' });
+  for (const side of [1, -1]) P.push({ s: 'sphere', r: 1, seg: [10, 8], at: [side * 0.088, 0.462, 0], sc: [0.036, 0.034, 0.036], c: SKIN, tag: 'shoulder' });
+  P.push({ s: 'torus', r: 0.094, t: 0.006, arc: TAU, seg: [5, 26], at: [0, 0.38, 0], rot: [Math.PI / 2, 0, 0], c: silver, tag: 'beads' });
+  for (let i = 0; i < 9; i++) { const a = -1.1 + (2.2 * i) / 8; P.push({ s: 'sphere', r: 0.008, seg: [6, 4], at: [round(Math.sin(a) * 0.1), round(0.372 - 0.025 * Math.cos(a * 1.4) + 0.025), round(Math.cos(a) * 0.1)], c: silver, tag: 'beads' }); }
+  for (const x of [0.05, -0.03]) {
+    P.push({ s: 'cyl', rt: 0.003, rb: 0.003, h: 0.05, seg: 4, at: [x, 0.345, 0.115], c: silver, tag: 'tassel' });
+    P.push({ s: 'cyl', rt: 0.005, rb: 0.015, h: 0.04, seg: 8, at: [x, 0.305, 0.122], c: white, tag: 'tassel' });
+  }
+  // 长裙：白，垂到脚踝，下摆一圈淡紫小褶
+  P.push({ s: 'lathe', pts: [[0.088, 0.385], [0.125, 0.32], [0.16, 0.24], [0.19, 0.16], [0.21, 0.1], [0.212, 0.085]], seg: 24, c: white, tag: 'dress' });
+  P.push(...ruffleRing({ r: 0.21, y: 0.09, n: 30, ball: 0.016, color: lilac, squash: [1.1, 0.7, 0.55], tag: 'dress' }));
+  // 外袍：前面敞开，比裙子大一圈，荷叶边、袍角绣着结扣花纹
+  const open = 0.75;
+  P.push({ s: 'lathe', pts: [[0.096, 0.47], [0.115, 0.43], [0.14, 0.36], [0.18, 0.26], [0.22, 0.16], [0.245, 0.085], [0.25, 0.075]], seg: 26, phi: [open, TAU - 2 * open], c: robe, tag: 'robe' });
+  P.push(...ruffleRing({ r: 0.252, y: 0.08, n: 26, ball: 0.022, color: robe, a0: open + 0.05, a1: TAU - open - 0.05, squash: [1.1, 0.8, 0.5], tag: 'robe' }));
+  for (const a of [open + 0.25, TAU - open - 0.25]) { // 前襟两边各一道褶边，从肩垂到下摆
+    const pts = [0.45, 0.36, 0.26, 0.16, 0.09].map((y) => { const r = 0.1 + (0.47 - y) * 0.39; return [round(Math.sin(a) * r), y, round(Math.cos(a) * r)]; });
+    P.push({ s: 'tube', pts, r: [0.01, 0.014, 0.016, 0.018], flat: 0.5, axis: true, seg: [12, 6], c: lilac, tag: 'robe' });
+  }
+  for (const a of [1.3, -1.3, 2.4, -2.4, Math.PI]) P.push({ s: 'torus', r: 0.014, t: 0.004, arc: TAU, seg: [4, 12], at: [round(Math.sin(a) * 0.24), 0.125, round(Math.cos(a) * 0.24)], rot: [0, round(a), 0], c: '#b8a8d8', tag: 'robeKnot' });
+
+  // 手：宽大的垂袖（淡紫边）、臂环、小手垂在两边
+  for (const side of [1, -1]) {
+    P.push({ s: 'torus', r: 0.026, t: 0.005, arc: TAU, seg: [5, 12], at: [side * 0.112, 0.43, 0.005], rot: [0, 0, side * 0.6 + Math.PI / 2], c: silver, tag: 'armband' });
+    P.push({ s: 'tube', pts: [[side * 0.115, 0.425, 0.005], [side * 0.165, 0.385, 0.035], [side * 0.21, 0.33, 0.06]], r: [0.028, 0.045, 0.062], seg: [8, 10], c: robe, tag: 'sleeve' });
+    P.push({ s: 'torus', r: 0.06, t: 0.007, arc: TAU, seg: [5, 16], at: [side * 0.21, 0.33, 0.06], rot: [Math.PI / 2 - 0.5, 0, side * 0.6], c: lilac, tag: 'sleeve' });
+    P.push({ s: 'sphere', r: 1, seg: [8, 6], at: [side * 0.225, 0.305, 0.075], sc: [0.022, 0.026, 0.02], rot: [0, 0, side * 0.4], c: SKIN, tag: 'hand' });
+    P.push({ s: 'torus', r: 0.02, t: 0.004, arc: TAU, seg: [4, 10], at: [side * 0.218, 0.322, 0.07], rot: [Math.PI / 2, 0, side * 0.4], c: silver, tag: 'armband' });
+  }
+  // 腿：白色高跟鞋，脚踝一圈细链，鞋尖一颗淡紫小钻
+  for (const side of [1, -1]) {
+    P.push({ s: 'cyl', rt: 0.027, rb: 0.026, h: 0.07, seg: 10, at: [side * 0.05, 0.1, 0.01], c: SKIN, tag: 'leg' });
+    P.push({ s: 'torus', r: 0.029, t: 0.004, arc: TAU, seg: [4, 12], at: [side * 0.05, 0.062, 0.012], rot: [Math.PI / 2, 0, 0], c: silver, tag: 'anklet' });
+    P.push({ s: 'sphere', r: 1, seg: [12, 8], at: [side * 0.052, 0.032, 0.03], sc: [0.036, 0.028, 0.058], c: '#f7f5fb', tag: 'shoe' });
+    P.push({ s: 'cyl', rt: 0.006, rb: 0.009, h: 0.026, seg: 6, at: [side * 0.052, 0.013, -0.012], c: '#e6e2ee', tag: 'shoe' });
+    P.push({ s: 'cyl', rt: 0.036, rb: 0.036, h: 0.008, seg: 12, at: [side * 0.052, 0.004, 0.045], sc: [1, 1, 1.1], c: '#e6e2ee', tag: 'shoe' });
+    P.push({ s: 'sphere', r: 1, seg: [6, 4], at: [side * 0.052, 0.045, 0.082], sc: [0.009, 0.009, 0.006], c: '#b49ae6', tag: 'shoe' });
+  }
+
+  // 龙尾：从后腰垂下来拖在地上，往她左后方（+x）卷，尾尖翘起；肚皮一面浅一点，背上一排小鳍
+  const tail = [[0.0, 0.3, -0.15], [0.03, 0.19, -0.28], [0.1, 0.09, -0.36], [0.22, 0.06, -0.37], [0.33, 0.06, -0.28], [0.38, 0.1, -0.15], [0.36, 0.16, -0.08]];
+  P.push({ s: 'tube', pts: tail, r: [0.058, 0.055, 0.048, 0.04, 0.03, 0.018, 0.004], seg: [28, 10], c: '#f4f1f9', tag: 'tail' });
+  P.push({ s: 'tube', pts: tail.map(([x, y, z]) => [round(x * 0.97), y - 0.008, round(z * 0.95)]), r: [0.05, 0.047, 0.04, 0.033, 0.024, 0.014, 0.003], seg: [28, 10], c: '#e4dcf2', tag: 'tail' });
+  for (let i = 1; i < tail.length - 1; i++) {
+    const [x, y, z] = tail[i], rr = [0, 0.055, 0.048, 0.04, 0.03, 0.018][i], [nx, , nz] = tail[i + 1], yaw = round(Math.atan2(nx - x, nz - z));
+    P.push({ s: 'cone', r: 0.016, h: 0.035, seg: 6, at: [round(x), round(y + rr * 0.95), round(z)], rot: [0, yaw, 0], sc: [0.35, 1, 1], c: '#ddd6ea', tag: 'tail' });
+  }
+
+  return P;
+}
+
+export const CHIBI = Object.freeze({ fish: fishParts, sister: sisterParts, sanmei: sanmeiParts });
+/** 身高缩放：姐姐稍高一点；三妹最小，比妹妹再矮一点点。 */
+export const CHIBI_SCALE = Object.freeze({ fish: 0.95, sister: 1, sanmei: 0.93 });
 
 /** 欧拉角（YXZ 顺序，跟 build.js 一样）→ 3×3 旋转矩阵（行优先）。 */
 function rotYXZ([x, y, z]) {

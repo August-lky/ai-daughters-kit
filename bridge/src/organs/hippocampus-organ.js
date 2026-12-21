@@ -18,7 +18,7 @@ export const hippocampusSnapshotFile = (root, who) => path.join(root, '共享', 
 const SNAPSHOT_EVERY_MS = 5 * 60e3; // 存「上次的样子」最多五分钟一回
 const BJ = 8 * 3600e3;
 
-export const brainIdOf = (who) => (who === 'fish' ? 'whale' : 'sister');
+export const brainIdOf = (who) => (who === 'fish' ? 'whale' : who === 'sanmei' ? 'sanmei' : 'sister'); // 2026-12-16 白珑进了 brains.json（记忆服务重启后认她）
 
 /** 北京时间「今天」从几点开始（本机毫秒）。本机时钟有偏差（state/clock-skew.json），扣掉再算日界，跟记忆服务那边一样。 */
 export function dayStartOf(root, now = Date.now()) {
@@ -122,7 +122,7 @@ function readSnapshot(root, who) {
  * @returns {Promise<object>} { ok, from: 'service'|'snapshot'|'files', who, service: { up, … }, encode, recall, consolidate, store, … }
  */
 export async function hippocampusOrgan(root, who, { port = 3210, timeoutMs = 8000, now = Date.now(), fetchStatus = null, deep = true } = {}) {
-  if (who !== 'fish' && who !== 'sister') return { ok: false, reason: 'who 要是 fish 或 sister' };
+  if (who !== 'fish' && who !== 'sister' && who !== 'sanmei') return { ok: false, reason: 'who 要是 fish、sister 或 sanmei' };
 
   const get = fetchStatus || ((w) => getJson(port, `/hippocampus/status?brain=${brainIdOf(w)}${deep ? '' : '&deep=0'}`, timeoutMs));
   const r = await get(who).catch(() => null);

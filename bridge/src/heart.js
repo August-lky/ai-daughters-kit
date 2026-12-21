@@ -24,7 +24,9 @@ export const HEART_DEFAULTS = Object.freeze({
 // 原来没扣，21 点以后想的写进了明天的本子，「今天想了几次」21 点就清零，浮上来的「心里刚想过（几点）」快 3 小时。
 const hm = (ms) => bjParts(ms).hm;
 const dayOf = (ms) => bjParts(ms).day;
-export const IMPULSE_WHO = Object.freeze({ fish: ['老大', '姐姐', '小房子'], sister: ['老大', '妹妹', '小房子'] });
+export const IMPULSE_WHO = Object.freeze({ fish: ['老大', '姐姐', '三妹', '小房子'], sister: ['老大', '妹妹', '三妹', '小房子'], sanmei: ['老大', '大姐', '二姐', '小房子'] }); // 2026-12-16 白珑的心（sanmei/brain-tick.mjs）；姐妹俩的也有三妹
+// 2026-12-16 心里写的是别的叫法也认（「想找 白珑」= 三妹）。只在解析时认，提示里列的还是上面那几个
+const IMPULSE_ALIAS = Object.freeze({ 三妹: ['白珑', '珑珑'] });
 
 /** 给心的那段话。parts 里没有的就不写。 */
 export function heartPrompt({ who, clock, soulCore = '', selfNow = '', base = '', body = '', happened = [], lastThought = '', recalled = [] }) {
@@ -79,7 +81,7 @@ export function parseHeart(text, who) {
   let impulse = null;
   if (imp && !/^没有/.test(imp)) {
     const [target = '', what = '', strength = ''] = imp.replace(/^想找\s*/, '').split(/[｜|]/).map((s) => s.trim());
-    const known = IMPULSE_WHO[who].find((w) => target.includes(w));
+    const known = IMPULSE_WHO[who].find((w) => target.includes(w) || (IMPULSE_ALIAS[w] || []).some((a) => target.includes(a)));
     if (known && what) impulse = { who: known, what: what.slice(0, 80), strength: /重/.test(strength) ? '重' : /轻/.test(strength) ? '轻' : '中' };
   }
   return { thought, impulse, feelings };

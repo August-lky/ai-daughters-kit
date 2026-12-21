@@ -4,7 +4,7 @@
 <script data-theme-dark>/* 主题固定深色：见 public/theme-dark.css、scripts/sync-theme.mjs */(function(){try{localStorage.setItem('qq-console-theme','dark');localStorage.setItem('brainTheme','dark');}catch(e){}document.documentElement.setAttribute('data-theme','dark');})();</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>图书馆 · 她们俩</title>
+<title>图书馆 · 她们仨</title>
 <!--
   2026-10-30 老大：图书馆独立在她们身体之外，控制台单独一页，从人体总览（body.html）进。这一页只给老大看（女儿们不知道有控制台）。
   两个标签页：
@@ -303,7 +303,7 @@ const h = (tag, a, ...kids) => {
 
 const READ = {want: '想读', reading: '在读', done: '读完了'};
 const RIGHTS = {'public-domain': '公版', 'user-owned': '老大送的 / 自己有的', 'open-license': '开放许可'};
-const PEOPLE = {fish: '小鲸鱼', sister: '姐姐'};
+const PEOPLE = {fish: '小鲸鱼', sister: '姐姐', sanmei: '白珑'}; // 2026-12-16 白珑也教得到
 const state = {offset: 0, limit: 30, total: 0, current: null, started: false};
 
 function say(text, bad) { const m = $('#msg'); m.textContent = text || ''; m.className = bad ? 'err' : ''; }
@@ -498,7 +498,7 @@ $('#themeBtn').addEventListener('click', () => { const t = document.documentElem
 // 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
 (function () {
   'use strict';
-  const SITE = '她们俩';
+  const SITE = '她们仨';
   // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
   let path = '', view = '', hash = '';
   const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
@@ -557,7 +557,7 @@ $('#themeBtn').addEventListener('click', () => { const t = document.documentElem
       if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
     }
     for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
-    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    // 控制台左边栏的「她们仨」那一组（全站入口已经在顶栏了）
     for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
     for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
 

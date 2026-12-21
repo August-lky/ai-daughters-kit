@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { extractLife, extractClaudeLife, trailBlock, writeLife, listLives, readLife } from '../src/past-life.js';
 import { decodeZstdLines, extractSessionChat } from '../src/chatlog-backfill.js';
+import { FISH_SESSIONS_DIR } from '../src/brains.js';
 
 let passed = 0;
 const ok = (n) => { passed++; console.log(`✅ ${n}`); };
@@ -72,7 +73,7 @@ assert.deepEqual(cLife.map((e) => e.kind), ['heard', 'said', 'tool']);
 assert.ok(!JSON.stringify(cLife).includes('姐姐的思考不能落盘') && !JSON.stringify(cLife).includes('T0K'));
 ok('姐姐的会话：听 / 说 / 做，thinking 不要、令牌不出现');
 
-const real = path.join(os.homedir(), '.dsh', 'sessions', '--E-qq-bridge-state-agents--');
+const real = FISH_SESSIONS_DIR;
 const sid = fs.existsSync(real) ? fs.readdirSync(real).find((d) => fs.existsSync(path.join(real, d, 'session.v4.jsonl.zstd'))) : null;
 if (!sid) { console.log('（跳过：这台机器上没有她的会话存档，真数据那组没跑）'); }
 else {

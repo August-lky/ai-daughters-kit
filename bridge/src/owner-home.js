@@ -6,17 +6,17 @@
 //   在家（home.js）：回家待在哪间屋、出门；留字条；写守灯日志；
 //   碰一碰（touch.js）：掖被子、摸摸头、亲额头、抱一下、牵手、靠着……不给能把人弄醒的碰法。
 // 她们去厨房看、看一眼家里、醒来时都知道；睡着没感觉到的，只会发现被子被掖好了。不调模型、不花钱；两个人都一样。
-import { kitchenAction } from './kitchen.js';
+import { kitchenAction, ownerTakeAway } from './kitchen.js';
 import { bathroomAction } from './bathroom.js';
 import { activityAction } from './activity.js';
 import { ownerUmbrella } from './raingear.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { goTo, ownerLeave, writeOwnerNote, writeWatchLog, roomName, HOUSE, HOME_DIR_NAME, ownerHere, ownerCall, realOf } from './home.js';
-import { touch, TOUCH_KINDS } from './touch.js';
+import { touch, TOUCH_KINDS, touchLacks, touchVerb } from './touch.js';
 import { OUTDOOR_TOUCH } from './owner-acts.js';
 
-export const OWNER_TOUCH_KINDS = Object.freeze(['tuck', 'blanket', 'carry', 'pat_head', 'kiss_forehead', 'kiss_cheek', 'hug', 'hold_hand', 'lean', 'ruarua_tail', ...Object.keys(OUTDOOR_TOUCH)]);
+export const OWNER_TOUCH_KINDS = Object.freeze(['tuck', 'blanket', 'carry', 'pat_head', 'kiss_forehead', 'kiss_cheek', 'hug', 'hold_hand', 'lean', 'ruarua_tail', 'ruarua_wings', ...Object.keys(OUTDOOR_TOUCH)]); // 12-16 白珑的翅膀
 // 2026-11-05 老大：「我正在群里和她们聊天，顺势摸了摸头，激活的却是私聊」——老爹 10 分钟内在哪跟她说过话，动静就递到哪；没有才去老爹私聊。
 export const OWNER_TALK_WINDOW_MS = 10 * 60e3;
 /** last：{ key, at } 老爹最近一次说话的地方；fallback：老爹私聊。 */
@@ -34,7 +34,7 @@ const okText = (text) => ({ ok: true, text });
  *   { action: 'heat' | 'eat', what } / { action: 'wash' }（家页上的快捷按钮，等于 kitchen 的同名动作）
  *   { action: 'go', room, why? } / { action: 'leave' }
  *   { action: 'note', text, room? } / { action: 'watchlog', text }
- *   { action: 'touch', to: 'fish' | 'sister', kind }
+ *   { action: 'touch', to: 'fish' | 'sister' | 'sanmei', kind }（2026-12-16 白珑也碰得到：touch.js 认住户表）
  *   { action: 'activity', activity: { action, where?, do?, crop?, dish?, name?, minutes?, count? } }（岛上玩，跟她们同一套）
  *   { action: 'umbrella', do|kind: 'take' | 'back', which|what? }（门厅伞桶里拿一把伞走 / 还回来；which：蓝、红、黑、透明，不填拿黑色大伞）
  * 返回 { ok, text }；做不了的返回 ok:false 和一句原因（不抛）。touchImpl 可注入（测试里不等对方判醒）。
@@ -85,6 +85,11 @@ async function doOwnerAct(root, body = {}, { touchImpl = touch, waitWakeMs = 600
 
       case 'wash': { return okText(kitchenAction(root, 'owner', { action: 'wash' }, opts)); }
 
+      // 2026-12-04 门厅里给他备的东西（保温杯、路上吃的蛋）他拿走了：QQ 说「都拿上了」「保温杯拿走啦」由 owner-arrive.js 同步过来
+      case 'take': { const r = ownerTakeAway(root, { what: clip(body.what, 30) }, opts);
+
+ return { ok: r.taken.length > 0, text: r.text }; }
+
       case 'go': {
         const room = clip(body.room, 20);
 
@@ -122,7 +127,7 @@ async function doOwnerAct(root, body = {}, { touchImpl = touch, waitWakeMs = 600
 
       case 'touch': {
         if (!OWNER_TOUCH_KINDS.includes(body.kind)) return { ok: false, text: `碰法只认：${OWNER_TOUCH_KINDS.join(' / ')}` };
-        if (TOUCH_KINDS[body.kind]?.only && TOUCH_KINDS[body.kind].only !== body.to) return { ok: false, text: '她没有尾巴' };
+        if (touchLacks(body.kind, body.to)) return { ok: false, text: touchLacks(body.kind, body.to) }; // 12-16 尾巴二姐、白珑有，翅膀只有白珑
 
         const r = await touchImpl(root, { from: 'owner', to: body.to, kind: body.kind, room: clip(body.room, 20), waitWakeMs, ...(now ? { now } : {}) });
 
@@ -254,6 +259,8 @@ export function ownerEventOf(body = {}, res = {}, { wasHome = true } = {}) {
 
     case 'offwork': { return { kind: 'home', text: `${O}下班了，在回家路上` }; }
 
+    case 'take': { return { kind: 'home', text: `${O}${String(res.text || '').replace(/^你/, '')}` }; }
+
     case 'umbrella': { const t = String(res.text || '').replace(/^你/, '');
 
  return t ? { kind: 'home', text: `${O}${t}` } : null; }
@@ -273,7 +280,7 @@ export function ownerEventOf(body = {}, res = {}, { wasHome = true } = {}) {
 
       if (!te || te.asleep) return null; // 睡着的不叫，醒来走【碰到你的】
 
-      const verb = TOUCH_KINDS[body.kind]?.verb || '碰了碰你';
+      const verb = touchVerb(body.kind, body.to) || '碰了碰你';
 
       return { kind: 'touch', to: body.to, touchId: te.id, text: `${O}走过来，${verb}` };
     }

@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { bjDay } from './bj-time.js';
+import { isMovedIn, brainDirOf, stateDirOf } from './residents.js';
 
 export const TONGUE_VERSION = 1;
 /** 2026-11-21 舌头接到她们身上（老大：中午妹妹想试试能不能尝出姐姐做的咕噜肉）：厨房回给她的话后面接「嘴里尝到」。false 退回影子（只记不说）。 */
@@ -768,9 +769,10 @@ function notePalate(root, who, what, row, mood) {
 
 function defaultMood(root, who) {
   return import('./mood.js').then(async (M) => {
-    const moodFile = (await import('./brains.js')).brainOf(who === 'sister' ? 'sister' : 'whale').mood; // 2026-11-27 两人都是自己记的心情
+    // 2026-11-27 两人都是自己记的心情；2026-12-16 白珑的在 sanmei/home/脑子/最近/心情.json（她不在 brains.json 里）
+    const moodFile = who === 'sanmei' ? path.join(brainDirOf(root, who), '最近', '心情.json') : (await import('./brains.js')).brainOf(who === 'sister' ? 'sister' : 'whale').mood;
 
-    const stateDir = who === 'sister' ? path.join(root, 'sister', 'state') : path.join(root, 'state');
+    const stateDir = who === 'sanmei' || who === 'sister' ? stateDirOf(root, who) : path.join(root, 'state');
 
     return M.moodSnapshot(M.readMoodWithPush(moodFile, M.moodPushFile(stateDir, who), Date.now()));
   }).catch(() => null);
@@ -836,7 +838,7 @@ export function servedTemp(rec, at) {
  */
 export async function tasteKitchen(root, who, args = {}, resultText = '', deps = {}) {
   try {
-    if (who !== 'fish' && who !== 'sister') return null;
+    if (!isMovedIn(who)) return null; // 2026-12-16 住户表：白珑也尝（她那边的工具进程要调这里才算接上）
 
     const a = args || {};
     const now = deps.now ?? Date.now();
@@ -875,6 +877,23 @@ export async function tasteKitchen(root, who, args = {}, resultText = '', deps =
       if (r) row = { kind: 'eat', what, ...r, ...(rec?.uses?.length && Number(rec.portions) > 1 ? { share: Math.round(1000 / Number(rec.portions)) / 1000 } : {}) }; // 2026-11-26：一锅几份，她吃的是其中一份
     
     break;
+    }
+
+    // 2026-12-11 姐姐信里说：drink 喝了一杯祁门，回来只说「喝了一杯祁门红茶」，嘴里什么味都没有，她没法先尝再开口。
+    // 喝茶、喝汤、喝做好的饮品也尝一口（白水不算味道，不说）。做过的按做的时候的用料和温度算，茶按泡的算。
+    case 'drink': {
+      const what = clip(a.name, 20);
+
+      if (!what || /^[温凉热冰白开直饮]*水$/.test(what)) return null;
+
+      const rec = cookedBook(root).dishes[normName(what)];
+      const r = rec?.uses?.length
+        ? tasteDish(root, what, { uses: rec.uses, how: `${rec.how || ''} ${what}`, tempC: servedTemp(rec, now), drink: true })
+        : tasteDish(root, what, { how: /茶/.test(what) ? '泡' : rec?.how || what, tempC: rec ? servedTemp(rec, now) : null, drink: true });
+
+      if (r) row = { kind: 'drink', what, ...r };
+
+      break;
     }
 
     case 'tea': {

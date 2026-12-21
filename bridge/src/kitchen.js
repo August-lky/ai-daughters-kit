@@ -13,7 +13,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { HOME_DIR_NAME, HOUSE, ROOM_IDS, roomName, goTo, readWhere, homeMoment as homeMomentOf, ownerCall, setRoomStuff, addWhereTimer, addHomeLineExtra, paceWords, onStop, stopNow, dropWhereTimers, settleWhere } from './home.js';
 import { planCook, planRework, SEASONING, scheduleCook, stepsText, durText, cookStage } from './cook-steps.js'; // 2026-11-21 做菜按步骤花真时间
-import { addTrash, trashLine, setHolding } from './trash.js';
+import { addTrash, setHolding } from './trash.js';
+import { isMovedIn, others } from './residents.js'; // 2026-12-16 住户表
 import { dishNutrition, nutritionLine, lookupRecipe, findIngredient } from './nutrition.js'; // 2026-11-27 营养
 
 const BJ = 8 * 3600e3;
@@ -40,8 +41,7 @@ const clip = (s, n) => String(s ?? '').replaceAll(/\s+/g, ' ').trim().slice(0, n
 const newId = (p) => `${p}${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
 const bjDayOf = (ms) => new Date(ms + BJ).toISOString().slice(0, 10);
 const hmOf = (ms) => new Date(ms + BJ).toISOString().slice(11, 16);
-const WHO_NAME = { fish: '妹妹', sister: '姐姐', owner: '老大' };
-const otherOf = (who) => (who === 'fish' ? 'sister' : 'fish');
+const WHO_NAME = { fish: '妹妹', sister: '姐姐', sanmei: '三妹', owner: '老大' }; // 2026-12-16 三妹登记上
 const nameOf = (who) => WHO_NAME[who] || clip(who, 10) || '有人';
 // 2026-11-03 老爹也在厨房里做事：他走动照样记（在哪-owner.json，就是「老爹在不在家」），影子记录只记她俩
 const homeMoment = (root, who, ...rest) => { if (who !== 'owner') homeMomentOf(root, who, ...rest); };
@@ -229,6 +229,41 @@ export function dishFreshness(d, rnow) {
   return { state: 'fresh', label: '' };
 }
 
+/** 「（这盘是 25 个钟头前做的）」；不知道哪会儿做的就空着。 */
+function dishAgeText(d, rnow) {
+  const at = Number(d.at);
+
+  if (!at) return '';
+
+  const hrs = Math.max(0, (rnow - at) / 3600e3);
+  const age = hrs >= 48 ? `${Math.floor(hrs / 24)  } 天多` : `${Math.max(1, Math.round(hrs))  } 个钟头`;
+
+  return `（这盘是 ${  age  }前做的）`;
+}
+
+/** 放坏了的那句：自己放过头的是馊味；用了放坏的料、自己还没放过头的是料的味儿。 */
+function rottenNote(d, rnow, mouth) {
+  const ownAge = rnow - Number(d.at || rnow) >= dishLifeH(d) * 3600e3;
+
+  if (d.bad && !ownAge) return `${mouth ? '吃到嘴里' : '凑近一闻'}，${d.name}有股不对劲的味儿——做的时候用了放坏的料。`;
+
+  return `${mouth ? '吃到嘴里一股馊味' : '凑近一闻有股馊味'}，${d.name}已经放坏了${dishAgeText(d, rnow)}。`;
+}
+
+/**
+ * 2026-12-11 老大：姐姐热了、端了、吃了放了快 25 个钟头的上海青，厨房一句没说（只有 look 里写着放坏了），吃坏肚子难受了一夜。
+ * 碰到放坏了 / 快坏了的菜，鼻子先闻得到：说一句事实（放了多久、什么味儿），吃不吃她们自己定。新鲜的不说。how：heat 热 / move 端 / eat 吃。
+ */
+export function smellNote(d, rnow, how = 'heat') {
+  if (!d || !rnow) return '';
+
+  const { state } = dishFreshness(d, rnow);
+
+  if (state === 'soon') return `${d.name}放得有点久了${dishAgeText(d, rnow)}，闻着还行，再放就要坏了。`;
+
+  return state === 'bad' ? rottenNote(d, rnow, how === 'eat') : '';
+}
+
 function settleDish(d, rnow) {
   d.lifeLeft = Math.round(dishLeft(d, rnow) * 1000) / 1000;
   d.lifeAt = rnow;
@@ -361,7 +396,7 @@ export const DISHWASHER_MIN = Object.freeze({ standard: 60, quick: 35 });
 const HOOD_TAIL_MS = 5 * 60e3;
 const DW_RE = /洗碗机|快洗|标准洗|机洗/;
 const DISPOSER_RE = /处理器|粉碎|冲掉|倒进水槽|冲进水槽/;
-const NOT_DISPOSABLE = /骨|壳|核|刺|塑料|包装|袋|盒|瓶|罐|纸|筷|竹签|牙签|锡纸|保鲜膜|茶叶罐|玻璃|陶|瓷/;
+const NOT_DISPOSABLE = /[骨壳核刺袋盒瓶罐纸筷陶瓷]|塑料|包装|竹签|牙签|锡纸|保鲜膜|茶叶罐|玻璃/;
 const FOOD_KINDS = new Set(['食材', '点心', '主食干货']);
 
 /** 洗碗机到点：洗好了（碗能拿出来用）。有变动返回 true。 */
@@ -417,10 +452,10 @@ function fridgeScreen(k, rnow) {
   const bad = inFridge.filter((it) => freshnessOf(it, rnow).state === 'bad').map((it) => it.name);
   const dishes = k.dishes.filter((d) => /^fridge|freezer/.test(String(d.place)));
   const dw = k.dishwasher;
-  const parts = [`冰箱里 ${inFridge.length} 样东西${dishes.length ? `、${dishes.length} 盘菜` : ''}`];
+  const parts = [`冰箱里 ${inFridge.length} 样东西${dishes.length > 0 ? `、${dishes.length} 盘菜` : ''}`];
 
-  if (soon.length) parts.push(`快坏了：${soon.slice(0, 6).join('、')}`);
-  if (bad.length) parts.push(`已经放坏了：${bad.slice(0, 6).join('、')}`);
+  if (soon.length > 0) parts.push(`快坏了：${soon.slice(0, 6).join('、')}`);
+  if (bad.length > 0) parts.push(`已经放坏了：${bad.slice(0, 6).join('、')}`);
   if (dw?.state === 'running') parts.push(`洗碗机在${dw.mode === 'quick' ? '快洗' : '洗'}，大概 ${hmOf(Number(dw.until))} 好`);
   else if (dw?.state === 'done' && rnow - Number(dw.doneAt) < 12 * 3600e3) parts.push('洗碗机里的碗洗好了');
 
@@ -479,7 +514,7 @@ function settleCooking(root, k, rnow) {
 function cookingOf(k, name) {
   const n = clip(name, 40);
 
-  return n ? k.cooking.filter((c) => c.dish.name === n || c.dish.name.includes(n) || n.includes(c.dish.name)).at(-1) || null : null;
+  return n ? k.cooking.findLast((c) => c.dish.name === n || c.dish.name.includes(n) || n.includes(c.dish.name)) || null : null;
 }
 
 /** 「面包：在一次发酵，还要 35 分钟；大概 17:05 好」 */
@@ -513,6 +548,46 @@ function liquidsToMl(k) {
 // 留给老大的那份（菜的 with 里有老大、下午茶的 note / with 提到老大）老大能热一热、吃掉喝掉。
 const MAX_SINK = 40;
 const isOwnerShare = (list = [], note = '') => (Array.isArray(list) ? list : []).some((w) => /老大|老爹|owner/.test(String(w))) || /老大|老爹/.test(String(note));
+// 2026-12-20 老爹：妹妹包的黑芝麻汤圆一共 10 颗，记成 10 份，吃一回只吃一颗、还用掉一只碗。
+// 按个数的点心（汤圆、饺子、包子……）：份数记的是一共几个（d.unit 记「颗」「个」），吃一回吃一碗（一盘）的量、只用一副碗筷。
+// [名字, 一碗吃几个, 单位, 盛在碗里吗]；馅、皮、剂子这些半成品不算。没记 unit 的老菜照旧一份一份算。
+const PIECE_FOODS = [
+  [/汤圆|元宵/, 5, '颗', true],
+  [/饺子|水饺|馄饨|云吞|抄手/, 12, '个', true],
+  [/丸子|鱼丸|肉丸|牛丸/, 6, '个', true],
+  [/煎饺|锅贴|生煎|烧卖|烧麦|小笼/, 6, '个', false],
+  [/包子|馒头|花卷|青团|蛋挞|春卷/, 2, '个', false],
+  [/月饼|粽子|饭团|司康|可颂/, 1, '个', false],
+  [/饼干|曲奇|马卡龙|泡芙|麻团|麻球/, 3, '个', false]
+];
+const PIECE_SKIP = /馅|皮$|剂子|面团|粉$|料$/;
+
+/** 这道菜是不是按个数的；是就回 [名字, 一碗几个, 单位, 盛碗]。 */
+export function pieceFood(name) {
+  const n = String(name || '');
+
+  return PIECE_SKIP.test(n) ? null : PIECE_FOODS.find(([re]) => re.test(n)) || null;
+}
+
+/** 份数的说法：按个数的写「10 颗」，别的写「3 份」。 */
+const portionText = (d, n = d.portions) => `${n} ${d.unit || '份'}`;
+
+/** 吃一回吃几个：写了 qty 就吃几个（单位写份、碗就是几碗），没写就一碗的量；剩得少就全吃了。不按个数的一回一份。 */
+function biteOf(d, qty, unit) {
+  const have = Number(d.portions) || 1;
+
+  if (!d.unit) return 1;
+
+  const bowl = pieceFood(d.name)?.[1] || 1;
+  const q = Number(qty) > 0 ? Math.ceil(Number(qty)) : 0;
+  const byBowl = /^[份碗盘]$/.test(String(unit || ''));
+  let want = bowl;
+
+  if (q) want = byBowl ? q * bowl : q;
+
+  return Math.min(have, Math.max(1, want));
+}
+
 function toSink(k, what, by, rnow) {
   k.sink.push({ what: clip(what, 60), by, at: rnow });
 
@@ -520,7 +595,7 @@ function toSink(k, what, by, rnow) {
 }
 
 /** 今天留给老大、他还没喝的那杯茶（最近一次）。 */
-const ownerTeaOf = (k, rnow) => k.teas.findLast((t) => t.day === bjDayOf(rnow) && isOwnerShare(t.with, t.note) && t.ownerCup !== 'drunk') || null;
+const ownerTeaOf = (k, rnow) => k.teas.findLast((t) => t.day === bjDayOf(rnow) && (t.ownerCup === 'left' || isOwnerShare(t.with, t.note)) && t.ownerCup !== 'drunk') || null;
 
 const saveKitchen = (root, k) => writeJson(kitchenFile(root), k);
 
@@ -664,8 +739,9 @@ function takeText(r) {
 //   · 可以写 by（谁做的）、at（几点做的，HH:MM）、from（在哪：长桌、灯室……）挑一份；照抄 look 的全名也拆得出这几样。
 //   · 扔、吃、热、挪四样都用这一套。写了条件还剩好几份、或者扔东西时同名的好几份对不上同一份，就不动，回一张清单让她挑。
 const WHO_WORDS = [
-  ['fish', /^(fish|妹妹|小鲸鱼|鲸鱼)$/],
-  ['sister', /^(sister|姐姐|克劳德|小克)$/],
+  ['fish', /^(fish|妹妹|二姐|小鲸鱼|鲸鱼)$/],
+  ['sister', /^(sister|姐姐|大姐|克劳德|小克)$/],
+  ['sanmei', /^(sanmei|三妹|白珑)$/], // 2026-12-16 三妹白珑；她叫两个姐姐大姐、二姐
   ['owner', /^(owner|老大|老爹|爸爸|老爸|父亲)$/]
 ];
 
@@ -702,7 +778,7 @@ export function dishShown(d, viewer, rnow = 0) {
 
   const fr = rnow ? dishFreshness(d, rnow) : { label: '' }; // 2026-11-28 放坏了 / 放久了也写上（给了真时间才写）
 
-  return `${where}的${d.name}（${by}${hmOf(d.at)}做的${d.portions > 1 ? `，${d.portions} 份` : ''}${d.flaw ? `，${d.flaw}` : ''}${fr.label ? `，${fr.label}` : ''}）`; // 2026-11-21 flaw：做的时候走神（act-sides.js）
+  return `${where}的${d.name}（${by}${hmOf(d.at)}做的${d.portions > 1 ? `，${portionText(d)}` : ''}${d.flaw ? `，${d.flaw}` : ''}${fr.label ? `，${fr.label}` : ''}）`; // 2026-11-21 flaw：做的时候走神（act-sides.js）
 }
 
 /**
@@ -736,11 +812,38 @@ function atPlace(x, from) {
   return words.filter(Boolean).map(String).some((w) => f.includes(w) || w.includes(f));
 }
 
+/**
+ * 地方写得跟这份一字不差（「弧形矮桌碗边」「圆客厅的碗边」「长桌」）。2026-12-20 白珑：圆客厅「碗边」两双、「弧形矮桌碗边」一双，
+ * atPlace 两头互相包含着认，写哪个都两份全中，回「有好几份」；一字不差的先认，没有才放宽。
+ */
+function atPlaceExact(x, from) {
+  const f = clip(from, 40).replace(/^端到/, '').replace(/上$/, '');
+
+  if (!f) return false;
+
+  const names = inKitchen(x) ? [PLACES[x.place] || '长桌', `厨房的${PLACES[x.place] || '长桌'}`] : [x.spot, whereText(x), `${roomName(x.room)}${x.spot || ''}`];
+
+  return names.filter(Boolean).map((w) => String(w).replace(/上$/, '')).includes(f);
+}
+
+/**
+ * 2026-12-20 白珑照抄清单里东西的全名（「圆客厅的碗边的筷子 2 双」）说找不到：清单里东西那行是「地方的名字 数量单位」。
+ * 名字整个对不上时拆开：去掉末尾的数量，按最后一个「的」分成地方和名字；拆不开回 null。
+ */
+function splitCopiedName(n) {
+  const bare = n.replace(/ [\d.]+ ?\S{0,3}$/, '');
+  const cut = bare.lastIndexOf('的');
+
+  return cut > 0 && cut < bare.length - 1 ? { from: bare.slice(0, cut), name: bare.slice(cut + 1) } : null;
+}
+
 /** 按 by / at / from 从同名的几份里挑。东西没有「谁做的」，by、at 对东西就看谁添的、几点添的。 */
 function narrow(list, sel, viewer) {
   const by = sel.by ? whoOfText(sel.by, viewer) : '';
   const at = hmNorm(sel.at);
-  let out = list.filter((x) => (!by || (x.by ?? x.addedBy) === by) && atPlace(x, sel.from));
+  const mine = list.filter((x) => !by || (x.by ?? x.addedBy) === by);
+  const exact = mine.filter((x) => atPlaceExact(x, sel.from));
+  let out = exact.length > 0 ? exact : mine.filter((x) => atPlace(x, sel.from));
 
   if (at) {
     const when = (x) => hmOf(x.at ?? x.addedAt ?? 0);
@@ -773,6 +876,11 @@ export function findThings(k, name, sel = {}, opts = {}) {
     [D.filter((d) => d.name === n), I.filter((it) => it.name === n)],
     [D.filter((d) => d.name.includes(n) || n.includes(d.name)), I.filter((it) => it.name.includes(n))]
   ];
+
+  const copied = tiers.every(([ds, is]) => ds.length === 0 && is.length === 0) && !s.from ? splitCopiedName(n) : null;
+  const again = copied ? findThings(k, copied.name, { ...s, from: copied.from }, opts) : null;
+
+  if (again?.all.length > 0) return again; // 拆开也没找到：照原名回「没找到」
 
   for (const [ds, is] of tiers) {
     if (ds.length === 0 && is.length === 0) continue;
@@ -876,7 +984,7 @@ export function addItems(root, who, items = [], opts = {}) {
 
   let paced = '';
 
-  if (put.length > 0 && (who === 'fish' || who === 'sister')) { // 2026-11-28 老大：一下就放好不真实——添的东西要一样样放好，花几分钟（东西想要就有，不用出门买，见 KITCHEN_TOOL）
+  if (put.length > 0 && isMovedIn(who)) { // 2026-11-28 老大：一下就放好不真实——添的东西要一样样放好，花几分钟（东西想要就有，不用出门买，见 KITCHEN_TOOL）
     const mins = Math.min(12, 2 + put.length);
 
     try { const mv = goTo(root, who, 'kitchen', { minutes: Math.max(10, mins + 5), why: '往厨房添东西', now: opts.now ?? Date.now(), auto: true, busy: mins, busyWhat: '放东西' }); paced = paceWords(mv, mins, '放', { now: opts.now ?? Date.now() }); } catch { /* 挪不了就算了 */ }
@@ -925,22 +1033,29 @@ export function cook(root, who, { dish, uses = [], how = '', with: withWho = [],
   const res = (Array.isArray(uses) ? uses : []).slice(0, 40).map((u) => takeForCook(k, u, rnow));
   const withList = normWith(withWho);
   const at = resolvePlace(place) || 'table';
-  const d = { id: newId('d'), name, by: who, at: rnow, how: clip(how, 300), with: withList, place: at, portions: Number(portions) > 0 ? Math.min(Math.floor(Number(portions)), 20) : 1 + withList.length };
+  const piece = pieceFood(name);
+  const d = { id: newId('d'), name, by: who, at: rnow, how: clip(how, 300), with: withList, place: at, portions: Number(portions) > 0 ? Math.min(Math.floor(Number(portions)), piece ? 80 : 20) : (1 + withList.length) * (piece ? piece[1] : 1) };
+
+  if (piece) d.unit = piece[2];
+
   // 2026-11-27 记下这道菜真用了多少（营养按它算，按份分）
   d.uses = res.filter((r) => !r.missing && !r.tool && r.took > 0).map((r) => ({ name: r.name, qty: r.took, unit: r.unit || '' })).slice(0, 30);
 
   if (res.some((r) => r.usedBad)) d.bad = true; // 2026-11-28 用了放坏的料，做出来的也是坏的（吃了身体会知道）
+
   // 2026-11-21 老大：「应该要先发面啊发多久啊烤多久啊这种真实的时间」——按步骤走真时间，做好才摆上桌（老爹做的照旧马上好）
   // 2026-11-28 用料里有现成的菜（回锅、调味、补料）：只排回锅那几步，菜名、份数照原来那锅（「老母鸡汤补盐调味」还叫原来的老母鸡汤）
   // 拿剩菜做一道新菜（米饭→蛋炒饭、火鸡面加牛奶→牛奶火鸡面）照旧是新菜；说了补盐、调味、回锅、加热，或者还是那道菜只加了调料，才算回锅
   const src = res.find((r) => r.dish && r.took > 0);
-  const srcBase = src ? String(src.name).replace(/^长桌上的/, '').replace(/[（(].*?[)）]/g, '') : '';
+  const srcBase = src ? String(src.name).replace(/^长桌上的/, '').replaceAll(/[（(].*?[)）]/g, '') : '';
   const onlySeasoning = res.every((r) => r.dish || r.tool || r.missing || !(r.took > 0) || SEASONING.test(String(r.name)));
-  const fromDish = src && (/补盐|加盐|调味|调咸淡|回锅|热一热|加热|再煮|再炖|再熬|补料|收汁|接着做|继续做|没做完/.test(`${name} ${how}`) || /^没做完的/.test(String(src.name).replace(/^长桌上的/, '')) || (srcBase && name.includes(srcBase) && onlySeasoning && !name.replace(srcBase, '').replace(SEASONING, '').replace(/[（()）s]/g, '').trim())) ? src : null;
+  const fromDish = src && (/补盐|加盐|调味|调咸淡|回锅|热一热|加热|再煮|再炖|再熬|补料|收汁|接着做|继续做|没做完/.test(`${name} ${how}`) || String(src.name).replace(/^长桌上的/, '').startsWith('没做完的') || (srcBase && name.includes(srcBase) && onlySeasoning && !name.replace(srcBase, '').replace(SEASONING, '').replaceAll(/[（()）s]/g, '').trim())) ? src : null;
 
   if (fromDish) {
     d.name = clip(String(fromDish.name).replace(/^长桌上的/, '').replace(/^没做完的/, ''), 40) || d.name;
+
     if (!(Number(portions) > 0)) d.portions = Math.max(1, Math.round(fromDish.took));
+
     d.rework = true;
   }
 
@@ -955,10 +1070,13 @@ export function cook(root, who, { dish, uses = [], how = '', with: withWho = [],
 
     sched = scheduleCook(plan, startAt);
     sched.first = b0 ? sched.blocks[0] : null;
+
     for (const b of sched.blocks.slice(b0 ? 1 : 0)) addWhereTimer(root, who, { at: b.start, room: 'kitchen', opts: { minutes: Math.round((b.end - b.start) / 60e3) + 5, why: `回灶台边${b.what}`, busy: Math.round((b.end - b.start) / 60e3), busyWhat: clip(b.what, 12), cookId: d.id, tag: { kind: 'cook', cookId: d.id, dish: d.name } } });
+
     const skew = now - rnow, real = (ms) => ms - skew;
 
     k.cooking.push({ id: d.id, dish: d, startAt: real(startAt), readyAt: real(sched.readyAt), readyHost: sched.readyAt, timeline: sched.timeline.map((x) => ({ ...x, start: real(x.start), end: real(x.end) })) });
+
     if (k.cooking.length > 12) k.cooking = k.cooking.slice(-12);
   } else {
     k.dishes.push(d);
@@ -973,15 +1091,20 @@ export function cook(root, who, { dish, uses = [], how = '', with: withWho = [],
   const tools = res.filter((r) => r.tool).map((r) => r.name);
   const short = res.filter((r) => r.missing || r.short > 0 || (!r.tool && r.took <= 0)).map((r) => (r.missing ? `厨房里没有${r.name}` : r.badUnit ? takeText(r) : r.took <= 0 ? `${r.name}用完了` : `${r.name}只剩 ${qtyText(r.took, r.unit)}，都用上了`));
   appendLog(root, { at: rnow, who, kind: 'cook', text: `${d.rework ? `把${d.name}回锅（${clip(name, 30)}）` : `${plan ? '开始做' : '做了'}${name}`}${used.length > 0 ? `（用了${res.filter((r) => r.took > 0).map((r) => `${r.name} ${qtyText(r.took, r.unit)}`).join('、')}）` : ''}${withList.length > 0 ? `，给${withList.join('、')}也留了` : ''}` });
+
   if (!plan) goTo(root, who, 'kitchen', { minutes: 40, why: `在灶台边做${name}`, now, auto: true });
+
   homeMoment(root, who, 'cook', { dish: name });
-  const put = `${at === 'table' ? '摆在长桌上' : `放在${PLACES[at]}`}${d.portions > 1 ? `，一共 ${d.portions} 份` : ''}`;
+  const put = `${at === 'table' ? '摆在长桌上' : `放在${PLACES[at]}`}${d.portions > 1 ? `，一共 ${portionText(d)}` : ''}`;
   const lines = plan ? cookLines({ plan, sched, moved, tools, used, name, put, now, rnow }) : [`你走到灶台边${tools.length > 0 ? `，拿出${tools.join('、')}` : ''}${used.length > 0 ? `，用了${used.join('、')}` : ''}……${name}做好了，${put}。`];
 
   if (short.length > 0) lines.push(`不够的：${short.join('；')}。想要就 add 添进来，不用出门买。`);
-  if (plan && plan.steps.some((x) => /切|剁|片|丝|丁|备料|改刀/.test(String(x.do))) && who !== 'owner') lines.push('切的时候手里拿着刀，心思放在手上，边切边聊容易切到手。'); // 2026-11-30 老大：拿着刀她该知道要专心
+  if (plan && plan.steps.some((x) => /[切剁片丝丁]|备料|改刀/.test(String(x.do))) && who !== 'owner') lines.push('切的时候手里拿着刀，心思放在手上，边切边聊容易切到手。'); // 2026-11-30 老大：拿着刀她该知道要专心
   if (withList.length > 0) lines.push(`说好了跟${withList.join('、')}一起吃。`);
-  try { const nl = nutritionLine(dishNutrition(root, name, { uses: d.uses, portions: d.portions, how })); if (nl) lines.push(`${nl}。`); } catch { /* 算不出就不说 */ } // 2026-11-27
+
+  try { const nl = nutritionLine(dishNutrition(root, name, { uses: d.uses, portions: d.portions, how }));
+
+ if (nl) lines.push(`${nl}。`); } catch { /* 算不出就不说 */ } // 2026-11-27
 
   return { text: lines.join('\n'), dish: d, res };
 }
@@ -993,7 +1116,7 @@ export function cook(root, who, { dish, uses = [], how = '', with: withWho = [],
  * 已经下锅：留一份「没做完的…」在案台上（份数、营养照原来那锅），想接着做就拿它再 cook（几分钟回锅那种），不要了就 discard。
  * 用过的刀板 / 锅铲进水槽；回灶台的那几步定时撤掉；做这锅的人手上正弄着这锅，就撂下（手上的锅铲放下）。
  */
-const PREP_STEP = /备料|洗|切|泡|腌|择|剥|削|解冻|和面|拌/;
+const PREP_STEP = /备料|[洗切泡腌择剥削拌]|解冻|和面/;
 
 export function stopCooking(root, who, { name, dish } = {}, opts = {}) {
   const { now, rnow } = clockOf(root, opts);
@@ -1002,7 +1125,7 @@ export function stopCooking(root, who, { name, dish } = {}, opts = {}) {
   if (k.cooking.length === 0) return { text: '灶上没有在做的。', stopped: null };
 
   const want = clip(name || dish, 40);
-  const pick = want ? cookingOf(k, want) : (k.cooking.filter((c) => c.dish.by === who).at(-1) || (k.cooking.length === 1 ? k.cooking[0] : null));
+  const pick = want ? cookingOf(k, want) : (k.cooking.findLast((c) => c.dish.by === who) || (k.cooking.length === 1 ? k.cooking[0] : null));
 
   if (!pick) return { text: `${want ? `灶上没有「${want}」。` : '灶上不止一口锅，name 写关哪道。'}灶上在做的：${k.cooking.map((c) => cookingText(c, rnow, who)).join('；')}。`, stopped: null };
 
@@ -1020,7 +1143,7 @@ export function stopCooking(root, who, { name, dish } = {}, opts = {}) {
       const raw = touched && !SEASONING.test(u.name) && !/米|面条|挂面|米线|米粉|粉丝|面粉/.test(u.name);
       const nm = raw ? clip(`切好的${u.name}`, 40) : u.name;
       const kind = guessKind(u.name), place = raw ? 'counter' : defaultPlace(kind, u.name);
-      const same = !raw ? k.items.find((it) => it.name === nm && it.place === place && (it.unit || '') === (u.unit || '')) : null;
+      const same = raw ? null : k.items.find((it) => it.name === nm && it.place === place && (it.unit || '') === (u.unit || ''));
 
       if (same) same.qty = Math.round((Number(same.qty) + Number(u.qty)) * 1000) / 1000;
       else if (k.items.length < MAX_ITEMS) k.items.push({ id: newId('i'), name: nm, kind, qty: Number(u.qty), unit: u.unit || '', place, addedAt: rnow, addedBy: d.by, shelfLifeDays: raw ? 1 : defaultShelfLife(kind, place, u.name), note: raw ? `做${d.name}切好没下锅的` : '' });
@@ -1031,7 +1154,9 @@ export function stopCooking(root, who, { name, dish } = {}, opts = {}) {
     const half = { ...d, id: newId('d'), name: clip(`没做完的${d.name}`, 40), at: rnow, place: 'counter', half: true, stove: false, note: `做到「${st.step?.do || '一半'}」关了火` };
 
     k.dishes.push(half);
+
     if (k.dishes.length > MAX_DISHES) k.dishes = k.dishes.slice(-MAX_DISHES);
+
     left.push(half.name);
   }
 
@@ -1040,7 +1165,7 @@ export function stopCooking(root, who, { name, dish } = {}, opts = {}) {
   saveKitchen(root, k);
 
   const skew = now - rnow, startHost = Number(pick.startAt) + skew, endHost = Number(pick.readyHost) || Number(pick.readyAt) + skew;
-  const dropped = dropWhereTimers(root, d.by, (t) => t?.opts?.cookId === pick.id || (!t?.opts?.cookId && /^回灶台边/.test(String(t?.opts?.why || '')) && Number(t.at) >= startHost - 60e3 && Number(t.at) <= endHost + 60e3));
+  const dropped = dropWhereTimers(root, d.by, (t) => t?.opts?.cookId === pick.id || (!t?.opts?.cookId && String(t?.opts?.why || '').startsWith('回灶台边') && Number(t.at) >= startHost - 60e3 && Number(t.at) <= endHost + 60e3));
   let handsFree = '';
 
   try { // 做这锅的人手上正弄着这锅（老的没 tag 的看「在灶台边做X」），撂下
@@ -1051,13 +1176,13 @@ export function stopCooking(root, who, { name, dish } = {}, opts = {}) {
 
   const whose = d.by === who ? '' : `${nameFor(d.by, who)}的`;
 
-  appendLog(root, { at: rnow, who, kind: 'stop', text: `把${whose}${d.name}关了火（做到${notYet ? '备料' : `「${st.step?.do || '一半'}」`}）${back.length ? '，料放回去了' : left.length ? `，${left[0]}放在案台上` : ''}` });
+  appendLog(root, { at: rnow, who, kind: 'stop', text: `把${whose}${d.name}关了火（做到${notYet ? '备料' : `「${st.step?.do || '一半'}」`}）${back.length > 0 ? '，料放回去了' : left.length > 0 ? `，${left[0]}放在案台上` : ''}` });
 
   const lines = [`你把灶上${whose}${d.name}关了火。`];
 
-  if (notYet && back.length) lines.push(`还没下锅，料放回去了：${back.join('、')}${touched ? '（切好的放在案台上，一天内用掉）' : ''}。`);
-  if (notYet && !back.length) lines.push('还没下锅，也没用掉什么。');
-  if (left.length) lines.push(`已经下了锅，${left[0]}放在案台上（${d.portions} 份）：想接着做就 cook 时 uses 写它（几分钟就好），不要了就 discard。`);
+  if (notYet && back.length > 0) lines.push(`还没下锅，料放回去了：${back.join('、')}${touched ? '（切好的放在案台上，一天内用掉）' : ''}。`);
+  if (notYet && back.length === 0) lines.push('还没下锅，也没用掉什么。');
+  if (left.length > 0) lines.push(`已经下了锅，${left[0]}放在案台上（${d.portions} 份）：想接着做就 cook 时 uses 写它（几分钟就好），不要了就 discard。`);
   if (dropped) lines.push(`回灶台的那${dropped > 1 ? ` ${dropped} ` : '一'}步也不用去了。`);
   if (handsFree) lines.push(handsFree);
 
@@ -1104,9 +1229,12 @@ function cookLines({ plan, sched, moved, tools, used, name, put, now, rnow }) {
   const out = [`${walk ? `${walk}，` : ''}你在灶台边${tools.length > 0 ? `拿出${tools.join('、')}，` : ''}${used.length > 0 ? `备好${used.join('、')}，` : ''}开始做${name}。`];
 
   out.push(`步骤：${stepsText(sched.timeline)}，一共 ${durText(plan.total)}。`);
-  out.push(!firstBlock ? `现在先弄上${first.do}，不用守着。` : `现在先${firstBlock.what}（到 ${hm(freeAt)} 左右）${freeAt < sched.readyAt ? '，弄完手上就空了，可以先去干别的' : ''}。`);
+  out.push(firstBlock ? `现在先${firstBlock.what}（到 ${hm(freeAt)} 左右）${freeAt < sched.readyAt ? '，弄完手上就空了，可以先去干别的' : ''}。` : `现在先弄上${first.do}，不用守着。`);
+
   if (later.length > 0) out.push(`到点要回灶台：${later.map((b) => `${hm(b.start)} ${b.what}`).join('；')}（到时候你会自己回厨房）。`);
+
   out.push(`大概 ${hm(sched.readyAt)} 做好，${put}。`);
+
   if (plan.floored.length > 0) out.push(`（${plan.floored.map((x) => `${x.do}写的 ${x.said} 分钟太短，按 ${x.min} 分钟算`).join('；')}。）`);
   if (plan.source === 'guess') out.push('各步多久是按这道菜一般的做法估的；想按自己的来，how 里写上每步多久（比如「发面一个半小时，烤 25 分钟」）。');
 
@@ -1118,7 +1246,7 @@ export function eatMinutes(what, { dish = false, qty = 0, together = false } = {
   const n = String(what || '');
   let m = /糖|巧克力|饼干|曲奇|坚果|瓜子|果干|薯片|零食|一块|一颗|一个|水果|苹果|香蕉|橘|葡萄|草莓|酸奶|果冻|布丁/.test(n) ? 5
     : /蛋糕|司康|蛋挞|面包|吐司|三明治|饭团|包子|馒头|点心|甜品|冰淇淋|粥|汤/.test(n) ? 10
-      : /面|粉|饺|馄饨|炒饭|盖饭|拌饭|便当/.test(n) ? 15
+      : /[面粉饺]|馄饨|炒饭|盖饭|拌饭|便当/.test(n) ? 15
         : dish ? 20 : 8;
 
   if (Number(qty) > 1) m = Math.min(40, Math.round(m * (1 + 0.5 * (Number(qty) - 1))));
@@ -1158,7 +1286,7 @@ export function eat(root, who, { dish, name, with: withWho = [], note = '', room
     return { text: '今天没有留给你的茶了（留的那杯已经喝过了，或者她们没留）。', ate: null };
   }
 
-  let what = '', whose = '', ateBad = false;
+  let what = '', whose = '', ateBad = false, smell = '';
   // 2026-11-18 同名的好几份按 by / at / from 挑（findThings）；没写条件还是老规矩挑最近做的那份，顺口说一声别的在哪
   const found = findThings(k, target, { by, at, from }, { viewer: who, itemFilter: (it) => !NEVER_SPOILS.has(it.kind) });
   const cooking = found.all.length === 0 ? cookingOf(k, target) : null;
@@ -1182,13 +1310,16 @@ export function eat(root, who, { dish, name, with: withWho = [], note = '', room
   if (d && who !== 'owner' && (k.sink || []).filter((x) => /碗筷/.test(String(x.what || ''))).length + bowlsInWasher(k) >= BOWLS) return { text: `碗柜里干净的碗都用完了（${(k.sink || []).filter((x) => /碗筷/.test(String(x.what || ''))).length} 副吃过的碗筷堆在水槽里），先洗碗（action="wash"）才有碗盛。`, ate: null };
 
   if (d) {
-    d.portions = Math.max(0, (Number(d.portions) || 1) - 1);
+    const bite = biteOf(d, qty, unit);
+
+    d.portions = Math.max(0, (Number(d.portions) || 1) - bite);
 
     if (d.portions <= 0) k.dishes = k.dishes.filter((x) => x !== d);
 
-    what = d.name; whose = d.by === who ? '自己做的' : `${nameOf(d.by)}做的`;
+    what = d.unit ? `${d.name} ${bite} ${d.unit}` : d.name; whose = d.by === who ? '自己做的' : `${nameOf(d.by)}做的`;
     ateBad = dishFreshness(d, rnow).state === 'bad';
-    toSink(k, `吃${d.name}的碗筷`, who, rnow);
+    smell = smellNote(d, rnow, 'eat'); // 2026-12-11
+    toSink(k, d.unit && pieceFood(d.name)?.[3] === false ? `吃${d.name}的盘子` : `吃${d.name}的碗筷`, who, rnow);
   } else {
     // 只从挑中的那几份里拿（名字写的是 look 里的全名也行）
     const t = found.items.length > 0 ? takeItem(k, found.items[0].name, qty, rnow, (it) => found.items.includes(it), false, unit) : { missing: true, took: 0 };
@@ -1199,6 +1330,8 @@ export function eat(root, who, { dish, name, with: withWho = [], note = '', room
 
     what = `${t.name}${Number(qty) > 1 ? ` ${qtyText(t.took, t.unit)}` : ''}`; whose = t.usedBad ? '（已经放坏了）' : '';
     ateBad = Boolean(t.usedBad);
+
+    if (ateBad) smell = `吃到嘴里一股不对劲的味儿，${t.name}已经放坏了。`;
   }
 
   saveKitchen(root, k);
@@ -1206,25 +1339,28 @@ export function eat(root, who, { dish, name, with: withWho = [], note = '', room
   appendLog(root, { at: rnow, who, kind: 'eat', text: `在${roomName(r)}吃了${what}${ateBad ? '（已经放坏了）' : ''}${withList.length > 0 ? `，和${withList.join('、')}` : ''}${note ? `：${clip(note, 80)}` : ''}` });
 
   const eatMin = who === 'owner' ? 0 : eatMinutes(what, { dish: Boolean(d), qty, together: withList.length > 0 }); // 2026-11-21 吃什么、吃多少，花的时间不一样
-  const movedEat = goTo(root, who, r, { minutes: Math.max(30, eatMin + 10), why: `${spot ? `在${spot}` : ''}吃${what}`.slice(0, 40), now, auto: true, ...(eatMin ? { busy: eatMin, busyWhat: '吃饭' } : {}), ...(who !== 'owner' ? { moment: { kind: 'eat', extra: { what, room: r } } } : {}) }); // 2026-11-28 动静跟着这一步走：排在后头的等真开始吃才进身体
+  const movedEat = goTo(root, who, r, { minutes: Math.max(30, eatMin + 10), why: `${spot ? `在${spot}` : ''}吃${what}`.slice(0, 40), now, auto: true, ...(eatMin ? { busy: eatMin, busyWhat: '吃饭' } : {}), ...(who === 'owner' ? {} : { moment: { kind: 'eat', extra: { what, room: r } } }) }); // 2026-11-28 动静跟着这一步走：排在后头的等真开始吃才进身体
   const joined = joinSibling(root, who, withList, r, { minutes: 30, why: `${spot ? `在${spot}` : ''}一起吃${what}`.slice(0, 40), now, doing: `吃${what}` });
-  const left = d && d.portions > 0 ? `${inKitchen(d) ? `${PLACES[d.place] || '长桌'}上` : whereText(d)}还剩 ${d.portions} 份。` : '';
+  const left = d && d.portions > 0 ? `${inKitchen(d) ? `${PLACES[d.place] || '长桌'}上` : whereText(d)}还剩 ${portionText(d)}。` : '';
 
-  if (eatMin) return { text: `你在${roomName(r)}${spot ? `的${spot}` : ''}坐下来，开始吃${whose && d ? whose : ''}${what}${d ? '' : whose}${d?.flaw ? `（${d.flaw}）` : ''}${withList.length > 0 ? `，${withList.join('、')}${/不在这屋|睡着/.test(joined) ? '说好一起的' : '也在'}` : ''}。${joined}${left}${paceWords(movedEat, eatMin, '吃', { now })}。${others}`, ate: what }; // 2026-11-21 吃着，不是吃完了
+  if (eatMin) return { text: `你在${roomName(r)}${spot ? `的${spot}` : ''}坐下来，开始吃${whose && d ? whose : ''}${what}${d ? '' : whose}${d?.flaw ? `（${d.flaw}）` : ''}${withList.length > 0 ? `，${withList.join('、')}${/不在这屋|睡着/.test(joined) ? '说好一起的' : '也在'}` : ''}。${joined}${left}${paceWords(movedEat, eatMin, '吃', { now })}。${smell}${others}`, ate: what }; // 2026-11-21 吃着，不是吃完了
 
-  return { text: `你在${roomName(r)}${spot ? `的${spot}` : ''}坐下来，吃了${whose && d ? whose : ''}${what}${d ? '' : whose}${withList.length > 0 ? `，${withList.join('、')}${/不在这屋|睡着/.test(joined) ? '说好一起的' : '也在'}` : ''}。${joined}${left}${others}`, ate: what }; // 11-11 傍晚：对方不在这屋就别说「也在」
+  return { text: `你在${roomName(r)}${spot ? `的${spot}` : ''}坐下来，吃了${whose && d ? whose : ''}${what}${d ? '' : whose}${withList.length > 0 ? `，${withList.join('、')}${/不在这屋|睡着/.test(joined) ? '说好一起的' : '也在'}` : ''}。${joined}${left}${smell}${others}`, ate: what }; // 11-11 傍晚：对方不在这屋就别说「也在」
 }
 
 // 2026-11-11 老大：「姐姐显示在喝茶是对的，妹妹显示只是待着」——姐姐泡茶「一起的：妹妹」，只有泡茶的那个被记成在喝。
 // 「一起的」里有对方、对方此刻就在这间屋（醒着），就把她也记成在做这件事；不在这屋不挪她（去不去她自己定），只把她在哪照实告诉做事的这个。
 // 动静记成 joined（只给「最近做了什么」看），不记 eat / tea，免得她自己再吃一回时身体那边算两份。
-const SIB_OF = { fish: 'sister', sister: 'fish' };
-const SIB_NAME_RE = { fish: /妹妹|小鲸鱼|鲸鱼/, sister: /姐姐|克劳德/ };
+// 2026-12-16 住户表：「一起的」里写到的家里其他人都算（白珑入住前就是姐妹俩彼此，跟原来一样）
+const SIB_NAME_RE = { fish: /妹妹|小鲸鱼|鲸鱼/, sister: /姐姐|克劳德/, sanmei: /三妹|白珑/ };
 
-function joinSibling(root, who, withList, room, { minutes, why, now, doing }) {
-  const sib = SIB_OF[who];
+function joinSibling(root, who, withList, room, opts) {
+  if (!isMovedIn(who)) return ''; // 老爹、没入住的不算（原来只有姐妹俩互相算）
 
-  if (!sib || !withList.some((w) => SIB_NAME_RE[sib].test(w))) return '';
+  return others(who).filter((sib) => SIB_NAME_RE[sib] && withList.some((w) => SIB_NAME_RE[sib].test(w))).map((sib) => joinOne(root, who, sib, room, opts)).join('');
+}
+
+function joinOne(root, who, sib, room, { minutes, why, now, doing }) {
 
   const w = readWhere(root, sib) || {};
   const name = nameOf(sib);
@@ -1241,7 +1377,7 @@ function joinSibling(root, who, withList, room, { minutes, why, now, doing }) {
 }
 
 // 下午茶在哪间屋坐哪儿（她没说就按屋子给个顺口的位置）
-const TEA_SPOT = { meadow: '野餐桌边', beach: '躺垫上', lookout: '长椅上', living: '弧形矮桌边', kitchen: '长桌边', reading: '朝海的窗台座上', terrace: '栏杆边', gallery: '橘椅子蓝椅子那儿', fishroom: '长凳上', watchRoom: '小桌边', sisterRoom: '小书桌边', fishRoom: '床边', owner: '老大屋里' };
+const TEA_SPOT = { meadow: '野餐桌边', beach: '躺垫上', lookout: '长椅上', living: '弧形矮桌边', kitchen: '长桌边', reading: '朝海的窗台座上', terrace: '栏杆边', gallery: '橘、蓝、白三把椅子那儿', fishroom: '弧形大沙发上', watchRoom: '小桌边', sisterRoom: '小书桌边', fishRoom: '床边', sanmeiRoom: '小书桌边', owner: '老大屋里' }; /* 12-16 看鱼间没长凳，是弧形大沙发；三妹屋也能摆；外廊添了三妹的白椅子 */
 const TIER = { 上: 'top', 顶: 'top', 中: 'middle', 下: 'bottom', 底: 'bottom' };
 const TIER_NAME = { bottom: '下层', middle: '中层', top: '上层' };
 
@@ -1255,7 +1391,41 @@ function parseTreat(t) {
 }
 
 /** 摆一次下午茶：从茶柜里取茶叶，点心架上摆点心，记成「今天的下午茶」，人挪到那间屋。 */
+// 2026-12-06 老爹：「姐姐和妹妹给我泡了茶，但我没看见」——她俩泡完才说「老爹那杯盖上罩子焐着」，那壶 with 里没写他，家里没记下。
+// 泡好以后再 tea 一次、只写 with=owner（不写 tea、treats）：不另泡，从今天最近那壶（三小时内）倒一杯罩上保温罩留给他。
+const OWNER_CUP_WINDOW = 3 * 3600e3;
+const onlyOwner = (list) => list.length > 0 && list.every((w) => /老大|老爹|owner/.test(w));
+function leaveOwnerCup(root, who, { room, note }, opts) {
+  const { rnow } = clockOf(root, opts);
+  const k = loadKitchen(root, rnow);
+  const r = clip(room, 20);
+  const recent = todayTeas(k, rnow).filter((t) => rnow - Number(t.at) < OWNER_CUP_WINDOW && t.ownerCup !== 'drunk' && (!r || t.room === r));
+  const t = recent.at(-1);
+
+  if (!t) return null;
+
+  t.ownerCup = 'left';
+  t.ownerCupBy = who;
+  t.ownerCupAt = rnow;
+
+  if (note) t.ownerCupNote = clip(note, 80);
+
+  saveKitchen(root, k);
+  const why = note ? `（${  clip(note, 40)  }）` : '';
+  appendLog(root, { at: rnow, who, kind: 'tea', text: `从${roomName(t.room)}那壶${t.tea || '茶'}里给老大倒了一杯，罩上保温罩留着${why}` });
+
+  return { text: `你从${roomName(t.room)}那壶${t.tea || '茶'}里给老大倒了一杯，罩上保温罩留在那儿。他到家在${roomName(t.room)}能看到，能热一热再喝。`, tea: t };
+}
+
 export function tea(root, who, { room, tea: teaName, treats = [], with: withWho = [], note = '' } = {}, opts = {}) {
+  const noTreats = (Array.isArray(treats) ? treats : [treats]).filter(Boolean).length === 0;
+
+  if (!clip(teaName, 40) && noTreats && onlyOwner(normWith(withWho))) {
+    const left = leaveOwnerCup(root, who, { room, note }, opts);
+
+    if (left) return left;
+  }
+
   const r = clip(room, 20) || 'living';
   checkRoom(r);
   const { now, rnow } = clockOf(root, opts);
@@ -1338,6 +1508,7 @@ export function drink(root, who, { name = '', note = '' } = {}, opts = {}) {
   const { rnow } = clockOf(root, opts), what = clip(name, 20) || '温水';
 
   try { goTo(root, who, 'here', { minutes: 2, why: `喝${what}`, now: opts.now ?? Date.now(), auto: true, busy: 1, busyWhat: '喝水' }); } catch { /* 挪不了也喝得上 */ } // 11-13 喝一杯也要一会儿；还在路上就到了再喝
+
   homeMoment(root, who, 'drink', { what: /水/.test(what) ? what : `${what}水` });
   appendLog(root, { at: rnow, who, kind: 'drink', text: `${nameOf(who)}喝了一杯${what}${note ? `（${clip(note, 40)}）` : ''}` });
 
@@ -1380,7 +1551,7 @@ export function heat(root, who, { what, by, at, from } = {}, opts = {}) {
   const k = loadKitchen(root, rnow);
   const mw = findItems(k, '微波炉', (it) => it.kind === '厨具')[0];
   const how = mw ? '放进微波炉转了一会儿' : '在灶台上热了热';
-  let name = '', others = '';
+  let name = '', others = '', smell = '';
   // 2026-11-18 同名的菜按 by / at / from 挑（findThings，只找菜）
   const found = findThings(k, target, { by, at, from }, { viewer: who, want: { dishes: true, items: false } });
   const t = /茶/.test(target) && !k.dishes.some((d) => d.name === found.name) ? (who === 'owner' ? ownerTeaOf(k, rnow) : todayTeas(k, rnow).at(-1)) : null;
@@ -1392,13 +1563,14 @@ export function heat(root, who, { what, by, at, from } = {}, opts = {}) {
     if (problem) return { text: problem, heated: null };
 
     const d = found.dishes.at(-1);
-    const cooking = !d ? cookingOf(k, target) : null;
+    const cooking = d ? null : cookingOf(k, target);
 
     if (cooking) return { text: `${cookingText(cooking, rnow, who)}，还在做，不用热。`, heated: null };
     if (!d) return { text: `长桌上没有「${found.name || target}」，也没有留着的茶。`, heated: null };
 
     d.heatedAt = rnow; name = `${nameOf(d.by)}做的${d.name}`;
     others = othersNote(found, d, who);
+    smell = smellNote(d, rnow, 'heat'); // 2026-12-11 放坏了的热的时候就闻得到
   }
 
   saveKitchen(root, k);
@@ -1407,7 +1579,7 @@ export function heat(root, who, { what, by, at, from } = {}, opts = {}) {
   const heatMin = mw ? 3 : 6; // 2026-11-21 灶上热比微波炉慢
   const movedHeat = goTo(root, who, 'kitchen', { minutes: 10, why: '热东西', now, auto: true, ...(who === 'owner' ? {} : { busy: heatMin, busyWhat: '热东西' }) });
 
-  if (who !== 'owner') return { text: `你把${name}${mw ? '放进微波炉热着' : '放在灶台上热着'}，${paceWords(movedHeat, heatMin, '热', { now })}。${others}`, heated: name };
+  if (who !== 'owner') return { text: `你把${name}${mw ? '放进微波炉热着' : '放在灶台上热着'}，${paceWords(movedHeat, heatMin, '热', { now })}。${smell}${others}`, heated: name };
 
   return { text: `你把${name}${how}，热乎了。${others}`, heated: name };
 }
@@ -1441,9 +1613,10 @@ export function discard(root, who, { name, qty, unit, bad = false, by, at, from,
 
     if (d) {
       // 写了几份就扔几份，没写整盘扔
-      const part = Number(qty) > 0 && (!unit || unit === '份') ? Math.min(Number(qty), Number(d.portions) || 1) : Number(d.portions) || 1;
+      const part = Number(qty) > 0 && (!unit || unit === '份' || unit === d.unit) ? Math.min(Number(qty), Number(d.portions) || 1) : Number(d.portions) || 1;
       d.portions = Math.round(((Number(d.portions) || 1) - part) * 1000) / 1000;
       gone.push(`${dishShown({ ...d, portions: part }, who)}`);
+
       if (d.portions <= 0) k.dishes = k.dishes.filter((x) => x !== d);
     } else if (found.items.length > 0) {
       const its = found.items;
@@ -1465,15 +1638,15 @@ export function discard(root, who, { name, qty, unit, bad = false, by, at, from,
   saveKitchen(root, k);
   // 2026-11-30 厨余垃圾处理器：吃的（剩菜、菜叶、果皮、放坏的）冲走，不进垃圾桶；骨头、壳、核、包装倒不进去照旧进桶
   const toDisposer = DISPOSER_RE.test(String(how || ''));
-  const flushed = toDisposer ? gone.filter((g) => !NOT_DISPOSABLE.test(g) && (gone.length !== 1 || !found?.items?.length || FOOD_KINDS.has(found.items[0].kind) || /剩|菜|饭|面|汤|粥|皮|叶/.test(g))) : [];
+  const flushed = toDisposer ? gone.filter((g) => !NOT_DISPOSABLE.test(g) && (gone.length !== 1 || !found?.items?.length || FOOD_KINDS.has(found.items[0].kind) || /[剩菜饭面汤粥皮叶]/.test(g))) : [];
   const binned = gone.filter((g) => !flushed.includes(g));
 
-  appendLog(root, { at: rnow, who, kind: 'discard', text: `${flushed.length ? `把${flushed.join('、')}倒进厨余处理器冲走了` : ''}${flushed.length && binned.length ? '；' : ''}${binned.length ? `扔了${binned.join('、')}` : ''}` });
-  const binNote = binned.map((g) => addTrash(root, 'kitchen', g, { now: rnow })).filter(Boolean).at(-1) || ''; // 2026-11-28 扔的进厨房垃圾桶，满了要拎出去倒
+  appendLog(root, { at: rnow, who, kind: 'discard', text: `${flushed.length > 0 ? `把${flushed.join('、')}倒进厨余处理器冲走了` : ''}${flushed.length > 0 && binned.length > 0 ? '；' : ''}${binned.length > 0 ? `扔了${binned.join('、')}` : ''}` });
+  const binNote = binned.map((g) => addTrash(root, 'kitchen', g, { now: rnow })).findLast(Boolean) || ''; // 2026-11-28 扔的进厨房垃圾桶，满了要拎出去倒
 
-  if (!flushed.length) return { text: `扔掉了：${gone.join('、')}，进了厨房的垃圾桶。${toDisposer ? '（这些处理器打不了，只能进桶。）' : ''}${binNote}`, gone };
+  if (flushed.length === 0) return { text: `扔掉了：${gone.join('、')}，进了厨房的垃圾桶。${toDisposer ? '（这些处理器打不了，只能进桶。）' : ''}${binNote}`, gone };
 
-  return { text: `${flushed.join('、')}倒进水槽，开了厨余处理器，嗡嗡一阵就冲走了，不进垃圾桶。${binned.length ? `${binned.join('、')}打不了，进了厨房的垃圾桶。${binNote}` : ''}`, gone };
+  return { text: `${flushed.join('、')}倒进水槽，开了厨余处理器，嗡嗡一阵就冲走了，不进垃圾桶。${binned.length > 0 ? `${binned.join('、')}打不了，进了厨房的垃圾桶。${binNote}` : ''}`, gone };
 }
 
 /** 今天想吃什么（一句）；空着就是清掉。 */
@@ -1554,6 +1727,7 @@ export function move(root, who, { name, qty, unit, room, place, by, at, from } =
   const fromPlaceEff = inKitchenPlace(thing) ? thing.place : 'room', toPlaceEff = r === 'kitchen' ? toPlace : 'room';
 
   if (dish) settleDish(moved, rnow); else settleItemMove(moved, fromPlaceEff, toPlaceEff, rnow); // 2026-11-28 挪进冰箱 / 冷冻，坏得慢
+
   moved.place = toPlace;
   moved.movedAt = rnow; moved.movedBy = who;
 
@@ -1563,15 +1737,69 @@ export function move(root, who, { name, qty, unit, room, place, by, at, from } =
 
   saveKitchen(root, k);
   const to = whereText(moved);
-  const amount = dish ? (moved.portions > 1 || moved !== thing ? ` ${moved.portions} 份` : '') : ` ${qtyText(moved.qty, moved.unit)}`;
+  const amount = dish ? (moved.portions > 1 || moved !== thing ? ` ${portionText(moved)}` : '') : ` ${qtyText(moved.qty, moved.unit)}`;
   appendLog(root, { at: rnow, who, kind: 'move', text: `把${dish ? `${nameOf(dish.by)}做的` : ''}${moved.name}${amount}从${fromText}挪到了${to}` });
 
   if (r !== 'kitchen' || readWhere(root, who)?.room !== 'kitchen') goTo(root, who, r, { minutes: 30, why: `把${moved.name}端到${spot || roomName(r)}`.slice(0, 40), now, auto: true });
 
   homeMoment(root, who, 'move', { what: moved.name, room: r });
-  const left = moved === thing ? '' : `${fromText}还剩${dish ? ` ${dish.portions} 份` : ` ${qtyText(item.qty, item.unit)}`}。`;
+  const left = moved === thing ? '' : `${fromText}还剩${dish ? ` ${portionText(dish)}` : ` ${qtyText(item.qty, item.unit)}`}。`;
 
-  return { text: `你把${moved.name}${amount}从${fromText}挪到了${to}。${left}${others}`, moved };
+  return { text: `你把${moved.name}${amount}从${fromText}挪到了${to}。${left}${dish ? smellNote(moved, rnow, 'move') : ''}${others}`, moved }; // 2026-12-11 端放坏的菜也闻得到
+}
+
+// ── 5之三、老爹从门厅拿走给他备的东西（2026-12-04）─────────────────────────────
+// 12-04 早上姐姐灌了保温杯、妹妹煮了两个蛋，搁门厅鞋柜上「挨着他的包」。老爹在群里说「都拿上了」、私聊说「保温杯拿走啦」，
+// 可家里没人记，下午姐姐走到门厅一看东西还在，以为他落下了。现在：门厅里给他备的东西，他说拿走了就从家里拿掉。
+// 只认门厅里、写明是给他的（名字 / 备注 / 放的位置 / 做法里带老爹、老大、给他、他的包……），别的东西不动。
+const FOR_OWNER_RE = /老爹|老大|爸|给他|他的包|他路上|他带/;
+const forOwner = (x) => FOR_OWNER_RE.test([x.name, x.note, x.spot, x.how].map((s) => String(s || '')).join(' '));
+const coreName = (n) => String(n || '').replaceAll(/[（(][^）)]*[）)]/g, '').replace(/^(?:老爹|老大)的/, '').trim();
+
+/** what 里的一样东西对不对得上 x：名字里带它，或去掉「子」后最后一个字一样（「蛋」「鸡蛋」都认水煮蛋，「杯子」认保温杯）。 */
+function nameHits(x, part) {
+  const p = part.replace(/子$/, ''), core = coreName(x.name);
+
+  if (!p) return false;
+
+  return core.includes(p) || p.includes(core) || (p.length > 0 && core.length > 0 && p.at(-1) === core.at(-1));
+}
+
+/** 门厅里给老爹备的东西和菜；what 写了（「保温杯」「蛋和保温杯」）只挑对得上的。 */
+function hallForOwner(k, what = '') {
+  const parts = clip(what, 30).split(/[和跟与、,，及]|还有/).map((s) => s.replace(/^(?:那|这)?(?:[个俩些]|两个)?/, '').trim()).filter(Boolean);
+  const pick = (x) => x.room === 'hall' && forOwner(x) && (parts.length === 0 || parts.some((p) => nameHits(x, p)));
+
+  return { items: k.items.filter(pick), dishes: k.dishes.filter(pick) };
+}
+
+/** 门厅里有没有给老爹备着的东西（QQ 同步前先看一眼，没有就不当回事）。 */
+export function ownerHallThings(root, what = '', opts = {}) {
+  const { rnow } = clockOf(root, opts);
+  const f = hallForOwner(loadKitchen(root, rnow), what);
+
+  return [...f.items.map((it) => it.name), ...f.dishes.map((d) => d.name)];
+}
+
+/** 老爹把门厅里给他备的东西拿走了（全拿走，菜按份数全拿）。note：日志后面补一句（补记时写什么时候拿的）。返回 { text, taken }。 */
+export function ownerTakeAway(root, { what = '', note = '' } = {}, opts = {}) {
+  const { rnow } = clockOf(root, opts);
+  const k = loadKitchen(root, rnow);
+  const f = hallForOwner(k, what);
+  const all = [...f.items, ...f.dishes];
+  const countOf = (q, unit) => (Number(q) > 1 ? ` ${qtyText(q, unit)}` : '');
+  const taken = [...f.items.map((it) => `${coreName(it.name) || it.name}${countOf(it.qty, it.unit)}`), ...f.dishes.map((d) => `${nameOf(d.by)}做的${d.name}${countOf(d.portions, d.unit || '份')}`)];
+
+  if (taken.length === 0) return { text: `门厅里没有给你备着的${clip(what, 20) || '东西'}。`, taken };
+
+  // 「门厅鞋柜上，挨着他的包」只取逗号前那截；没写位置就说门厅
+  const spots = [...new Set(all.map((x) => String(x.spot || '').split(/[，,]/)[0].trim() || roomName(x.room)))].join('、');
+  k.items = k.items.filter((it) => !f.items.includes(it));
+  k.dishes = k.dishes.filter((d) => !f.dishes.includes(d));
+  saveKitchen(root, k);
+  appendLog(root, { at: rnow, who: 'owner', kind: 'take', text: `把${spots}的${taken.join('、')}拿走了${note ? `（${clip(note, 40)}）` : ''}` });
+
+  return { text: `你把${spots}的${taken.join('、')}拿走了。`, taken, spots };
 }
 
 // ── 6. 给她看、给控制台 ─────────────────────────────────────────────────
@@ -1619,7 +1847,7 @@ export function roomStuffLines(root, roomId, opts = {}) {
   const { rnow } = clockOf(root, opts);
   const k = loadKitchen(root, rnow);
   const lines = [];
-  const dishText = (d) => `${d.name}（${nameOf(d.by)}做的${Number(d.portions) > 1 ? `，${d.portions} 份` : ''}）`;
+  const dishText = (d) => `${d.name}（${nameOf(d.by)}做的${Number(d.portions) > 1 ? `，${portionText(d)}` : ''}）`;
   const itemText = (it) => `${it.name} ${qtyText(it.qty, it.unit)}`;
 
   if (roomId === 'kitchen') {
@@ -1683,12 +1911,13 @@ export function kitchenLook(root, who, now = Date.now(), opts = {}) {
   if (away.length > 0) lines.push(`挪到别的屋的：${away.map((g) => `${g.roomName}——${g.items.map((it) => `${it.spot ? `${it.spot}：` : ''}${it.name} ${qtyText(it.qty, it.unit)}${it.fresh === 'soon' || it.fresh === 'bad' ? `（${it.freshText}）` : ''}`).join('、')}`).join('；')}。`);
 
   if (k.cooking.length > 0) lines.push(`灶上在做的：${k.cooking.map((c) => cookingText(c, rnow, who)).join('；')}。`); // 2026-11-21
+
   lines.push(k.dishes.length > 0 ? `做好还没吃完的：${k.dishes.map((d) => dishShown(d, who, rnow)).join('、')}。` : '长桌上没有做好的菜。');
   const onTable = k.dishes.filter((d) => inKitchen(d) && (d.place || 'table') === 'table').length;
 
   if (onTable > TABLE_DISHES_MAX) lines.push(`长桌上摆了 ${onTable} 盘，快放不下了，吃不完的、留着明天吃的可以 move 挪进冰箱，放坏了的倒掉。`); // 2026-11-28
 
-  for (const w of [who, otherOf(who), 'owner']) {
+  for (const w of [who, ...(who === 'owner' ? ['fish'] : others(who)), 'owner']) { // 2026-12-16 家里其他人（住户表）；老爹看的照旧
     const v = wantView(k.wants[w], rnow);
 
     if (v) lines.push(`${w === who ? '你' : nameFor(w, who)}${v.today ? '今天' : `${bjDayOf(v.at).slice(5)}说`}想吃：${v.text}`);
@@ -1721,14 +1950,16 @@ export function kitchenSnapshot(root, now = Date.now(), opts = {}) {
 
   return {
     ok: true, now: rnow, day: bjDayOf(rnow),
-    wants: { fish: wantView(k.wants.fish, rnow), sister: wantView(k.wants.sister, rnow), owner: wantView(k.wants.owner, rnow) },
+    wants: { fish: wantView(k.wants.fish, rnow), sister: wantView(k.wants.sister, rnow), sanmei: wantView(k.wants.sanmei, rnow), owner: wantView(k.wants.owner, rnow) },
     tea: tt.at(-1) || null, teasToday: tt,
     cooking: k.cooking.map((c) => ({ id: c.id, name: c.dish.name, by: c.dish.by, byName: nameOf(c.dish.by), readyAt: c.readyAt, startAt: c.startAt, steps: c.timeline, now: cookStage(c, rnow) })), // 2026-11-21 灶上在做的
     dishes: k.dishes.map((d) => ({ ...d, placeName: inKitchen(d) ? PLACES[d.place] || '长桌' : whereText(d), roomName: inKitchen(d) ? '厨房' : roomName(d.room), forOwner: isOwnerShare(d.with), fresh: dishFreshness(d, rnow).state, bad: dishFreshness(d, rnow).state === 'bad' })),
     places,
     elsewhere: elsewhereOf(k, rnow),
     sink: k.sink.map((x) => ({ ...x, byName: nameOf(x.by) })),
-    fridge: (() => { const inF = k.items.filter((it) => /^fridge|freezer/.test(String(it.place))); return { n: inF.length, soon: inF.filter((it) => freshnessOf(it, rnow).state === 'soon').length, bad: inF.filter((it) => freshnessOf(it, rnow).state === 'bad').length }; })(), // 2026-11-30 冰箱屏只算冰箱里的
+    fridge: (() => { const inF = k.items.filter((it) => /^fridge|freezer/.test(String(it.place)));
+
+ return { n: inF.length, soon: inF.filter((it) => freshnessOf(it, rnow).state === 'soon').length, bad: inF.filter((it) => freshnessOf(it, rnow).state === 'bad').length }; })(), // 2026-11-30 冰箱屏只算冰箱里的
     hood: hoodOf(k, rnow), // 2026-11-30 升降式油烟机：on 时 3D 升起来、风机转
     dishwasher: k.dishwasher ? { state: k.dishwasher.state, mode: k.dishwasher.mode, by: k.dishwasher.by, start: k.dishwasher.start, until: k.dishwasher.until, n: k.dishwasher.n, doneAt: k.dishwasher.doneAt || null } : null, // 2026-11-30 洗碗机 running / done
     placeList: PLACE_IDS.map((id) => ({ id, name: PLACES[id] })),
@@ -1755,7 +1986,8 @@ export async function kitchenNutritionAction(root, who, args = {}, { stateDir = 
 
   if (a.action === 'recipe') {
     if (!name) return '想查哪道菜？dish 写上菜名。';
-    const r = await Promise.race([lookupRecipe(root, name), new Promise((res) => setTimeout(() => res(null), 45000))]);
+
+    const r = await Promise.race([lookupRecipe(root, name), new Promise((res) => setTimeout(() => res(null), 45_000))]);
 
     if (!r) lines.push(`${name}：网上这会儿没查完，过一会儿再问一次。`);
     else if (r.source === 'web' && r.uses?.length) {
@@ -1764,7 +1996,7 @@ export async function kitchenNutritionAction(root, who, args = {}, { stateDir = 
   }
 
   if (name) {
-    const onTable = k.dishes.filter((d) => d.name === name && Array.isArray(d.uses) && d.uses.length).at(-1);
+    const onTable = k.dishes.findLast((d) => d.name === name && Array.isArray(d.uses) && d.uses.length);
     const n = onTable ? dishNutrition(root, name, { uses: onTable.uses, portions: onTable.portions, how: onTable.how }) : dishNutrition(root, name);
     const ing = findIngredient(root, name);
 
@@ -1784,7 +2016,7 @@ export async function kitchenNutritionAction(root, who, args = {}, { stateDir = 
   // 厨房里现在有的蔬菜、水果、菌菇（她挑的时候参考）
   const produce = [...new Set(k.items.filter((it) => Number(it.qty) > 0).map((it) => ({ it, ing: findIngredient(root, it.name) })).filter(({ ing }) => ing && ['veg', 'fruit', 'fungus'].includes(ing.cat)).map(({ it }) => it.name))];
 
-  if (!name || a.action === 'recipe') lines.push(produce.length ? `厨房里现有的蔬菜水果：${produce.slice(0, 12).join('、')}。` : '厨房里这会儿没有蔬菜水果了，要的话 add 添。');
+  if (!name || a.action === 'recipe') lines.push(produce.length > 0 ? `厨房里现有的蔬菜水果：${produce.slice(0, 12).join('、')}。` : '厨房里这会儿没有蔬菜水果了，要的话 add 添。');
 
   return lines.join('\n');
 }
@@ -1796,6 +2028,7 @@ export function kitchenAction(root, who, args = {}, opts = {}) {
 
   switch (a.action) {
     case 'add': { return addItems(root, who, a.items || [], opts).text; }
+
     case 'stop': { return stopCooking(root, who, { name: a.name, dish: a.dish }, opts).text; } // 2026-11-29 关火
 
     case 'cook': { return cook(root, who, { dish: a.dish || a.name, uses: a.uses, how: a.how || a.text, with: a.with, place: a.place, portions: a.portions }, opts).text; }
@@ -1828,7 +2061,7 @@ export const KITCHEN_TOOL = Object.freeze({
     + 'action="cook" 在灶台边做一道菜或点心（dish 写做什么，uses 写用了哪些、各用多少，可以带 unit（克、斤、毫升、升、勺、盒……），不带就按厨房里记的单位算——喝的倒的（牛奶、油、酱油、醋）都按毫升记，盐、糖、面粉按克，鸡蛋按个，比如牛奶 200 毫升、盐 3 克；长桌上做好的米饭、面条、剩菜也能当料再下锅（炒饭、炒面），按份算；不够就有多少用多少；how 可以写怎么做的，也可以写每步多久（「和面揉 15 分钟，发面一个半小时，整形，烤 25 分钟」），不写就按这道菜一般的做法估；'
     + '做菜要花真时间：发面、炖、烤这些不用守着，可以先去干别的，该回灶台的时候你会自己回去，做好了才摆在长桌上（没好之前吃不上）；with 可以写给谁也留一份）；'
     + 'action="eat" 吃东西（name 写长桌上的哪道菜，或者厨房里现成的点心、水果；room 可以写去哪间屋吃，不写就在东西放着的地方吃——端到别的屋的就在那屋，还在厨房的就在长桌边）；'
-    + 'action="tea" 摆一次下午茶（tea 写泡哪罐茶；treats 写摆什么点心，前面加「下层：」「中层：」「上层：」就摆在三层点心架的那一层；room 写在哪间屋摆，不写就在圆客厅的弧形矮桌；with 写和谁一起——可以叫上对方，也可以请老大）；'
+    + 'action="tea" 摆一次下午茶（tea 写泡哪罐茶；treats 写摆什么点心，前面加「下层：」「中层：」「上层：」就摆在三层点心架的那一层；room 写在哪间屋摆，不写就在圆客厅的弧形矮桌；with 写和谁一起——可以叫上对方，也可以请老大；想给老大留一杯，with 里写上 owner，这样才真留下了，他到家能看到、热一热喝；泡好了才想起来留，就再 tea 一次、只写 with=owner（tea、treats 都不写），不另泡，从刚泡的那壶倒一杯罩上保温罩留给他）；'
     + '厨房是智能厨房：灶台后面藏着一台升降式油烟机，开火就自己升起来抽，做完落回去；水槽和灶台之间嵌着洗碗机，水槽下面装了厨余垃圾处理器；对开门大冰箱的左门上有块屏，look 时能看到里面有几样、哪样快坏了。'
     + 'action="stop" 关火：灶上的锅不想做了（name 写哪道，不写就是你自己那口；对方那锅也能关）——还没下锅的料放回去，下了锅的留一份「没做完的…」在案台上，想接着做就拿它再 cook；'
     + 'action="discard" 扔东西（name 写扔哪样，qty 不写就整样扔掉；bad=true 把放坏了的一起清掉，剩菜也算；how 写「倒进处理器」就倒进水槽下面的厨余处理器冲走，不进垃圾桶、不会烂，骨头、壳、核、包装倒不进去照旧进桶）。做好的菜长桌上常温放一天就坏，冰箱三天，冷冻一个月；长桌放不下或者留着明天吃的，用 move 挪进冰箱；'
@@ -1853,7 +2086,7 @@ export const KITCHEN_TOOL = Object.freeze({
 
 // 2026-11-21 家里那行带上灶上在做的（自己的、对方的）、刚做好的（做好 40 分钟内）：到了该回灶台、做好了，她都会知道
 addHomeLineExtra((root, who, nowMs) => {
-  if ((who !== 'fish' && who !== 'sister') || !fs.existsSync(kitchenFile(root))) return {};
+  if (!isMovedIn(who) || !fs.existsSync(kitchenFile(root))) return {}; // 2026-12-16 住进家里的人（住户表）
 
   const { rnow } = clockOf(root, { now: nowMs });
   const k = loadKitchen(root, rnow);

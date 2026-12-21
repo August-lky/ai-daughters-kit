@@ -81,7 +81,7 @@ function defaultExec(cmd, args, opts) {
 /**
  * @param {object} o
  * @param {string} o.dataHome 图书馆数据目录（library/data）
- * @param {string} [o.repo]   核心仓库（E:\digital-life-library）
+ * @param {string} [o.repo]   核心仓库（D:\digital-life-library）
  * @param {string} [o.python]
  * @param {Function} [o.exec] 测试注入：(cmd, args, opts) => Promise<{ code, stdout }>
  */

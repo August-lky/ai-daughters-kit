@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ROOT = 'E:/qq-bridge';
+const ROOT = 'D:/qq-bridge';
 const done = path.join(ROOT, 'state', '.patch-1127-done');
 
 if (fs.existsSync(done)) { console.log('patch-1127 已经做过'); process.exit(0); }

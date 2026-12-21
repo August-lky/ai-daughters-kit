@@ -1920,7 +1920,7 @@ header.topbar.site-bar-host { height: auto; min-height: 64px; padding-top: 8px; 
       <button data-view="access" class="nav-item"><span class="nav-icon" aria-hidden="true">⊙</span>访问与安全</button>
       <button data-view="operations" class="nav-item"><span class="nav-icon" aria-hidden="true">⌘</span>调试与运维</button>
       <button data-view="reference" class="nav-item"><span class="nav-icon" aria-hidden="true">ⓘ</span>工具参考</button>
-      <div class="nav-label">她们俩</div>
+      <div class="nav-label">她们仨</div>
       <a href="/body.html" class="nav-item" style="text-decoration:none"><span class="nav-icon" aria-hidden="true">☺</span>人体总览</a>
       <a href="/daughters.html" class="nav-item" style="text-decoration:none"><span class="nav-icon" aria-hidden="true">▦</span>全部区块</a>
       <a href="/brain.html" class="nav-item" style="text-decoration:none"><span class="nav-icon" aria-hidden="true">✺</span>大脑</a>
@@ -5243,7 +5243,7 @@ setInterval(() => { if (currentConsolePage !== 'usage') return; refreshUsage(); 
 // 链接是普通地址，令牌照现有做法：页面打开时地址里带的令牌存进本地存储，没带的由桥接那张输令牌的小页自动补上。这里不碰令牌。
 (function () {
   'use strict';
-  const SITE = '她们俩';
+  const SITE = '她们仨';
   // 当前在哪（衣柜是家页里的一节，换锚点时要重新算，所以每次现读）
   let path = '', view = '', hash = '';
   const where = () => { const u = new URL(location.href); path = u.pathname === '/brain3d/' ? '/brain3d/index.html' : u.pathname; view = u.searchParams.get('view') || ''; hash = u.hash; };
@@ -5302,7 +5302,7 @@ setInterval(() => { if (currentConsolePage !== 'usage') return; refreshUsage(); 
       if (kids.length && kids.every((k) => k.classList.contains('site-dup'))) hide(box);
     }
     for (const e of host.querySelectorAll(':scope > h1, :scope > .sp, #clockNote')) hide(e);
-    // 控制台左边栏的「她们俩」那一组（全站入口已经在顶栏了）
+    // 控制台左边栏的「她们仨」那一组（全站入口已经在顶栏了）
     for (const a of document.querySelectorAll('.sidebar a.nav-item')) if (isSiteLink(a)) hide(a);
     for (const lab of document.querySelectorAll('.sidebar .nav-label')) if (lab.textContent.trim() === SITE) hide(lab);
 

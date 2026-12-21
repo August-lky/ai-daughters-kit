@@ -12,10 +12,14 @@ import { HOUSE, HOME_DIR_NAME, ownerCall } from './home.js';
 import { kitchenSnapshot } from './kitchen.js';
 import { recentDoings } from './sibling-now.js';
 import { countLine as wardrobeLine } from './wardrobe.js'; // 2026-11-05 衣柜：只说有几件
+import { others, nameOf, pairOf } from './residents.js';
 
+// 工具集里的记号（白珑还没有自己那份工具集，没记号：只算两个记号都没标的条目）
 const MARK = { fish: '🐳', sister: '📖' };
-const OTHER = { fish: 'sister', sister: 'fish' };
-const NAME = { fish: '妹妹', sister: '姐姐' };
+// 2026-12-16 住户表：「找谁」「碰碰谁」是家里其他人（按看的人叫：姐妹俩叫她三妹，她叫大姐、二姐）
+const othersCall = (who) => others(who).map((w) => nameOf(w, who)).filter(Boolean).join('、');
+// 「给你拍了一张」那条的「你」：姐妹俩原来那位；白珑没有成对的，用家里第一位
+const pairCall = (who) => nameOf(pairOf(who) || others(who)[0] || '', who);
 const DAY = 86_400e3;
 // 工具集里这几节是说明和求助，不算「会做的事」
 const SKIP_SECTIONS = /资料|出了问题/;
@@ -24,7 +28,7 @@ const ITEM_RE = /^- \*\*(.+?)\*\*(（[^）]*）)?/;
 // 值是函数的按看的人换称呼。
 const SHORT = {
   平时说话: (who) => `找${ownerCall(who)}或去群里说话`, // 2026-11-05 称呼跟着她自己定的叫法
-  姐妹俩说话: (who) => `找${NAME[OTHER[who]]}`,
+  姐妹俩说话: (who) => `找${pairOf(who) ? nameOf(pairOf(who), who) : othersCall(who)}`, // 这条叫法沿用「姐妹俩」：姐妹俩各找原来那位；白珑找大姐、二姐
   画画: '画画',
   发语音: '发语音',
   网页: '上网',
@@ -37,7 +41,7 @@ const SHORT = {
   'B 站': '逛 B 站',
   随便逛: '随便逛（资讯、听歌、番剧、百科、天文图）',
   拍照: '拍照',
-  碰一碰: (who) => `碰碰${NAME[OTHER[who]]}`,
+  碰一碰: (who) => `碰碰${othersCall(who)}`,
   灯塔的家: '在家里走动',
   厨房: '下厨',
   合写小说: '合写小说',
@@ -80,11 +84,12 @@ function toolsetSections(text) {
 
 /** 这一条是不是她的：条目括号里有记号就看括号，没有就看下面几行；两个记号都没标就两人都有。 */
 function isMine(item, who) {
-  const mark = MARK[who];
-  const otherMark = MARK[OTHER[who]];
-  const marks = item.head.includes(mark) || item.head.includes(otherMark) ? item.head : item.body;
+  const mark = MARK[who] || '';
+  const otherMarks = others(who).map((w) => MARK[w]).filter(Boolean);
+  const hasAny = (s) => (mark && s.includes(mark)) || otherMarks.some((m) => s.includes(m));
+  const marks = hasAny(item.head) ? item.head : item.body;
 
-  return marks.includes(mark) || !marks.includes(otherMark);
+  return (mark && marks.includes(mark)) || !otherMarks.some((m) => marks.includes(m));
 }
 
 /** 一条的短名：有对照的用对照，「出去玩」里没对照的用原名，别的（说明性的条目）不算。 */
@@ -157,7 +162,7 @@ export function recentFacts(root, who, now = Date.now()) {
   try { rows = recentDoings(root, who, { now, maxDoings: 3 }); } catch { rows = []; }
 
   // 厨房日志「在厨房吃了白粥：守完一夜……」冒号后面是她当时写的话，这里只留做了什么
-  return rows.map((t) => t.replace('给你拍了一张', `给${NAME[OTHER[who]]}拍了一张`).split('：')[0]);
+  return rows.map((t) => t.replace('给你拍了一张', `给${pairCall(who)}拍了一张`).split('：')[0]);
 }
 
 /**

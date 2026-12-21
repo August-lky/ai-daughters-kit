@@ -414,8 +414,8 @@ function healthyDay({ sleepH = 0.5, wakeH = 8.5, meals = [9, 12.5, 18.5], stress
   const r1 = sh.tick();
   assert.equal(r1.line.ev.eat, 1);
   assert.equal(r1.line.ev.touch, 1);
-  assert.equal(r1.line.ev.stairs, 1, '从一楼到灯室算上了三层');
-  assert.equal(r1.snap.systems.musculo.floorsToday, 3);
+  assert.equal(r1.line.ev.stairs, undefined, '一楼到灯室坐直通电梯，不算爬楼梯（12-19）');
+  assert.equal(r1.snap.systems.musculo.floorsToday, 0, '坐电梯不算爬的层数');
   const saved = JSON.parse(fs.readFileSync(path.join(stateDir, 'physio-fish.json'), 'utf8'));
   assert.equal(saved.v, 1);
   assert.ok(saved.now.systems.digestion && saved.recent.points.length === 2 && saved.daily.points.length >= 1);
@@ -577,6 +577,24 @@ function healthyDay({ sleepH = 0.5, wakeH = 8.5, meals = [9, 12.5, 18.5], stress
   assert.ok(peak > 0.3, `照样会发起来：最高 +${peak}`);
   assert.ok(c.imm.infect < 0.01 && c.imm.fever < 0.05, `一周内好了：感染 ${c.imm.infect.toFixed(3)}，发烧 +${c.imm.fever}`);
   ok(`睡成两段七天欠 ${split.sleep.debtH.toFixed(1)} 小时、每晚五小时欠 ${short.sleep.debtH.toFixed(1)}；底子差着凉最高 +${peak} 度，一周内好了`);
+}
+
+// 2026-12-21 白珑：「五点零五欠五个钟头四十二分，后来又睡了十四分钟和四十五分钟，现在反倒欠八个半钟头」——小睡醒来欠的觉不该猛涨；
+// 小睡只还睡的那截，醒着的那截留到夜里那一大觉一起算（跟不睡小睡比，第二天早上只差睡了的那截）
+{
+  const at = (a, b) => (t) => { const h = ((t + 8 * HOUR) % (24 * HOUR)) / HOUR; return h >= a && h < b; };
+  const day = (naps) => (t) => ({ asleep: at(0, 6.75)(t) || naps.some(([a, b]) => at(a, b)(t)) || at(23.5, 24)(t) });
+  const start = () => { const s = createState('sanmei', bj('2026-12-21', 6.75)); s.sleep.debtH = 5.7; return s; };
+  const NAPS = [[16.75, 17.08], [17.12, 17.35], [17.6, 18.33]];
+  const beforeNap = run(start(), 10.25 * 60, day(NAPS), 1);
+  const afterNaps = run(JSON.parse(JSON.stringify(beforeNap)), 1.6 * 60, day(NAPS), 1);
+  assert.ok(afterNaps.sleep.debtH < beforeNap.sleep.debtH, `小睡醒来欠的少了：${beforeNap.sleep.debtH.toFixed(2)} → ${afterNaps.sleep.debtH.toFixed(2)}`);
+  assert.ok(Math.abs(afterNaps.sleep.lastSleptMin - 44) <= 1, `上一觉记的是最后那一觉的分钟数：${afterNaps.sleep.lastSleptMin}`);
+  const withNaps = run(start(), 24 * 60, day(NAPS), 1);
+  const noNaps = run(start(), 24 * 60, day([]), 1);
+  const gap = noNaps.sleep.debtH - withNaps.sleep.debtH;
+  assert.ok(gap > 0.6 && gap < 1.5, `第二天早上：小睡那截照样算还了：没小睡 ${noNaps.sleep.debtH.toFixed(2)} vs 有小睡 ${withNaps.sleep.debtH.toFixed(2)}`);
+  ok(`小睡醒来欠觉 ${beforeNap.sleep.debtH.toFixed(1)} → ${afterNaps.sleep.debtH.toFixed(1)}（原来会跳到 8.8）；第二天早上有小睡 ${withNaps.sleep.debtH.toFixed(1)}、没小睡 ${noNaps.sleep.debtH.toFixed(1)}`);
 }
 
 console.log(`\n全部通过：${passed} 项`);

@@ -66,7 +66,7 @@ ok('触碰叫醒：没定过时妹妹听到老爹');
   for (const [src, who] of [[fish, 'fish'], [sis, 'sister']]) {
     // 2026-12-02 跟上 home 工具后来在 call 后面又加了 trash/clean/robot/body/stop 等动作
     assert.match(src, /'portrait', 'call'(?:, '[a-z_]+')*\]\)\.describe\(/);
-    assert.ok(src.includes(`if (action === 'call') { const msg = ownerCallAction(root, '${who}', text);`));
+    assert.ok(src.includes(`if (action === 'call') { const msg = ownerCallAction(root, ${who === 'sister' ? 'WHO' : `'${who}'`}, text);`)); // 2026-12-16 姐姐那份按 QQ_MCP_WHO 起，写的是 WHO
     assert.ok(src.includes(`return ${who === 'fish' ? 'homeOk' : 'ok'}(msg); }`));
   }
   assert.match(read('src/home.js'), /action="call" 定下你管父亲叫什么/);
@@ -120,14 +120,14 @@ ok('触碰叫醒：没定过时妹妹听到老爹');
   ok('两张卡：只写他是父亲，没有女友 / 吃醋，也没补一套女儿守则；叫法她自己定，底线没动');
 }
 
-// ⑧ 工具集每人一份：「老大」换成她的叫法，群友220、关于老大不换；我有什么的短名跟着叫法
+// ⑧ 工具集每人一份：「老大」换成她的叫法，群友237、关于老大不换；我有什么的短名跟着叫法
 {
   const { personalToolset, writeToolsetFor } = await import('../src/toolset-copy.js');
   const { doingFacts } = await import('../src/what-i-have.js');
-  const src = '## 一、说话\n- **老大的电脑**（🐳📖）：pc_activity 看老大在干嘛\n- **平时说话**（🐳📖）：找老大。群友220不是他；本子「关于老大」照旧。\n';
+  const src = '## 一、说话\n- **老大的电脑**（🐳📖）：pc_activity 看老大在干嘛\n- **平时说话**（🐳📖）：找老大。群友237不是他；本子「关于老大」照旧。\n';
   const mine = personalToolset(src, '爸爸');
   assert.match(mine, /\*\*爸爸的电脑\*\*.*看爸爸在干嘛/);
-  assert.ok(mine.includes('群友220') && mine.includes('「关于老大」'));
+  assert.ok(mine.includes('群友237') && mine.includes('「关于老大」'));
   assert.equal(personalToolset(src, '老大'), src);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-call-ts-'));
@@ -141,7 +141,7 @@ ok('触碰叫醒：没定过时妹妹听到老爹');
   // what-i-have 里的 ownerCall 不带 root（进程启动时 useRealClock 记下的），测试进程里就是老叫法：只看对照表认得出换过名的条目
   assert.deepEqual(doingFacts(personalToolset(src, '老爹'), 'fish'), ['看看老爹电脑上在干嘛', '找老爹或去群里说话']);
   assert.match(read('scripts/sync-toolset.mjs'), /writeToolsetFor\(ROOT, who\)/);
-  for (const f of ['src/mcp-snowluma-safe.js', 'sister/qq-mcp.mjs']) assert.match(read(f), /if \(text\) try \{ writeToolsetFor\(root, '(fish|sister)'\); \}/);
+  for (const f of ['src/mcp-snowluma-safe.js', 'sister/qq-mcp.mjs']) assert.match(read(f), /if \(text\) try \{ writeToolsetFor\(root, (?:'(fish|sister)'|WHO)\); \}/);
   ok('工具集每人一份，叫法跟着她；改叫法时重抄；我有什么的短名也跟着');
 }
 
